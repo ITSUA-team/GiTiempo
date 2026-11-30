@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { ClockIcon, FolderIcon, PlusIcon } from '@heroicons/vue/24/outline';
 import { managedTimeEntryConcurrentUpdateCode, managedTimeEntryConflictSchema, managedTimeEntryNotFoundCode, WorkspaceRoles, type TimeEntryResponse } from '@gitiempo/shared';
 import { giTiempoDatePickerPt, giTiempoSelectPt } from '@gitiempo/web-config/theme';
-import { DatePickerButtonBar, EmptyStateBlock, EntryActionButton, FilterAutoComplete, filterAutocompleteOptions, getErrorMessage, MobileRecordCard, SurfaceCard, useDatePickerConfirmCancel, useIsMobileViewport } from '@gitiempo/web-shared';
+import { DatePickerButtonBar, EmptyStateBlock, EntryActionButton, FilterAutoComplete, filterAutocompleteOptions, getErrorMessage, ListPagination, MobileRecordCard, SurfaceCard, useDatePickerConfirmCancel, useIsMobileViewport } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import { formatLocalTime, formatPaddedHoursMinutesDuration, getLocalDateKey } from '@gitiempo/web-shared/time';
 import { useIntervalFn } from '@vueuse/core';
@@ -16,7 +16,6 @@ import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
 import Message from 'primevue/message';
-import Paginator from 'primevue/paginator';
 import Select from 'primevue/select';
 import Skeleton from 'primevue/skeleton';
 
@@ -343,300 +342,211 @@ function confirmDelete(entry: TimeEntryResponse) {
       </p>
     </SurfaceCard>
 
-    <SurfaceCard
+    <div
       v-if="project"
-      padding-class="p-0 sm:p-4"
-      body-class="flex min-w-0 flex-col gap-4"
-      class="managed-time-entries-list min-w-0"
-      :aria-busy="checkingProjectAccess || undefined"
+      class="flex min-w-0 flex-col gap-3"
     >
-      <div class="flex min-w-0 flex-col gap-3">
-        <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <div :class="mobile && project.isActive ? 'sr-only' : 'min-w-0'">
-            <h2 class="text-text-dark text-lg font-semibold wrap-break-word">
-              {{ project.name }}
-            </h2>
-            <p
-              v-if="!project.isActive"
-              class="text-text-muted text-sm"
-            >
-              Archived project
-            </p>
-          </div>
-          <div class="flex items-center gap-2 sm:gap-3">
-            <IconField class="min-w-0 grow lg:w-[220px] lg:grow-0">
-              <InputIcon class="pi pi-search text-text-muted" />
-              <InputText
-                id="managed-time-entries-search"
-                v-model="search"
-                aria-label="Search entries"
-                placeholder="Search entries"
-                maxlength="200"
-                class="h-[38px] w-full text-[13px]"
+      <SurfaceCard
+        padding-class="p-0 sm:p-4"
+        body-class="flex min-w-0 flex-col gap-4"
+        class="managed-time-entries-list min-w-0"
+        :aria-busy="checkingProjectAccess || undefined"
+      >
+        <div class="flex min-w-0 flex-col gap-3">
+          <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+            <div :class="mobile && project.isActive ? 'sr-only' : 'min-w-0'">
+              <h2 class="text-text-dark text-lg font-semibold wrap-break-word">
+                {{ project.name }}
+              </h2>
+              <p
+                v-if="!project.isActive"
+                class="text-text-muted text-sm"
+              >
+                Archived project
+              </p>
+            </div>
+            <div class="flex items-center gap-2 sm:gap-3">
+              <IconField class="min-w-0 grow lg:w-[220px] lg:grow-0">
+                <InputIcon class="pi pi-search text-text-muted" />
+                <InputText
+                  id="managed-time-entries-search"
+                  v-model="search"
+                  aria-label="Search entries"
+                  placeholder="Search entries"
+                  maxlength="200"
+                  class="h-[38px] w-full text-[13px]"
+                />
+              </IconField>
+              <EntryActionButton
+                v-if="project.isActive && hasEligibleMembers"
+                :icon="PlusIcon"
+                label="New time entry"
+                :disabled="actionsDisabled"
+                class="shrink-0"
+                @click="openEditor"
               />
-            </IconField>
-            <EntryActionButton
-              v-if="project.isActive && hasEligibleMembers"
-              :icon="PlusIcon"
-              label="New time entry"
-              :disabled="actionsDisabled"
-              class="shrink-0"
-              @click="openEditor"
+            </div>
+          </div>
+
+          <div class="grid items-center gap-2 sm:flex sm:flex-wrap">
+            <FilterAutoComplete
+              :model-value="selectedMember"
+              aria-label="Filter by member"
+              :suggestions="memberSuggestions"
+              force-selection
+              option-label="label"
+              placeholder="All members"
+              show-clear
+              class="w-full min-w-0 sm:w-56"
+              @complete="memberSearch = $event"
+              @update:model-value="selectMember"
+            />
+            <DatePicker
+              :ref="datePicker.datePickerRef"
+              :model-value="dateDraft"
+              :pt="rangeFilterPt"
+              selection-mode="range"
+              date-format="M d, yy"
+              placeholder="Date range"
+              :manual-input="false"
+              show-button-bar
+              show-clear
+              show-icon
+              icon-display="input"
+              size="small"
+              class="min-h-[38px] w-full min-w-0 sm:w-72"
+              @show="datePicker.handleShow"
+              @hide="dateDraft = dates"
+              @update:model-value="updateDateDraft"
+            >
+              <template #buttonbar>
+                <DatePickerButtonBar
+                  @cancel="datePicker.handleCancel"
+                  @confirm="confirmDateRange"
+                />
+              </template>
+            </DatePicker>
+            <Button
+              v-if="hasFilters"
+              label="Clear filters"
+              class="justify-self-start"
+              text
+              severity="secondary"
+              size="small"
+              @click="clearFilters"
             />
           </div>
         </div>
 
-        <div class="grid items-center gap-2 sm:flex sm:flex-wrap">
-          <FilterAutoComplete
-            :model-value="selectedMember"
-            aria-label="Filter by member"
-            :suggestions="memberSuggestions"
-            force-selection
-            option-label="label"
-            placeholder="All members"
-            show-clear
-            class="w-full min-w-0 sm:w-56"
-            @complete="memberSearch = $event"
-            @update:model-value="selectMember"
-          />
-          <DatePicker
-            :ref="datePicker.datePickerRef"
-            :model-value="dateDraft"
-            :pt="rangeFilterPt"
-            selection-mode="range"
-            date-format="M d, yy"
-            placeholder="Date range"
-            :manual-input="false"
-            show-button-bar
-            show-clear
-            show-icon
-            icon-display="input"
-            size="small"
-            class="min-h-[38px] w-full min-w-0 sm:w-72"
-            @show="datePicker.handleShow"
-            @hide="dateDraft = dates"
-            @update:model-value="updateDateDraft"
-          >
-            <template #buttonbar>
-              <DatePickerButtonBar
-                @cancel="datePicker.handleCancel"
-                @confirm="confirmDateRange"
-              />
-            </template>
-          </DatePicker>
-          <Button
-            v-if="hasFilters"
-            label="Clear filters"
-            class="justify-self-start"
-            text
-            severity="secondary"
-            size="small"
-            @click="clearFilters"
-          />
-        </div>
-      </div>
-
-      <RequestErrorCard
-        v-if="projectAccessError && !editor"
-        title="Unable to verify project access"
-        :message="projectAccessError"
-        @retry="verifyProjectAccess()"
-      />
-      <Message
-        v-if="mutationError"
-        severity="error"
-      >
-        {{ mutationError }}
-      </Message>
-      <RequestErrorCard
-        v-if="memberError"
-        title="Failed to load member filters"
-        :message="memberError"
-        @retry="loadMembers"
-      />
-      <RequestErrorCard
-        v-if="eligibleMembersError"
-        title="Failed to load eligible members"
-        :message="eligibleMembersError"
-        @retry="loadEligibleMembers"
-      />
-      <RequestErrorCard
-        v-if="entriesError"
-        title="Failed to load time entries"
-        :message="entriesError"
-        @retry="refresh"
-      />
-      <div
-        v-if="loadingEntries"
-        role="status"
-        class="grid gap-2"
-      >
-        <span class="sr-only">Loading time entries…</span>
-        <Skeleton
-          v-for="row in 3"
-          :key="row"
-          :height="mobile ? '8rem' : '3.5rem'"
+        <RequestErrorCard
+          v-if="projectAccessError && !editor"
+          title="Unable to verify project access"
+          :message="projectAccessError"
+          @retry="verifyProjectAccess()"
         />
-      </div>
-      <div
-        v-else-if="!list?.items.length && !entriesError"
-        class="text-text-muted flex flex-col items-center gap-2 px-4 py-10 text-center"
-      >
-        <ClockIcon
-          class="size-6"
-          aria-hidden="true"
+        <Message
+          v-if="mutationError"
+          severity="error"
+        >
+          {{ mutationError }}
+        </Message>
+        <RequestErrorCard
+          v-if="memberError"
+          title="Failed to load member filters"
+          :message="memberError"
+          @retry="loadMembers"
         />
-        <EmptyStateBlock
-          :title="hasFilters ? 'No matching time entries' : 'No time entries yet'"
-          :description="hasFilters ? 'Try a different task, member or date range.' : 'This project has no recorded time.'"
-          padding-class="p-0"
+        <RequestErrorCard
+          v-if="eligibleMembersError"
+          title="Failed to load eligible members"
+          :message="eligibleMembersError"
+          @retry="loadEligibleMembers"
         />
-      </div>
-      <template v-else-if="list?.items.length">
+        <RequestErrorCard
+          v-if="entriesError"
+          title="Failed to load time entries"
+          :message="entriesError"
+          @retry="refresh"
+        />
         <div
-          v-if="mobile"
-          class="grid min-w-0 gap-3"
+          v-if="loadingEntries"
+          role="status"
+          class="grid gap-2"
         >
-          <MobileRecordCard
-            v-for="entry in list.items"
-            :key="entry.id"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <h3 class="text-text-dark min-w-0 text-sm font-semibold wrap-break-word">
-                {{ entry.task.title }}
-              </h3>
-              <ManagedEntryStatus
-                :entry="entry"
-                part="status"
-                class="shrink-0"
-              />
-            </div>
-            <p
-              v-if="entry.description"
-              class="text-text-muted text-sm wrap-break-word"
-            >
-              {{ entry.description }}
-            </p>
-            <dl class="text-text-dark grid gap-1 text-sm">
-              <dt class="sr-only">
-                Member
-              </dt>
-              <dd class="wrap-break-word">
-                {{ entry.user.displayName || entry.user.email }}
-              </dd>
-              <dt class="sr-only">
-                Date &amp; time
-              </dt>
-              <dd v-if="spansMultipleDays(entry)">
-                <span class="inline-block">{{ dateAndTime(entry.startedAt) }}</span> <span class="inline-block">– {{ dateAndTime(entry.endedAt) }}</span>
-              </dd>
-              <dd v-else>
-                {{ shortDate.format(new Date(entry.startedAt)) }} · {{ timeInterval(entry) }}
-              </dd>
-              <dt class="sr-only">
-                Duration
-              </dt>
-              <dd>{{ duration(entry) }} · {{ entry.isBillable ? 'Billable' : 'Non-billable' }}</dd>
-            </dl>
-            <template #actions>
-              <ManagedEntryStatus
-                v-if="!entry.endedAt || entry.invoiceId"
-                :entry="entry"
-                part="reason"
-                class="mr-auto self-center"
-              />
-              <ManagedEntryActions
-                :entry="entry"
-                :disabled="actionsDisabled || pendingMutation?.entryId === entry.id"
-                :deleting="pendingDeletionId === entry.id"
-                @edit="openEditor($event, entry)"
-                @remove="confirmDelete(entry)"
-              />
-            </template>
-          </MobileRecordCard>
+          <span class="sr-only">Loading time entries…</span>
+          <Skeleton
+            v-for="row in 3"
+            :key="row"
+            :height="mobile ? '8rem' : '3.5rem'"
+          />
         </div>
-        <DataTable
-          v-else
-          :value="list.items"
-          data-key="id"
-          class="border-divider overflow-hidden rounded-sm border"
-          :pt="{
-            tableContainer: 'overflow-x-auto',
-            table: { class: 'w-full min-w-[43rem] table-fixed border-collapse', 'aria-label': 'Project time entries' },
-          }"
+        <div
+          v-else-if="!list?.items.length && !entriesError"
+          class="text-text-muted flex flex-col items-center gap-2 px-4 py-10 text-center"
         >
-          <Column
-            header="Task"
-            :pt="columnPt"
+          <ClockIcon
+            class="size-6"
+            aria-hidden="true"
+          />
+          <EmptyStateBlock
+            :title="hasFilters ? 'No matching time entries' : 'No time entries yet'"
+            :description="hasFilters ? 'Try a different task, member or date range.' : 'This project has no recorded time.'"
+            padding-class="p-0"
+          />
+        </div>
+        <template v-else-if="list?.items.length">
+          <div
+            v-if="mobile"
+            class="grid min-w-0 gap-3"
           >
-            <template #body="{ data: entry }">
-              <div class="flex flex-col gap-1">
-                <span class="text-text-dark text-sm font-semibold wrap-break-word">{{ entry.task.title }}</span>
-                <span
-                  v-if="entry.description"
-                  class="text-text-muted text-xs wrap-break-word"
-                >{{ entry.description }}</span>
+            <MobileRecordCard
+              v-for="entry in list.items"
+              :key="entry.id"
+            >
+              <div class="flex items-start justify-between gap-3">
+                <h3 class="text-text-dark min-w-0 text-sm font-semibold wrap-break-word">
+                  {{ entry.task.title }}
+                </h3>
+                <ManagedEntryStatus
+                  :entry="entry"
+                  part="status"
+                  class="shrink-0"
+                />
               </div>
-            </template>
-          </Column>
-          <Column
-            header="Member"
-            style="width: 112px"
-            :pt="columnPt"
-          >
-            <template #body="{ data: entry }">
-              <span class="text-text-muted wrap-break-word">{{ entry.user.displayName || entry.user.email }}</span>
-            </template>
-          </Column>
-          <Column
-            header="Date and time"
-            style="width: 160px"
-            :pt="columnPt"
-          >
-            <template #body="{ data: entry }">
-              <div
-                v-if="spansMultipleDays(entry)"
-                class="text-[13px] leading-5 [&>span]:whitespace-nowrap"
+              <p
+                v-if="entry.description"
+                class="text-text-muted text-sm wrap-break-word"
               >
-                <span class="inline-block">{{ dateAndTime(entry.startedAt) }}</span> <span class="inline-block">– {{ dateAndTime(entry.endedAt) }}</span>
-              </div>
-              <div
-                v-else
-                class="flex min-w-24 flex-col gap-1"
-              >
-                <span>{{ shortDate.format(new Date(entry.startedAt)) }}</span>
-                <span class="text-text-muted text-xs">{{ timeInterval(entry) }}</span>
-              </div>
-            </template>
-          </Column>
-          <Column
-            header="Duration"
-            style="width: 108px"
-            :pt="endAlignedColumnPt"
-          >
-            <template #body="{ data: entry }">
-              <div class="flex flex-col gap-1 text-right whitespace-nowrap">
-                <span class="font-semibold">{{ duration(entry) }}</span>
-                <span class="text-text-muted text-xs">{{ entry.isBillable ? 'Billable' : 'Non-billable' }}</span>
-              </div>
-            </template>
-          </Column>
-          <Column
-            header="Status"
-            style="width: 150px"
-            :pt="columnPt"
-          >
-            <template #body="{ data: entry }">
-              <ManagedEntryStatus :entry="entry" />
-            </template>
-          </Column>
-          <Column
-            header="Actions"
-            style="width: 88px"
-            :pt="endAlignedColumnPt"
-          >
-            <template #body="{ data: entry }">
-              <div class="flex items-center justify-end gap-1">
+                {{ entry.description }}
+              </p>
+              <dl class="text-text-dark grid gap-1 text-sm">
+                <dt class="sr-only">
+                  Member
+                </dt>
+                <dd class="wrap-break-word">
+                  {{ entry.user.displayName || entry.user.email }}
+                </dd>
+                <dt class="sr-only">
+                  Date &amp; time
+                </dt>
+                <dd v-if="spansMultipleDays(entry)">
+                  <span class="inline-block">{{ dateAndTime(entry.startedAt) }}</span> <span class="inline-block">– {{ dateAndTime(entry.endedAt) }}</span>
+                </dd>
+                <dd v-else>
+                  {{ shortDate.format(new Date(entry.startedAt)) }} · {{ timeInterval(entry) }}
+                </dd>
+                <dt class="sr-only">
+                  Duration
+                </dt>
+                <dd>{{ duration(entry) }} · {{ entry.isBillable ? 'Billable' : 'Non-billable' }}</dd>
+              </dl>
+              <template #actions>
+                <ManagedEntryStatus
+                  v-if="!entry.endedAt || entry.invoiceId"
+                  :entry="entry"
+                  part="reason"
+                  class="mr-auto self-center"
+                />
                 <ManagedEntryActions
                   :entry="entry"
                   :disabled="actionsDisabled || pendingMutation?.entryId === entry.id"
@@ -644,25 +554,114 @@ function confirmDelete(entry: TimeEntryResponse) {
                   @edit="openEditor($event, entry)"
                   @remove="confirmDelete(entry)"
                 />
-              </div>
-            </template>
-          </Column>
-        </DataTable>
-        <Paginator
-          :first="(page - 1) * list.meta.limit"
-          :rows="list.meta.limit"
-          :total-records="rowCount"
-          :page-link-size="mobile ? 3 : 5"
-          :always-show="!mobile"
-          :template="mobile
-            ? 'PrevPageLink PageLinks NextPageLink'
-            : 'CurrentPageReport PrevPageLink PageLinks NextPageLink'"
-          current-page-report-template="Showing {first}–{last} of {totalRecords}"
-          :pt="{ root: 'justify-center gap-1 p-0 sm:justify-end', current: 'mr-auto px-0' }"
-          @page="page = $event.page + 1"
-        />
-      </template>
-    </SurfaceCard>
+              </template>
+            </MobileRecordCard>
+          </div>
+          <DataTable
+            v-else
+            :value="list.items"
+            data-key="id"
+            class="border-divider overflow-hidden rounded-sm border"
+            :pt="{
+              tableContainer: 'overflow-x-auto',
+              table: { class: 'w-full min-w-[43rem] table-fixed border-collapse', 'aria-label': 'Project time entries' },
+            }"
+          >
+            <Column
+              header="Task"
+              :pt="columnPt"
+            >
+              <template #body="{ data: entry }">
+                <div class="flex flex-col gap-1">
+                  <span class="text-text-dark text-sm font-semibold wrap-break-word">{{ entry.task.title }}</span>
+                  <span
+                    v-if="entry.description"
+                    class="text-text-muted text-xs wrap-break-word"
+                  >{{ entry.description }}</span>
+                </div>
+              </template>
+            </Column>
+            <Column
+              header="Member"
+              style="width: 112px"
+              :pt="columnPt"
+            >
+              <template #body="{ data: entry }">
+                <span class="text-text-muted wrap-break-word">{{ entry.user.displayName || entry.user.email }}</span>
+              </template>
+            </Column>
+            <Column
+              header="Date and time"
+              style="width: 160px"
+              :pt="columnPt"
+            >
+              <template #body="{ data: entry }">
+                <div
+                  v-if="spansMultipleDays(entry)"
+                  class="text-[13px] leading-5 [&>span]:whitespace-nowrap"
+                >
+                  <span class="inline-block">{{ dateAndTime(entry.startedAt) }}</span> <span class="inline-block">– {{ dateAndTime(entry.endedAt) }}</span>
+                </div>
+                <div
+                  v-else
+                  class="flex min-w-24 flex-col gap-1"
+                >
+                  <span>{{ shortDate.format(new Date(entry.startedAt)) }}</span>
+                  <span class="text-text-muted text-xs">{{ timeInterval(entry) }}</span>
+                </div>
+              </template>
+            </Column>
+            <Column
+              header="Duration"
+              style="width: 108px"
+              :pt="endAlignedColumnPt"
+            >
+              <template #body="{ data: entry }">
+                <div class="flex flex-col gap-1 text-right whitespace-nowrap">
+                  <span class="font-semibold">{{ duration(entry) }}</span>
+                  <span class="text-text-muted text-xs">{{ entry.isBillable ? 'Billable' : 'Non-billable' }}</span>
+                </div>
+              </template>
+            </Column>
+            <Column
+              header="Status"
+              style="width: 150px"
+              :pt="columnPt"
+            >
+              <template #body="{ data: entry }">
+                <ManagedEntryStatus :entry="entry" />
+              </template>
+            </Column>
+            <Column
+              header="Actions"
+              style="width: 88px"
+              :pt="endAlignedColumnPt"
+            >
+              <template #body="{ data: entry }">
+                <div class="flex items-center justify-end gap-1">
+                  <ManagedEntryActions
+                    :entry="entry"
+                    :disabled="actionsDisabled || pendingMutation?.entryId === entry.id"
+                    :deleting="pendingDeletionId === entry.id"
+                    @edit="openEditor($event, entry)"
+                    @remove="confirmDelete(entry)"
+                  />
+                </div>
+              </template>
+            </Column>
+          </DataTable>
+        </template>
+      </SurfaceCard>
+
+      <ListPagination
+        v-if="list?.items.length"
+        :current-page="page"
+        :rows-per-page="list.meta.limit"
+        :total-records="rowCount"
+        :always-show="!mobile"
+        @update:page="(newPage) => page = newPage"
+      />
+    </div>
 
     <ManagedEntryDialog
       v-if="project && editor"

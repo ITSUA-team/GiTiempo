@@ -316,13 +316,33 @@ function getCapturedQueryValue(): Partial<InvoiceListQuery> {
   return toValue(query);
 }
 
+const ListPaginationStub = {
+  name: 'ListPagination',
+  emits: ['update:page'],
+  props: {
+    currentPage: { type: Number, required: true },
+    rowsPerPage: { type: Number, required: true },
+    totalRecords: { type: Number, required: true },
+    disabled: { type: Boolean, default: false },
+    alwaysShow: { type: Boolean, default: false },
+  },
+  template: `
+    <div data-testid="invoices-table-paginator">
+      page={{ currentPage }}
+      <button
+        data-testid="invoices-page-2-intent"
+        @click="$emit('update:page', 2)"
+      >Page 2</button>
+    </div>
+  `,
+};
+
 const InvoicesTableStub = {
   name: 'InvoicesTable',
   emits: [
     'create-invoice',
     'row-click',
     'update:filters',
-    'update:page',
   ],
   props: {
     emptyDescription: { type: String, required: true },
@@ -330,15 +350,12 @@ const InvoicesTableStub = {
     filters: { type: Object, required: true },
     isMobileViewport: { type: Boolean, required: true },
     loading: { type: Boolean, required: true },
-    page: { type: Number, required: true },
     rows: { type: Array, required: true },
-    rowsPerPage: { type: Number, required: true },
-    totalRecords: { type: Number, required: true },
   },
   template: `
     <div data-testid="invoices-table">
       <slot name="error" />
-      {{ rows.length }} rows | page={{ page }} | loading={{ loading }} | search={{ filters.search }}
+      {{ rows.length }} rows | loading={{ loading }} | search={{ filters.search }}
       <span
         v-if="isMobileViewport"
         data-testid="invoices-table-mobile-branch"
@@ -381,10 +398,6 @@ const InvoicesTableStub = {
       <button
         data-testid="invoices-date-clear-intent"
         @click="$emit('update:filters', { dateFrom: null, dateTo: null })"
-      />
-      <button
-        data-testid="invoices-page-2-intent"
-        @click="$emit('update:page', 2)"
       />
       <button
         data-testid="invoices-create-intent"
@@ -457,6 +470,7 @@ function mountInvoicesView(
       stubs: {
         InvoiceCreateDialog: InvoiceCreateDialogStub,
         InvoicesTable: InvoicesTableStub,
+        ListPagination: ListPaginationStub,
       },
     },
   });
@@ -799,7 +813,8 @@ describe('InvoicesView', () => {
     expect(table.props('filters').status).toBeNull();
     expect(table.props('filters').dateFrom).toBeNull();
     expect(table.props('filters').dateTo).toBeNull();
-    expect(table.props('page')).toBe(1);
+    const pagination = wrapper.findComponent({ name: 'ListPagination' });
+    expect(pagination.props('currentPage')).toBe(1);
   });
 
   it('does not show a clear-filters action on the error card when no filters are active', async () => {
@@ -904,16 +919,17 @@ describe('InvoicesView', () => {
     await flushPromises();
 
     const table = wrapper.findComponent({ name: 'InvoicesTable' });
-    expect(table.props('page')).toBe(1);
+    const pagination = wrapper.findComponent({ name: 'ListPagination' });
+    expect(pagination.props('currentPage')).toBe(1);
 
     await wrapper.get('[data-testid="invoices-page-2-intent"]').trigger('click');
 
-    expect(table.props('page')).toBe(2);
+    expect(pagination.props('currentPage')).toBe(2);
     expect(getCapturedQueryValue()).toMatchObject({ page: 2 });
 
     await wrapper.get('[data-testid="invoices-search-intent"]').trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({ search: 'orion' });
 
     expect(getCapturedQueryValue()).toMatchObject({
@@ -930,15 +946,16 @@ describe('InvoicesView', () => {
     await flushPromises();
 
     const table = wrapper.findComponent({ name: 'InvoicesTable' });
+    const pagination = wrapper.findComponent({ name: 'ListPagination' });
 
     await wrapper.get('[data-testid="invoices-page-2-intent"]').trigger('click');
-    expect(table.props('page')).toBe(2);
+    expect(pagination.props('currentPage')).toBe(2);
 
     await wrapper
       .get('[data-testid="invoices-project-filter-intent"]')
       .trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({ projectId: 'project-1' });
     expect(getCapturedQueryValue()).toMatchObject({
       page: 1,
@@ -949,7 +966,7 @@ describe('InvoicesView', () => {
       .get('[data-testid="invoices-project-clear-intent"]')
       .trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({ projectId: null });
     expect(getCapturedQueryValue().projectId).toBeUndefined();
   });
@@ -959,15 +976,16 @@ describe('InvoicesView', () => {
     await flushPromises();
 
     const table = wrapper.findComponent({ name: 'InvoicesTable' });
+    const pagination = wrapper.findComponent({ name: 'ListPagination' });
 
     await wrapper.get('[data-testid="invoices-page-2-intent"]').trigger('click');
-    expect(table.props('page')).toBe(2);
+    expect(pagination.props('currentPage')).toBe(2);
 
     await wrapper
       .get('[data-testid="invoices-status-filter-intent"]')
       .trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({ status: 'paid' });
     expect(getCapturedQueryValue()).toMatchObject({
       page: 1,
@@ -978,7 +996,7 @@ describe('InvoicesView', () => {
       .get('[data-testid="invoices-status-clear-intent"]')
       .trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({ status: null });
     expect(getCapturedQueryValue().status).toBeUndefined();
   });
@@ -988,15 +1006,16 @@ describe('InvoicesView', () => {
     await flushPromises();
 
     const table = wrapper.findComponent({ name: 'InvoicesTable' });
+    const pagination = wrapper.findComponent({ name: 'ListPagination' });
 
     await wrapper.get('[data-testid="invoices-page-2-intent"]').trigger('click');
-    expect(table.props('page')).toBe(2);
+    expect(pagination.props('currentPage')).toBe(2);
 
     await wrapper
       .get('[data-testid="invoices-date-filter-intent"]')
       .trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({
       dateFrom: '2026-04-01',
       dateTo: '2026-04-30',
@@ -1011,7 +1030,7 @@ describe('InvoicesView', () => {
       .get('[data-testid="invoices-date-clear-intent"]')
       .trigger('click');
 
-    expect(table.props('page')).toBe(1);
+    expect(pagination.props('currentPage')).toBe(1);
     expect(table.props('filters')).toMatchObject({
       dateFrom: null,
       dateTo: null,

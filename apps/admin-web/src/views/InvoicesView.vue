@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router';
 import { WorkspaceRoles } from '@gitiempo/shared';
 import {
   getErrorMessage,
+  ListPagination,
   StatCard,
   SurfaceCard,
   useIsMobileViewport,
@@ -323,17 +324,13 @@ function handleCreateSuccess(): void {
             :is-mobile-viewport="isMobileViewport"
             :loading="invoicesLoading"
             :placeholder-rows="placeholderRows"
-            :page="currentPage"
             :rows="invoiceRows"
-            :rows-per-page="ROWS_PER_PAGE"
-            :total-records="invoices?.meta.total ?? 0"
             @create-invoice="handleCreateInvoice"
             @row-click="handleRowClick"
             @browse-all="selectGroup(null)"
             @clear-filters="clearFilters"
             @move-row="moveToolbar?.open([$event])"
             @update:filters="handleUpdateFilters"
-            @update:page="handleUpdatePage"
           >
             <template #bulk-actions>
               <InvoiceMoveToolbar
@@ -368,6 +365,15 @@ function handleCreateSuccess(): void {
             </template>
           </InvoicesTable>
         </SurfaceCard>
+        <ListPagination
+          v-if="invoiceRows.length && !loadError"
+          data-testid="invoices-table-paginator"
+          :always-show="!isMobileViewport"
+          :current-page="currentPage"
+          :rows-per-page="ROWS_PER_PAGE"
+          :total-records="invoices?.meta.total ?? 0"
+          @update:page="handleUpdatePage"
+        />
       </div>
     </div>
     <InvoiceCreateDialog
