@@ -382,7 +382,7 @@ describe('GithubApiClientService', () => {
     await expect(operation).rejects.toThrow('GitHub repository not found');
   });
 
-  it('keeps ServiceUnavailableException for search API 404 (search returns 200 for missing repos, 404 is an API issue)', async () => {
+  it('keeps ServiceUnavailableException for search API 404 (search endpoint 404 indicates a GitHub API issue, not a missing repo)', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ message: 'Not Found' }, { status: 404 }),
     );
@@ -397,6 +397,9 @@ describe('GithubApiClientService', () => {
         limit: 30,
       }),
     ).rejects.toThrow(ServiceUnavailableException);
+
+    const requestUrl = new URL(fetchMock.mock.calls[0]![0] as URL);
+    expect(requestUrl.pathname).toBe('/search/issues');
   });
 
   it('normalizes Project V2 issue items and skipped counts', async () => {
