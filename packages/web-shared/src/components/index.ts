@@ -16,6 +16,7 @@ export { default as EntryActionButton } from "./EntryActionButton.vue";
 export { default as FilterAutoComplete } from "./FilterAutoComplete.vue";
 export { default as InlineRequestMessage } from "./InlineRequestMessage.vue";
 export { default as LabeledCheckbox } from "./LabeledCheckbox.vue";
+export { default as ListPagination } from "./ListPagination.vue";
 export { default as AuthIntroPanel } from "./AuthIntroPanel.vue";
 export { default as ManagementTableEmptyState } from "./ManagementTableEmptyState.vue";
 export { default as MobileRecordCard } from "./MobileRecordCard.vue";

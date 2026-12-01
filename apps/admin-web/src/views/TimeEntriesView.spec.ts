@@ -822,7 +822,7 @@ describe('Time Entries', () => {
     const { wrapper } = render();
     await flushPromises();
 
-    await wrapper.get('button[aria-label="Next Page"]').trigger('click');
+    await wrapper.get('button[aria-label="Next page"]').trigger('click');
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 2, expect.anything());
 

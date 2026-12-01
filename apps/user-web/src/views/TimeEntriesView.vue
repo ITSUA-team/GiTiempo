@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import Paginator from "primevue/paginator";
 import type { ProjectResponse, TimeEntryResponse } from "@gitiempo/shared";
 import {
   createAppToast,
   EntryActionButton,
+  ListPagination,
   RequestStateCard,
-  SurfaceCard,
   filterAutocompleteOptions,
-  useIsMobileViewport,
 } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { skipToken, useQuery } from "@tanstack/vue-query";
@@ -389,12 +387,6 @@ async function setPage(page: number): Promise<void> {
   await data.loadEntries();
 }
 
-const isMobileViewport = useIsMobileViewport();
-const paginatorPageLinkSize = computed(() =>
-  isMobileViewport.value ? 1 : 5,
-);
-const paginatorTemplate = "FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink";
-
 async function openActiveTimerDialog(entryId: string): Promise<void> {
   if (!isShowingPreviousEntries.value) {
     const isStillActive = await verifyActiveTimerEntry(entryId);
@@ -531,28 +523,16 @@ onMounted(async () => {
           @stop-timer="(entry) => void stopTimerForEntry(entry)"
         />
 
-        <SurfaceCard
-          border
-          body-class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        <ListPagination
+          v-if="totalRecords > 0"
+          always-show
           data-testid="time-entries-pagination"
-          padding-class="p-6"
-        >
-          <p class="text-text-muted text-[13px]">
-            Showing {{ entries.length ? (currentPage - 1) * pageSize + 1 : 0 }} to
-            {{ (currentPage - 1) * pageSize + entries.length }} of {{ totalRecords }}
-          </p>
-          <Paginator
-            class="w-full sm:w-auto"
-            :first="(currentPage - 1) * pageSize"
-            :rows="pageSize"
-            :total-records="totalRecords"
-            :page-link-size="paginatorPageLinkSize"
-            :template="paginatorTemplate"
-            :disabled="isShowingPreviousEntries"
-            current-page-report-template="Showing {first} to {last} of {totalRecords}"
-            @page="({ page }) => void setPage(page + 1)"
-          />
-        </SurfaceCard>
+          :current-page="currentPage"
+          :rows-per-page="pageSize"
+          :total-records="totalRecords"
+          :disabled="isShowingPreviousEntries"
+          @update:page="(page) => void setPage(page)"
+        />
       </div>
     </template>
 

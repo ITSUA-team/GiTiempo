@@ -1083,6 +1083,12 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "GitHub repository not found"
+          },
+          "503": {
+            "description": "GitHub API is temporarily unavailable"
           }
         },
         "security": [
@@ -2562,6 +2568,9 @@
           },
           "404": {
             "description": "Project or GitHub repository not found"
+          },
+          "503": {
+            "description": "GitHub API is temporarily unavailable"
           }
         },
         "security": [

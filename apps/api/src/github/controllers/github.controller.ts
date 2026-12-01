@@ -12,9 +12,11 @@ import {
 import {
   ApiBearerAuth,
   ApiFoundResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { ZodSerializerDto } from 'nestjs-zod';
@@ -163,6 +165,10 @@ export class GithubController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List GitHub repository issues' })
   @ApiOkResponse({ type: GithubRepositoryIssueListResponseDto })
+  @ApiNotFoundResponse({ description: 'GitHub repository not found' })
+  @ApiServiceUnavailableResponse({
+    description: 'GitHub API is temporarily unavailable',
+  })
   @ZodSerializerDto(GithubRepositoryIssueListResponseDto)
   listRepositoryIssues(
     @CurrentUser() user: AuthUser,
