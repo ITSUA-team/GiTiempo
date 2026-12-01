@@ -654,7 +654,7 @@ function confirmDelete(entry: TimeEntryResponse) {
       </SurfaceCard>
 
       <ListPagination
-        v-if="list?.items.length"
+        v-if="!loadingEntries && list?.items.length"
         :current-page="page"
         :rows-per-page="list.meta.limit"
         :total-records="rowCount"
