@@ -11,7 +11,6 @@ import DataTable from 'primevue/datatable';
 import Skeleton from 'primevue/skeleton';
 import DatePicker from 'primevue/datepicker';
 import Checkbox from 'primevue/checkbox';
-import Paginator from 'primevue/paginator';
 import Select from 'primevue/select';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -105,10 +104,7 @@ function mountInvoicesTable(
     filterOptions?: InvoicesTableFilterOptions;
     isMobileViewport?: boolean;
     loading?: boolean;
-    page?: number;
     rows?: InvoicesTableRow[];
-    rowsPerPage?: number;
-    totalRecords?: number;
   } = {},
 ) {
   const tableRows = options.rows ?? rows;
@@ -120,10 +116,7 @@ function mountInvoicesTable(
       filters: options.filters ?? defaultFilters,
       isMobileViewport: options.isMobileViewport ?? false,
       loading: options.loading ?? false,
-      page: options.page ?? 1,
       rows: tableRows,
-      rowsPerPage: options.rowsPerPage ?? 20,
-      totalRecords: options.totalRecords ?? tableRows.length,
     },
     global: {
       directives: {
@@ -511,29 +504,6 @@ describe('InvoicesTable', () => {
     expect(wrapper.emitted('create-invoice')).toEqual([[]]);
   });
 
-  it('renders the paginator with the docs template and emits update:page', async () => {
-    const wrapper = mountInvoicesTable({
-      page: 1,
-      rowsPerPage: 20,
-      totalRecords: 45,
-    });
-
-    const paginator = wrapper.getComponent(Paginator);
-    expect(paginator.props('first')).toBe(0);
-    expect(paginator.props('rows')).toBe(20);
-    expect(paginator.props('totalRecords')).toBe(45);
-    expect(paginator.props('template')).toBe(
-      'CurrentPageReport PrevPageLink PageLinks NextPageLink',
-    );
-    expect(paginator.props('currentPageReportTemplate')).toBe(
-      'Showing {first}–{last} of {totalRecords}',
-    );
-
-    await paginator.vm.$emit('page', { page: 1, first: 20, rows: 20 });
-
-    expect(wrapper.emitted('update:page')).toEqual([[2]]);
-  });
-
   it('renders stacked mobile cards with the same fields instead of the desktop table', async () => {
     const wrapper = mountInvoicesTable({ isMobileViewport: true });
 
@@ -580,18 +550,15 @@ describe('InvoicesTable', () => {
     expect(wrapper.text()).not.toContain('No invoices found');
   });
 
-  it('renders the empty description and hides the paginator when no rows exist', () => {
-    const desktop = mountInvoicesTable({ rows: [], totalRecords: 0 });
+  it('renders the empty description without a table when no rows exist', () => {
+    const desktop = mountInvoicesTable({ rows: [] });
     expect(desktop.text()).toContain(emptyDescription);
     expect(desktop.findComponent(MobileRecordCard).exists()).toBe(false);
-    expect(
-      desktop.find('[data-testid="invoices-table-paginator"]').exists(),
-    ).toBe(false);
+    expect(desktop.findComponent(DataTable).exists()).toBe(false);
 
     const mobile = mountInvoicesTable({
       isMobileViewport: true,
       rows: [],
-      totalRecords: 0,
     });
     expect(mobile.text()).toContain(emptyDescription);
     expect(mobile.findComponent(DataTable).exists()).toBe(false);

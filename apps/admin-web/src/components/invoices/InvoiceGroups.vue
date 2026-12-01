@@ -176,7 +176,9 @@ function confirmDelete(group = selectedPersonal.value) {
       @update:model-value="select"
     >
       <template #value>
-        {{ active.name }}<template v-if="loaded"> · {{ active.count }} {{ active.count === 1 ? 'invoice' : 'invoices' }}</template>
+        {{ active.name }}<template v-if="loaded">
+          · {{ active.count }} {{ active.count === 1 ? 'invoice' : 'invoices' }}
+        </template>
       </template>
       <template #option="{ option }">
         {{ option.name }} · {{ option.count }}
@@ -206,7 +208,10 @@ function confirmDelete(group = selectedPersonal.value) {
           aria-hidden="true"
         />
         <span class="min-w-0 flex-1 truncate text-left">{{ group.name }}</span>
-        <span v-if="loaded" class="text-xs">{{ group.count }}</span>
+        <span
+          v-if="loaded"
+          class="text-xs"
+        >{{ group.count }}</span>
       </Button>
     </template>
     <div

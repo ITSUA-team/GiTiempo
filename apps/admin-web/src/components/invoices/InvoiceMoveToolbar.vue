@@ -83,7 +83,7 @@ async function move(ids: string[], target: string) {
     class="bg-accent-tint mb-3 flex min-h-11 items-center gap-3 rounded-sm px-3 sm:mb-4 sm:min-h-[46px]"
     aria-label="Selected invoices"
   >
-    <span class="flex-1 text-[13px] font-medium text-brand">{{ selection.length }} selected</span>
+    <span class="text-brand flex-1 text-[13px] font-medium">{{ selection.length }} selected</span>
     <Button
       aria-label="Move to group"
       class="h-[38px] text-[13px]"

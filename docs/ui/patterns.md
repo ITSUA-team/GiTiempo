@@ -327,18 +327,24 @@ Use `<MultiSelect>` with `filter`, `display="chip"`, and the shared
 
 ## Pagination
 
-Use PrimeVue `<Paginator>`.
+:Use the shared `ListPagination` component from `@gitiempo/web-shared`.
 
-- Place it below the primary list or grouped results region.
-- Time Entries page uses a compact layout with first/previous/next/last buttons, page links, and a current-page report.
+- It wraps PrimeVue `<Paginator>` with a fixed template, responsive `pageLinkSize`, 44px touch targets, and no card/container background.
+- Place it below the primary list or grouped results region, directly on the page background.
+- The template includes `CurrentPageReport FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink` — current-page report, all four navigation arrows, and page links with ellipsis truncation.
+- The CurrentPageReport summary text stacks above the controls on mobile and sits inline on the left on larger screens.
+- `pageLinkSize` is 1 on mobile (below `640px`) and 5 on larger screens, via the shared `useIsMobileViewport` helper.
 - Keep the current-page report in muted body text.
 - Use the active page as the primary brand-filled state.
+- All navigation arrows and page buttons have 44px height touch targets.
 
 ```vue
-<Paginator
-  :rows="10"
-  :totalRecords="120"
-  template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink CurrentPageReport"
-  currentPageReportTemplate="Showing {first} to {last} of {totalRecords}"
+<ListPagination
+  :current-page="page"
+  :rows-per-page="pageSize"
+  :total-records="totalRecords"
+  :disabled="isRefreshing"
+  always-show
+  @update:page="(newPage) => void setPage(newPage)"
 />
 ```

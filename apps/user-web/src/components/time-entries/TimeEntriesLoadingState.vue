@@ -65,11 +65,9 @@ const groupSkeletons = [
       </section>
     </div>
 
-    <SurfaceCard
-      border
-      body-class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+    <div
+      class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
       data-testid="time-entries-loading-pagination"
-      padding-class="p-6"
     >
       <Skeleton
         width="9rem"
@@ -79,10 +77,10 @@ const groupSkeletons = [
         <Skeleton
           v-for="index in 3"
           :key="index"
-          width="2.25rem"
-          height="2.25rem"
+          width="2.75rem"
+          height="2.75rem"
         />
       </div>
-    </SurfaceCard>
+    </div>
   </div>
 </template>

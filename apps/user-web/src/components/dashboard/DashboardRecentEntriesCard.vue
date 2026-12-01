@@ -211,7 +211,7 @@ defineExpose({ focusViewAll });
           :pt="managementTableColumnPt"
         >
           <template #body="{ data: entry }">
-            <p class="text-text-muted whitespace-nowrap text-[13px] font-normal">
+            <p class="text-text-muted text-[13px] font-normal whitespace-nowrap">
               {{ entry.timeRangeLabel }}
             </p>
           </template>

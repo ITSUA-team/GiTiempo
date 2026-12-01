@@ -227,7 +227,7 @@ function handleStartTimer(entry: TimeEntryResponse): void {
         style="width: 100px"
       >
         <template #body="{ data: entry }">
-          <p class="text-text-muted whitespace-nowrap text-[13px] font-normal">
+          <p class="text-text-muted text-[13px] font-normal whitespace-nowrap">
             {{ props.formatTimeRange(entry) }}
           </p>
         </template>
