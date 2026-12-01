@@ -3,6 +3,8 @@ import { computed } from "vue";
 import Paginator from "primevue/paginator";
 import type { PageState } from "primevue/paginator";
 
+import { useIsMobileViewport } from "../viewport";
+
 const props = withDefaults(
   defineProps<{
     currentPage: number;
@@ -21,6 +23,8 @@ const emit = defineEmits<{
   "update:page": [page: number];
 }>();
 
+const isMobile = useIsMobileViewport();
+
 const totalPages = computed(() => Math.ceil(props.totalRecords / props.rowsPerPage));
 
 const shouldAlwaysShow = computed(() => totalPages.value > 1 || props.alwaysShow);
@@ -30,18 +34,60 @@ const first = computed(() => {
   return Math.min((props.currentPage - 1) * props.rowsPerPage, lastPageFirst);
 });
 
-const pageItems = computed<(number | null)[]>(() => {
-  if (totalPages.value <= 7) {
-    return Array.from({ length: totalPages.value }, (_, index) => index + 1);
+function range(start: number, end: number): number[] {
+  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+}
+
+function buildPageItems(
+  totalPages: number,
+  currentPage: number,
+  siblingCount: number,
+  boundaryCount: number,
+  maxDisplay: number,
+): (number | null)[] {
+  if (totalPages <= maxDisplay) {
+    return range(1, totalPages);
   }
-  const items: (number | null)[] = [1];
-  const windowStart = Math.max(2, props.currentPage - 1);
-  const windowEnd = Math.min(totalPages.value - 1, props.currentPage + 1);
-  if (windowStart > 2) items.push(null);
-  for (let page = windowStart; page <= windowEnd; page += 1) items.push(page);
-  if (windowEnd < totalPages.value - 1) items.push(null);
-  items.push(totalPages.value);
+
+  const startPages = range(1, Math.min(boundaryCount, totalPages));
+  const endPages = range(
+    Math.max(totalPages - boundaryCount + 1, boundaryCount + 1),
+    totalPages,
+  );
+
+  const siblingsStart = Math.max(
+    Math.min(currentPage - siblingCount, totalPages - boundaryCount - siblingCount * 2 - 1),
+    boundaryCount + 2,
+  );
+  const siblingsEnd = Math.min(
+    Math.max(currentPage + siblingCount, boundaryCount + siblingCount * 2 + 2),
+    totalPages - boundaryCount - 1,
+  );
+
+  const items: (number | null)[] = [...startPages];
+
+  if (siblingsStart > boundaryCount + 2) {
+    items.push(null);
+  } else if (boundaryCount + 1 < totalPages - boundaryCount) {
+    items.push(boundaryCount + 1);
+  }
+
+  items.push(...range(siblingsStart, siblingsEnd));
+
+  if (siblingsEnd < totalPages - boundaryCount - 1) {
+    items.push(null);
+  } else if (totalPages - boundaryCount > boundaryCount) {
+    items.push(totalPages - boundaryCount);
+  }
+
+  items.push(...endPages);
   return items;
+}
+
+const pageItems = computed<(number | null)[]>(() => {
+  return isMobile.value
+    ? buildPageItems(totalPages.value, props.currentPage, 0, 1, 5)
+    : buildPageItems(totalPages.value, props.currentPage, 1, 1, 7);
 });
 
 function onPageChange(event: PageState): void {
@@ -62,88 +108,91 @@ function onPageChange(event: PageState): void {
     <template #container="slotProps">
       <div
         v-if="totalRecords > 0"
-        class="flex flex-wrap items-center justify-center gap-1 sm:justify-end"
         data-testid="list-pagination"
       >
         <span
-          class="text-text-muted w-full pb-1 text-center text-xs sm:mr-auto sm:w-auto sm:pb-0 sm:text-left"
+          class="text-text-muted block pb-1 text-center text-xs sm:mr-auto sm:inline sm:pb-0 sm:text-left"
         >
           Showing {{ slotProps.first }}–{{ slotProps.last }} of {{ totalRecords }}
         </span>
 
-        <button
-          type="button"
-          class="text-text-muted inline-flex h-11 w-11 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50"
-          :disabled="slotProps.page === 0 || disabled"
-          aria-label="First page"
-          @click="slotProps.firstPageCallback($event)"
-        >
-          <i
-            class="pi pi-angle-double-left"
-            aria-hidden="true"
-          />
-        </button>
-        <button
-          type="button"
-          class="text-text-muted inline-flex h-11 w-11 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50"
-          :disabled="slotProps.page === 0 || disabled"
-          aria-label="Previous page"
-          @click="slotProps.prevPageCallback($event)"
-        >
-          <i
-            class="pi pi-angle-left"
-            aria-hidden="true"
-          />
-        </button>
-
-        <template
-          v-for="(item, index) in pageItems"
-          :key="`page-item-${index}`"
+        <div
+          class="flex [scrollbar-width:none] flex-nowrap items-center justify-center gap-0.5 overflow-x-auto pb-1 sm:justify-end sm:gap-1 sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden"
         >
           <button
-            v-if="item !== null"
             type="button"
-            class="text-text-muted aria-[current=page]:bg-brand aria-[current=page]:text-text-inverse inline-flex h-11 w-11 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50"
-            data-testid="page-button"
-            :aria-current="item === slotProps.page + 1 ? 'page' : undefined"
-            :disabled="disabled"
-            @click="slotProps.changePageCallback(item - 1)"
+            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            :disabled="slotProps.page === 0 || disabled"
+            aria-label="First page"
+            @click="slotProps.firstPageCallback($event)"
           >
-            {{ item }}
+            <i
+              class="pi pi-angle-double-left"
+              aria-hidden="true"
+            />
           </button>
-          <span
-            v-else
-            class="text-text-muted inline-flex h-11 w-11 items-center justify-center"
-            aria-hidden="true"
+          <button
+            type="button"
+            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            :disabled="slotProps.page === 0 || disabled"
+            aria-label="Previous page"
+            @click="slotProps.prevPageCallback($event)"
           >
-            …
-          </span>
-        </template>
+            <i
+              class="pi pi-angle-left"
+              aria-hidden="true"
+            />
+          </button>
 
-        <button
-          type="button"
-          class="text-text-muted inline-flex h-11 w-11 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50"
-          :disabled="slotProps.page >= (slotProps.pageCount ?? 1) - 1 || disabled"
-          aria-label="Next page"
-          @click="slotProps.nextPageCallback($event)"
-        >
-          <i
-            class="pi pi-angle-right"
-            aria-hidden="true"
-          />
-        </button>
-        <button
-          type="button"
-          class="text-text-muted inline-flex h-11 w-11 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50"
-          :disabled="slotProps.page >= (slotProps.pageCount ?? 1) - 1 || disabled"
-          aria-label="Last page"
-          @click="slotProps.lastPageCallback($event)"
-        >
-          <i
-            class="pi pi-angle-double-right"
-            aria-hidden="true"
-          />
-        </button>
+          <template
+            v-for="(item, index) in pageItems"
+            :key="`page-item-${index}`"
+          >
+            <button
+              v-if="item !== null"
+              type="button"
+              class="text-text-muted aria-[current=page]:bg-brand aria-[current=page]:text-text-inverse inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+              data-testid="page-button"
+              :aria-current="item === slotProps.page + 1 ? 'page' : undefined"
+              :disabled="disabled"
+              @click="slotProps.changePageCallback(item - 1)"
+            >
+              {{ item }}
+            </button>
+            <span
+              v-else
+              class="text-text-muted inline-flex h-11 w-9 items-center justify-center sm:w-11"
+              aria-hidden="true"
+            >
+              …
+            </span>
+          </template>
+
+          <button
+            type="button"
+            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            :disabled="slotProps.page >= (slotProps.pageCount ?? 1) - 1 || disabled"
+            aria-label="Next page"
+            @click="slotProps.nextPageCallback($event)"
+          >
+            <i
+              class="pi pi-angle-right"
+              aria-hidden="true"
+            />
+          </button>
+          <button
+            type="button"
+            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            :disabled="slotProps.page >= (slotProps.pageCount ?? 1) - 1 || disabled"
+            aria-label="Last page"
+            @click="slotProps.lastPageCallback($event)"
+          >
+            <i
+              class="pi pi-angle-double-right"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
       </div>
     </template>
   </Paginator>
