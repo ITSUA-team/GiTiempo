@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
 import ListPagination from "./ListPagination.vue";
@@ -72,14 +72,48 @@ type MountProps = {
   totalRecords?: number;
   disabled?: boolean;
   alwaysShow?: boolean;
+  viewport?: "mobile" | "desktop";
 };
 
+function installMatchMedia(matches: boolean): void {
+  const listeners = new Set<(event: { matches: boolean }) => void>();
+  const mediaQueryList = {
+    addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => {
+      listeners.add(listener);
+    },
+    addListener: (listener: (event: { matches: boolean }) => void) => {
+      listeners.add(listener);
+    },
+    dispatchEvent: vi.fn(),
+    matches,
+    media: "(max-width: 639px)",
+    onchange: null,
+    removeEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => {
+      listeners.delete(listener);
+    },
+    removeListener: (listener: (event: { matches: boolean }) => void) => {
+      listeners.delete(listener);
+    },
+  };
+  vi.stubGlobal("matchMedia", vi.fn(() => mediaQueryList));
+}
+
 function mountListPagination(props: MountProps = {}) {
+  if (props.viewport === "mobile") {
+    installMatchMedia(true);
+  } else if (props.viewport === "desktop") {
+    installMatchMedia(false);
+  }
+
   return mount(ListPagination, {
     props: { currentPage: 1, rowsPerPage: 20, totalRecords: 100, ...props },
     global: { stubs: { Paginator: PaginatorStub } },
   });
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function pageButtons(wrapper: ReturnType<typeof mountListPagination>) {
   return wrapper.findAll("button[data-testid='page-button']");
@@ -133,12 +167,20 @@ describe("ListPagination", () => {
     expect(wrapper.find('[data-testid="paginator-stub"]').exists()).toBe(true);
   });
 
-  it("uses 44px touch targets for all buttons", () => {
+  it("uses 44px height touch targets for all buttons", () => {
     const wrapper = mountListPagination();
 
     for (const button of wrapper.findAll("button")) {
       expect(button.classes()).toContain("h-11");
-      expect(button.classes()).toContain("w-11");
+      expect(button.classes()).toContain("sm:w-11");
+    }
+  });
+
+  it("uses a compact 36px button width on mobile", () => {
+    const wrapper = mountListPagination({ viewport: "mobile" });
+
+    for (const button of wrapper.findAll("button")) {
+      expect(button.classes()).toContain("w-9");
     }
   });
 
@@ -243,12 +285,80 @@ describe("ListPagination", () => {
     expect(current?.attributes("aria-current")).toBe("page");
   });
 
-  it("layouts controls in a wrapping flex container", () => {
+  it("layouts controls in a single non-wrapping row", () => {
     const wrapper = mountListPagination();
     const container = wrapper.get("[data-testid='list-pagination']");
-    const classes = String(container.attributes("class"));
+    const row = container.get("div");
+    const rowClasses = String(row.attributes("class"));
 
-    expect(classes).toContain("flex-wrap");
-    expect(classes).not.toContain("flex-nowrap");
+    expect(rowClasses).toContain("flex-nowrap");
+    expect(rowClasses).toContain("overflow-x-auto");
+    expect(String(container.attributes("class"))).not.toContain("flex-wrap");
+  });
+
+  it("renders compact page items on mobile for 20 pages", () => {
+    const wrapper = mountListPagination({
+      viewport: "mobile",
+      currentPage: 10,
+      rowsPerPage: 1,
+      totalRecords: 20,
+    });
+    const rendered = pageButtons(wrapper).map((button) => button.text());
+    const ellipses = wrapper
+      .findAll("span[aria-hidden='true']")
+      .filter((span) => span.text() === "…");
+
+    expect(rendered).toEqual(["1", "10", "20"]);
+    expect(ellipses.length).toBe(2);
+  });
+
+  it("renders all pages on mobile when totalPages <= 5", () => {
+    const wrapper = mountListPagination({
+      viewport: "mobile",
+      currentPage: 3,
+      rowsPerPage: 1,
+      totalRecords: 5,
+    });
+
+    expect(pageButtons(wrapper).map((button) => button.text())).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+    ]);
+    expect(wrapper.text()).not.toContain("…");
+  });
+
+  it("renders compact page items on mobile for 6 pages", () => {
+    const wrapper = mountListPagination({
+      viewport: "mobile",
+      currentPage: 3,
+      rowsPerPage: 1,
+      totalRecords: 6,
+    });
+    const rendered = pageButtons(wrapper).map((button) => button.text());
+    const ellipses = wrapper
+      .findAll("span[aria-hidden='true']")
+      .filter((span) => span.text() === "…");
+
+    expect(rendered).toEqual(["1", "2", "3", "6"]);
+    expect(ellipses.length).toBe(1);
+  });
+
+  it("desktop renders wider page window for 20 pages", () => {
+    const wrapper = mountListPagination({
+      viewport: "desktop",
+      currentPage: 5,
+      rowsPerPage: 1,
+      totalRecords: 20,
+    });
+    const rendered = pageButtons(wrapper).map((button) => button.text());
+    const ellipses = wrapper
+      .findAll("span[aria-hidden='true']")
+      .filter((span) => span.text() === "…");
+
+    expect(rendered).toEqual(["1", "4", "5", "6", "20"]);
+    expect(ellipses.length).toBe(2);
   });
 });
