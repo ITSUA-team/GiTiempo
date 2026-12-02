@@ -6,6 +6,7 @@ import DashboardPageSkeleton from '@/components/dashboard/DashboardPageSkeleton.
 import DashboardRecentActivityFeed from '@/components/dashboard/DashboardRecentActivityFeed.vue';
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
 import { useAdminDashboardActivity } from '@/composables/dashboard/useAdminDashboardActivity';
+import { useAdminDashboardActivityFilters } from '@/composables/dashboard/useAdminDashboardActivityFilters';
 import { useAdminDashboardData } from '@/composables/dashboard/useAdminDashboardData';
 import { useToasts } from '@/composables/feedback/useToasts';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
@@ -28,16 +29,32 @@ const dashboard = useAdminDashboardData({
   scope,
 });
 const {
+  clearFilters,
+  dateRangeOptions,
+  filters,
+  filteredRows,
+  hasActiveFilters,
+  matchingCount,
+  projectOptions,
+  sortOptions,
+  totalCount,
+  typeOptions,
+  updateFilters,
+  userOptions,
+} = useAdminDashboardActivityFilters({
+  activityRows: dashboard.allActivityRows,
+  members: dashboard.members,
+  projects: dashboard.projects,
+});
+const {
   activityRows,
   hasMoreActivity,
   showAllActivity,
   toggleActivityRows,
 } = useAdminDashboardActivity({
-  allActivityRows: dashboard.allActivityRows,
-  initialLoaded: dashboard.initialLoaded,
-  loadError: dashboard.loadError,
-  loading: dashboard.loading,
+  filteredActivityRows: filteredRows,
 });
+const showUserFilter = computed(() => dashboard.members?.value !== undefined);
 const { isInitialLoading, loadError, loading, refresh, stats } = dashboard;
 </script>
 
@@ -68,10 +85,22 @@ const { isInitialLoading, loadError, loading, refresh, stats } = dashboard;
 
       <SurfaceCard padding-class="p-6">
         <DashboardRecentActivityFeed
-          :rows="activityRows"
           :can-view-all="hasMoreActivity"
+          :date-range-options="dateRangeOptions"
           :expanded="showAllActivity"
+          :filters="filters"
+          :has-active-filters="hasActiveFilters"
+          :matching-count="matchingCount"
+          :project-options="projectOptions"
+          :rows="activityRows"
+          :show-user-filter="showUserFilter"
+          :sort-options="sortOptions"
+          :total-count="totalCount"
+          :type-options="typeOptions"
+          :user-options="userOptions"
+          @clear-filters="clearFilters"
           @toggle-view-all="toggleActivityRows"
+          @update:filters="updateFilters"
         />
       </SurfaceCard>
     </template>

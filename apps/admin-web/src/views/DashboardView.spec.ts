@@ -1,9 +1,9 @@
-import { ref, shallowRef } from 'vue';
+import { ref, shallowRef, reactive } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UserResponse } from '@gitiempo/shared';
+import type { ProjectListResponse, UserResponse } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
 import type {
@@ -20,16 +20,33 @@ const dashboardMocks = vi.hoisted(() => ({
     role?: { value: UserResponse['role'] | null };
   },
   errorToast: vi.fn(),
+  filtersOptions: undefined as {
+    activityRows: unknown;
+    members?: { value: number[] | undefined };
+    projects: unknown;
+  } | undefined,
   refresh: vi.fn(),
   toggleActivityRows: vi.fn(),
+  updateFilters: vi.fn(),
+  clearFilters: vi.fn(),
   activityState: undefined as unknown,
   dataState: undefined as unknown,
+  filtersState: undefined as unknown,
 }));
 
 vi.mock('@/composables/dashboard/useAdminDashboardData', () => ({
   useAdminDashboardData: (options: typeof dashboardMocks.dataOptions) => {
     dashboardMocks.dataOptions = options;
     return dashboardMocks.dataState;
+  },
+}));
+
+vi.mock('@/composables/dashboard/useAdminDashboardActivityFilters', () => ({
+  useAdminDashboardActivityFilters: (
+    options: NonNullable<typeof dashboardMocks.filtersOptions>,
+  ) => {
+    dashboardMocks.filtersOptions = options;
+    return dashboardMocks.filtersState;
   },
 }));
 
@@ -78,15 +95,21 @@ const currentUser: UserResponse = {
   updatedAt: '2026-05-01T10:00:00.000Z',
 };
 
+const pmUser: UserResponse = { ...currentUser, displayName: 'Pia PM', role: 'pm' };
+
 function createDashboardState({
   isInitialLoading = false,
   loadError = null,
   loading = false,
+  withMembers = true,
 }: {
   isInitialLoading?: boolean;
   loadError?: string | null;
   loading?: boolean;
+  withMembers?: boolean;
 } = {}) {
+  const members = withMembers ? [1, 2, 3] : undefined;
+
   return {
     activityState: {
       activityRows: shallowRef(activityRows),
@@ -100,8 +123,31 @@ function createDashboardState({
       isInitialLoading: ref(isInitialLoading),
       loadError: ref(loadError),
       loading: ref(loading),
+      members: ref(members),
+      projects: ref<ProjectListResponse>([]),
       refresh: dashboardMocks.refresh,
       stats: shallowRef(stats),
+    },
+    filtersState: {
+      dateRangeOptions: [],
+      filters: reactive({
+        dateRange: 'any',
+        projectId: null,
+        search: '',
+        sort: 'newest',
+        types: [],
+        userId: null,
+      }),
+      filteredRows: shallowRef(activityRows),
+      hasActiveFilters: ref(false),
+      matchingCount: ref(activityRows.length),
+      projectOptions: ref([]),
+      sortOptions: [],
+      totalCount: ref(activityRows.length),
+      typeOptions: [],
+      updateFilters: dashboardMocks.updateFilters,
+      userOptions: ref([]),
+      clearFilters: dashboardMocks.clearFilters,
     },
   };
 }
@@ -113,18 +159,32 @@ const DashboardPageSkeletonStub = {
 
 const DashboardRecentActivityFeedStub = {
   name: 'DashboardRecentActivityFeed',
-  props: ['canViewAll', 'expanded', 'rows'],
-  emits: ['toggleViewAll'],
-  template: '<div data-testid="activity-table">{{ rows.length }} rows | canViewAll={{ canViewAll }} | expanded={{ expanded }}<button data-testid="toggle-activity" @click="$emit(\'toggleViewAll\')">toggle</button></div>',
+  props: [
+    'canViewAll',
+    'dateRangeOptions',
+    'expanded',
+    'filters',
+    'hasActiveFilters',
+    'matchingCount',
+    'projectOptions',
+    'rows',
+    'showUserFilter',
+    'sortOptions',
+    'totalCount',
+    'typeOptions',
+    'userOptions',
+  ],
+  emits: ['toggleViewAll', 'update:filters', 'clearFilters'],
+  template: `<div data-testid="activity-table">{{ rows.length }} rows | canViewAll={{ canViewAll }} | expanded={{ expanded }} | matching={{ matchingCount }} of {{ totalCount }} | canFilter={{ hasActiveFilters }} | showUserFilter={{ showUserFilter }}<button data-testid="toggle-activity" @click="$emit('toggleViewAll')">toggle</button><button data-testid="update-activity-filters" @click="$emit('update:filters', { types: ['member'] })">filter</button><button data-testid="clear-activity-filters" @click="$emit('clearFilters')">clear</button></div>`,
 };
 
-function mountDashboardView() {
+function mountDashboardView(role: UserResponse['role'] = 'admin') {
   const pinia = createPinia();
   setActivePinia(pinia);
 
   const authStore = useAuthStore(pinia);
   authStore.accessToken = 'access-token';
-  authStore.profile = currentUser;
+  authStore.profile = role === 'admin' ? currentUser : pmUser;
 
   return mount(DashboardView, {
     global: {
@@ -137,23 +197,24 @@ function mountDashboardView() {
   });
 }
 
+function setState(state: ReturnType<typeof createDashboardState>): void {
+  dashboardMocks.activityState = state.activityState;
+  dashboardMocks.dataState = state.dataState;
+  dashboardMocks.filtersState = state.filtersState;
+}
+
 describe('DashboardView', () => {
   beforeEach(() => {
     dashboardMocks.errorToast.mockClear();
     dashboardMocks.refresh.mockClear();
     dashboardMocks.toggleActivityRows.mockClear();
-    const state = createDashboardState();
-    dashboardMocks.activityState = state.activityState;
-    dashboardMocks.dataState = state.dataState;
+    dashboardMocks.updateFilters.mockClear();
+    dashboardMocks.clearFilters.mockClear();
+    setState(createDashboardState());
   });
 
   it('renders the page skeleton during the first dashboard load', () => {
-    const state = createDashboardState({
-      isInitialLoading: true,
-      loading: true,
-    });
-    dashboardMocks.activityState = state.activityState;
-    dashboardMocks.dataState = state.dataState;
+    setState(createDashboardState({ isInitialLoading: true, loading: true }));
 
     const wrapper = mountDashboardView();
 
@@ -162,9 +223,7 @@ describe('DashboardView', () => {
   });
 
   it('renders request failures separately with retry', async () => {
-    const state = createDashboardState({ loadError: 'No scope' });
-    dashboardMocks.activityState = state.activityState;
-    dashboardMocks.dataState = state.dataState;
+    setState(createDashboardState({ loadError: 'No scope' }));
 
     const wrapper = mountDashboardView();
 
@@ -205,39 +264,86 @@ describe('DashboardView', () => {
     });
   });
 
-  it('passes dashboard source state into the activity preview composable', () => {
+  it('wires dashboard data into the activity filter composable', () => {
     const state = createDashboardState();
-    dashboardMocks.activityState = state.activityState;
-    dashboardMocks.dataState = state.dataState;
+    setState(state);
+
+    mountDashboardView();
+
+    expect(dashboardMocks.filtersOptions).toEqual({
+      activityRows: state.dataState.allActivityRows,
+      members: state.dataState.members,
+      projects: state.dataState.projects,
+    });
+  });
+
+  it('passes the filter composable results into the activity preview composable', () => {
+    const state = createDashboardState();
+    setState(state);
 
     mountDashboardView();
 
     expect(dashboardMocks.activityOptions).toEqual({
-      allActivityRows: state.dataState.allActivityRows,
-      initialLoaded: state.dataState.initialLoaded,
-      loadError: state.dataState.loadError,
-      loading: state.dataState.loading,
+      filteredActivityRows: state.filtersState.filteredRows,
     });
+  });
+
+  it('passes filter state and counts to the activity feed with a visible user filter', () => {
+    const state = createDashboardState();
+    state.filtersState.hasActiveFilters = ref(true);
+    state.filtersState.matchingCount = ref(1);
+    state.filtersState.totalCount = ref(15);
+    setState(state);
+
+    const wrapper = mountDashboardView();
+
+    expect(wrapper.get('[data-testid="activity-table"]').text()).toContain(
+      'matching=1 of 15',
+    );
+    expect(wrapper.get('[data-testid="activity-table"]').text()).toContain(
+      'canFilter=true',
+    );
+    expect(wrapper.get('[data-testid="activity-table"]').text()).toContain(
+      'showUserFilter=true',
+    );
+  });
+
+  it('hides the user filter when member data is unavailable for the PM role', () => {
+    setState(createDashboardState({ withMembers: false }));
+
+    const wrapper = mountDashboardView('pm');
+
+    expect(
+      wrapper.get('[data-testid="activity-table"]').text(),
+    ).toContain('showUserFilter=false');
+    expect(dashboardMocks.filtersOptions?.members?.value).toBeUndefined();
   });
 
   it('passes the view-all activity state and toggle action to the activity table', async () => {
     const state = createDashboardState();
     state.activityState.hasMoreActivity = ref(true);
     state.activityState.showAllActivity = ref(false);
-    dashboardMocks.activityState = state.activityState;
-    dashboardMocks.dataState = state.dataState;
+    setState(state);
 
     const wrapper = mountDashboardView();
+    const feed = wrapper.get('[data-testid="activity-table"]');
 
-    expect(wrapper.get('[data-testid="activity-table"]').text()).toContain(
-      'canViewAll=true',
-    );
-    expect(wrapper.get('[data-testid="activity-table"]').text()).toContain(
-      'expanded=false',
-    );
+    expect(feed.text()).toContain('canViewAll=true');
+    expect(feed.text()).toContain('expanded=false');
 
-    await wrapper.get('[data-testid="toggle-activity"]').trigger('click');
+    await feed.get('[data-testid="toggle-activity"]').trigger('click');
 
     expect(dashboardMocks.toggleActivityRows).toHaveBeenCalledTimes(1);
+  });
+
+  it('relays filter updates and clear filters to the filter composable', async () => {
+    const wrapper = mountDashboardView();
+    const feed = wrapper.get('[data-testid="activity-table"]');
+
+    await feed.get('[data-testid="update-activity-filters"]').trigger('click');
+    await feed.get('[data-testid="clear-activity-filters"]').trigger('click');
+
+    expect(dashboardMocks.updateFilters).toHaveBeenCalledWith({ types: ['member'] });
+    expect(dashboardMocks.clearFilters).toHaveBeenCalledTimes(1);
   });
 });
