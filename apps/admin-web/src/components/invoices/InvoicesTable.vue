@@ -25,9 +25,7 @@ import DatePicker from 'primevue/datepicker';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
-import Paginator from 'primevue/paginator';
 import Select from 'primevue/select';
-import type { PageState } from 'primevue/paginator';
 
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge.vue';
 import DataTable from 'primevue/datatable';
@@ -46,9 +44,9 @@ import {
 } from '@/lib/invoices-table';
 
 /**
- * Presentational invoice list table. Renders the header search/action bar,
+ : * Presentational invoice list table. Renders the header search/action bar,
  * the filter row, and desktop/mobile row markup, then emits typed intents —
- * filter updates, page changes, create-invoice, and row-opening. Fetching,
+ * filter updates, create-invoice, and row-opening. Fetching,
  * filter state ownership, toasts, and navigation stay with the parent view.
  */
 
@@ -63,10 +61,7 @@ const props = defineProps<{
   isMobileViewport: boolean;
   loading: boolean;
   placeholderRows?: boolean;
-  page: number;
   rows: InvoicesTableRow[];
-  rowsPerPage: number;
-  totalRecords: number;
 }>();
 
 const emit = defineEmits<{
@@ -76,7 +71,6 @@ const emit = defineEmits<{
   'move-row': [invoiceId: string];
   'row-click': [invoiceId: string];
   'update:filters': [filters: InvoicesTableFilterUpdate];
-  'update:page': [page: number];
 }>();
 
 const selection = defineModel<string[]>('selection', {default:()=>[]});
@@ -118,18 +112,6 @@ watch(
 const periodPicker =
   useDatePickerConfirmCancel<InvoicesDatePickerRangeValue>();
 
-
-const paginatorProps = computed(() => ({
-  currentPageReportTemplate:
-    'Showing {first}–{last} of {totalRecords}',
-  first: (props.page - 1) * props.rowsPerPage,
-  pageLinkSize: props.isMobileViewport ? 1 : 5,
-  rows: props.rowsPerPage,
-  template: props.isMobileViewport
-    ? 'FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink'
-    : props.totalRecords <= props.rowsPerPage ? 'CurrentPageReport PageLinks' : 'CurrentPageReport PrevPageLink PageLinks NextPageLink',
-  totalRecords: props.totalRecords,
-}));
 
 const desktopTitleRootClass =
   'text-brand flex w-full items-center justify-start rounded-none p-0 text-left text-[14px] leading-none font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
@@ -176,10 +158,6 @@ function updatePeriodFilter(
   if (isPartialDateRange(value)) return;
 
   updateFilters(fromInvoicesDatePickerRange(value));
-}
-
-function updatePage(event: PageState): void {
-  emit('update:page', event.page + 1);
 }
 
 function getProjectName(row: InvoicesTableRow): string {
@@ -539,14 +517,6 @@ const selectedPeriodLabel = computed(() => {
       </template>
     </Column>
   </DataTable>
-  <Paginator
-    v-if="rows.length && !$slots.error"
-    class="mt-3 w-full"
-    :pt="{ root: 'flex items-center', content: 'w-full', current: 'mr-auto text-xs text-text-muted', page: 'h-[38px] w-9 min-w-0 rounded-sm aria-[current=page]:bg-brand aria-[current=page]:text-text-inverse' }"
-    data-testid="invoices-table-paginator"
-    v-bind="paginatorProps"
-    @page="updatePage"
-  />
   <p
     v-if="personalGroup && !isMobileViewport"
     class="text-text-muted mt-4 text-xs leading-5"

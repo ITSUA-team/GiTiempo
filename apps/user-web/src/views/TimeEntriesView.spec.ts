@@ -474,26 +474,29 @@ async function mountView(
             </div>
           `,
         },
-        Paginator: {
-          emits: ["page"],
+        ListPagination: {
+          emits: ["update:page"],
           props: [
-            "first",
-            "pageLinkSize",
-            "rows",
-            "template",
+            "currentPage",
+            "rowsPerPage",
+            "totalRecords",
             "disabled",
+            "alwaysShow",
           ],
           template: `
-            <button
-              :data-first="first ?? 0"
-              :data-page-link-size="pageLinkSize ?? ''"
-              :data-rows="rows ?? 0"
-              :data-template="template ?? ''"
-              :disabled="disabled"
-              data-testid="paginator-page-2"
-              type="button"
-              @click="$emit('page', { page: 1 })"
-            >Page 2</button>
+            <div
+              :data-current-page="currentPage ?? 1"
+              :data-rows-per-page="rowsPerPage ?? 0"
+              :data-total-records="totalRecords ?? 0"
+              data-testid="time-entries-pagination"
+            >
+              <button
+                :disabled="disabled"
+                data-testid="paginator-page-2"
+                type="button"
+                @click="$emit('update:page', 2)"
+              >Page 2</button>
+            </div>
           `,
         },
         Skeleton: {
@@ -1309,10 +1312,10 @@ describe("TimeEntriesView", () => {
       wrapper.get('[data-testid="filter-task-autocomplete"]').attributes("data-model-title"),
     ).toBe("Improve reports filters");
     expect(
-      wrapper.get('[data-testid="paginator-page-2"]').attributes("data-first"),
-    ).toBe("40");
+      wrapper.get('[data-testid="time-entries-pagination"]').attributes("data-current-page"),
+    ).toBe("3");
     expect(
-      wrapper.get('[data-testid="paginator-page-2"]').attributes("data-rows"),
+      wrapper.get('[data-testid="time-entries-pagination"]').attributes("data-rows-per-page"),
     ).toBe("20");
     expect(router.currentRoute.value.query).toEqual({
       dateFrom: startOfLocalDay(new Date(2026, 3, 1)).toISOString(),
@@ -1646,29 +1649,21 @@ describe("TimeEntriesView", () => {
     expect(dateRangeFilter.attributes("data-pt-panel-class")).toContain("rounded-md");
   });
 
-  it("stacks the pagination card body vertically on mobile and uses 5 page links on desktop", async () => {
+  it("renders the ListPagination with correct props on desktop", async () => {
     const client = createClientMock();
     const { wrapper } = await mountView(client);
 
     await flushPromises();
 
-    const paginationCard = wrapper.get('[data-testid="time-entries-pagination"]');
+    const pagination = wrapper.get('[data-testid="time-entries-pagination"]');
 
-    expect(paginationCard.attributes("body-class")).toBe(
-      "flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between",
-    );
-
-    const paginator = wrapper.get('[data-testid="paginator-page-2"]');
-
-    expect(paginator.attributes("data-page-link-size")).toBe("5");
-    expect(paginator.attributes("data-template")).toBe(
-      "FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink",
-    );
-    expect(paginator.classes()).toContain("w-full");
-    expect(paginator.classes()).toContain("sm:w-auto");
+    expect(pagination.attributes("data-current-page")).toBe("1");
+    expect(pagination.attributes("data-rows-per-page")).toBe("20");
+    expect(pagination.attributes("data-total-records")).toBe("2");
+    expect(wrapper.get('[data-testid="paginator-page-2"]').attributes("disabled")).toBeUndefined();
   });
 
-  it("limits page links to 1 on mobile viewport to keep first/last buttons on one row", async () => {
+  it("renders the ListPagination on mobile viewport", async () => {
     mockMatchMedia(true);
 
     const client = createClientMock();
@@ -1676,12 +1671,7 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
 
-    const paginator = wrapper.get('[data-testid="paginator-page-2"]');
-
-    expect(paginator.attributes("data-page-link-size")).toBe("1");
-    expect(paginator.attributes("data-template")).toBe(
-      "FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink",
-    );
+    expect(wrapper.find('[data-testid="paginator-page-2"]').exists()).toBe(true);
 
     delete (window as Partial<Window>).matchMedia;
   });
