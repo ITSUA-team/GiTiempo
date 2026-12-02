@@ -5,6 +5,7 @@ import type {
   TaskResponse,
 } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
+import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import type { QueryClient } from "@tanstack/vue-query";
 
 import {
@@ -47,7 +48,7 @@ interface AppendUnsyncedProjectGitHubIssueOptionsInput<TTaskOption> {
   localTaskOptions: TTaskOption[];
   localTasks: TaskResponse[];
   hasKnownGitHubIssueSource?: boolean;
-  project: Pick<ProjectResponse, "accessScope" | "id" | "source"> | null;
+  project: Pick<ProjectResponse, "accessScope" | "id" | "source" | "referenceProvenance"> | null;
   mapGitHubIssue(issue: UnsyncedProjectGitHubIssue): TTaskOption;
 }
 
@@ -80,14 +81,26 @@ export function fetchCachedProjectGitHubIssuePage(input: {
 }
 
 export function supportsProjectGitHubIssueSuggestions(
-  project: Pick<ProjectResponse, "accessScope" | "source"> | null,
+  project: Pick<ProjectResponse, "accessScope" | "source" | "referenceProvenance"> | null,
   localTasks: Pick<TaskResponse, "githubIssue">[],
 ): boolean {
+  if (project === null || project.accessScope !== "project") {
+    return false;
+  }
+
+  // Extension-created projects (user-supplied provenance) were never verified
+  // against the GitHub API and may belong to an organization that restricts
+  // OAuth access. Skip the live issues fetch entirely for those projects.
+  if (
+    project.source === "github" &&
+    project.referenceProvenance === "user-supplied"
+  ) {
+    return false;
+  }
+
   return (
-    project !== null &&
-    project.accessScope === "project" &&
-    (project.source === "github" ||
-      localTasks.some((task) => task.githubIssue !== null))
+    project.source === "github" ||
+    localTasks.some((task) => task.githubIssue !== null)
   );
 }
 
@@ -152,6 +165,13 @@ export async function loadUnsyncedProjectGitHubIssues(input: {
 
     return { errorMessage: null, issues };
   } catch (error) {
+    // A 404 from this endpoint means the repository is not browsable — the
+    // organization is not allow-listed, restricts OAuth access, or the repo
+    // was deleted. That is a permanent "no issues available" state, not a
+    // transient error worth surfacing to the user.
+    if (isApiErrorStatus(error, [404])) {
+      return { errorMessage: null, issues: [] };
+    }
     return {
       errorMessage: getErrorMessage(error),
       issues: [],

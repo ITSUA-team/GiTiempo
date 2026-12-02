@@ -2,6 +2,7 @@ import type {
   GitHubRepositoryIssueListResponse,
   TaskResponse,
 } from "@gitiempo/shared";
+import { ApiError } from "@gitiempo/web-shared/http";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TimeEntriesClient } from "@/services/time-entries-client";
@@ -215,6 +216,29 @@ describe("loadUnsyncedProjectGitHubIssues", () => {
       issues: [],
     });
   });
+
+  it("treats a 404 as an empty result without surfacing an error", async () => {
+    const listProjectGitHubIssues = vi
+      .fn<TimeEntriesClient["listProjectGitHubIssues"]>()
+      .mockRejectedValue(
+        new ApiError("GitHub organization is not allowed in this workspace", {
+          status: 404,
+        }),
+      );
+    const client = createClientMock(listProjectGitHubIssues);
+
+    const result = await loadUnsyncedProjectGitHubIssues({
+      client,
+      localTasks: [],
+      projectId: PROJECT_ID,
+    });
+
+    expect(listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      errorMessage: null,
+      issues: [],
+    });
+  });
 });
 
 describe("fetchCachedProjectGitHubIssuePage", () => {
@@ -267,6 +291,7 @@ describe("appendUnsyncedProjectGitHubIssueOptions", () => {
       project: {
         accessScope: "project",
         id: PROJECT_ID,
+        referenceProvenance: null,
         source: "manual",
       },
     });
@@ -304,6 +329,7 @@ describe("appendUnsyncedProjectGitHubIssueOptions", () => {
       project: {
         accessScope: "own-time",
         id: PROJECT_ID,
+        referenceProvenance: "provider-verified",
         source: "github",
       },
     });
@@ -312,6 +338,95 @@ describe("appendUnsyncedProjectGitHubIssueOptions", () => {
     expect(result).toEqual({
       errorMessage: null,
       taskOptions: [savedTask],
+    });
+  });
+
+  it("skips the GitHub issues fetch for extension-created projects (user-supplied provenance)", async () => {
+    const listProjectGitHubIssues = vi
+      .fn<TimeEntriesClient["listProjectGitHubIssues"]>()
+      .mockResolvedValue(createGitHubIssueResponse([createIssue(2)]));
+    const client = createClientMock(listProjectGitHubIssues);
+    const localTask = { id: "local-task" };
+
+    const result = await appendUnsyncedProjectGitHubIssueOptions({
+      client,
+      localTaskOptions: [localTask],
+      localTasks: [],
+      mapGitHubIssue: (issue) => ({ id: issue.issueTitle }),
+      project: {
+        accessScope: "project",
+        id: PROJECT_ID,
+        referenceProvenance: "user-supplied",
+        source: "github",
+      },
+    });
+
+    expect(listProjectGitHubIssues).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      errorMessage: null,
+      taskOptions: [localTask],
+    });
+  });
+
+  it("fetches suggestions for provider-verified GitHub projects through the gate", async () => {
+    const listProjectGitHubIssues = vi
+      .fn<TimeEntriesClient["listProjectGitHubIssues"]>()
+      .mockResolvedValue(createGitHubIssueResponse([createIssue(3)]));
+    const client = createClientMock(listProjectGitHubIssues);
+    const localTask = { id: "local-task" };
+
+    const result = await appendUnsyncedProjectGitHubIssueOptions({
+      client,
+      localTaskOptions: [localTask],
+      localTasks: [],
+      mapGitHubIssue: (issue) => ({ id: issue.issueTitle }),
+      project: {
+        accessScope: "project",
+        id: PROJECT_ID,
+        referenceProvenance: "provider-verified",
+        source: "github",
+      },
+    });
+
+    expect(listProjectGitHubIssues).toHaveBeenCalledWith(PROJECT_ID, {
+      limit: 30,
+      state: "open",
+    });
+    expect(result).toEqual({
+      errorMessage: null,
+      taskOptions: [localTask, { id: "Issue 3" }],
+    });
+  });
+
+  it("suppresses a 404 silently even when the gate is bypassed via hasKnownGitHubIssueSource", async () => {
+    const listProjectGitHubIssues = vi
+      .fn<TimeEntriesClient["listProjectGitHubIssues"]>()
+      .mockRejectedValue(
+        new ApiError("GitHub organization is not allowed in this workspace", {
+          status: 404,
+        }),
+      );
+    const client = createClientMock(listProjectGitHubIssues);
+    const localTask = { id: "local-task" };
+
+    const result = await appendUnsyncedProjectGitHubIssueOptions({
+      client,
+      hasKnownGitHubIssueSource: true,
+      localTaskOptions: [localTask],
+      localTasks: [],
+      mapGitHubIssue: (issue) => ({ id: issue.issueTitle }),
+      project: {
+        accessScope: "project",
+        id: PROJECT_ID,
+        referenceProvenance: "user-supplied",
+        source: "github",
+      },
+    });
+
+    expect(listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      errorMessage: null,
+      taskOptions: [localTask],
     });
   });
 });
