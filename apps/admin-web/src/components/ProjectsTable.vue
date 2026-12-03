@@ -56,6 +56,7 @@ const props = defineProps<{
   memberFilterOptions: ProjectsTableFilterOption[];
   rows: ProjectsTableRow[];
   sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
+  title: string;
   visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
 }>();
 
@@ -123,7 +124,10 @@ const columns = Object.values(projectsTableColumns);
 
 <template>
   <div class="mb-4">
-    <SectionHeader title="Projects Table">
+    <SectionHeader :title="title">
+      <template #badge>
+        <slot name="badge" />
+      </template>
       <template #actions>
         <div class="flex w-full items-center gap-3 sm:w-auto">
           <IconField class="w-full sm:w-[260px]">

@@ -574,6 +574,12 @@ describe('Organization allow-list conversion (e2e)', () => {
       const { entity } = await seedAllowedOrganizationWithInstallation({
         login: 'Unlink-Org',
       });
+      // A managed project alone does not keep the demoted org listed.
+      await db.insert(projects).values({
+        workspaceId,
+        organizationId: entity.id,
+        name: 'Unlink Managed Only',
+      });
 
       const res = await request(app.getHttpServer())
         .post(`/organizations/${entity.id}/unlink-allow-list`)
@@ -582,7 +588,7 @@ describe('Organization allow-list conversion (e2e)', () => {
       expect(res.body).toMatchObject({
         id: entity.id,
         classification: 'external',
-        projectCount: 0,
+        projectCount: 1,
       });
 
       const [entityRow] = await db

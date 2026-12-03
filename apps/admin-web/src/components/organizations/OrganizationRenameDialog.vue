@@ -3,14 +3,13 @@ import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
 import InputText from 'primevue/inputtext';
 import type { OrganizationSummary } from '@gitiempo/shared';
-import { AppDialog, InlineRequestMessage } from '@gitiempo/web-shared';
 
+import OrganizationDialogShell from './OrganizationDialogShell.vue';
 import { organizationDisplayNameSchema } from './organization-dialog-helpers';
 
 const props = withDefaults(
   defineProps<{
     busy?: boolean;
-    /** Pre-mapped mutation error message from the parent. */
     error?: string;
     isOpen: boolean;
     organization: OrganizationSummary | null;
@@ -26,7 +25,6 @@ const emit = defineEmits<{
 const displayName = ref('');
 const fieldError = ref('');
 
-const requestError = computed(() => props.error ?? '');
 const canonicalLogin = computed(() => props.organization?.canonicalLogin ?? '');
 const trimmedName = computed(() => displayName.value.trim());
 const canSave = computed(
@@ -46,10 +44,6 @@ watch(
   { immediate: true },
 );
 
-function handleVisibleChange(nextVisible: boolean): void {
-  if (!nextVisible && !props.busy) emit('close');
-}
-
 function submit(): void {
   if (props.busy) return;
   const parsed = organizationDisplayNameSchema.safeParse(trimmedName.value);
@@ -66,23 +60,16 @@ function submit(): void {
 </script>
 
 <template>
-  <AppDialog
-    :closable="!busy"
-    :close-on-escape="!busy"
-    :dismissable-mask="!busy"
-    :draggable="false"
+  <OrganizationDialogShell
+    error-title="Could not rename this organization."
     header="Rename organization"
-    modal
-    :style="{ width: 'min(480px, calc(100vw - 2rem))' }"
-    :visible="isOpen"
     data-testid="organization-rename-dialog"
-    @update:visible="handleVisibleChange"
+    :is-open="isOpen"
+    :busy="busy"
+    :error="error"
+    dismissable-mask
+    @update:is-open="emit('close')"
   >
-    <InlineRequestMessage
-      v-if="requestError"
-      :message="requestError"
-      title="Could not rename this organization."
-    />
     <form
       class="flex flex-col gap-4 pt-2"
       @submit.prevent="submit"
@@ -116,24 +103,22 @@ function submit(): void {
         </small>
       </div>
     </form>
-    <template #footer>
-      <div class="flex justify-end gap-2">
-        <Button
-          data-testid="organization-rename-dialog-cancel"
-          :disabled="busy"
-          label="Cancel"
-          severity="secondary"
-          variant="text"
-          @click="emit('close')"
-        />
-        <Button
-          data-testid="organization-rename-dialog-save"
-          :disabled="!canSave"
-          :loading="busy"
-          label="Save"
-          @click="submit"
-        />
-      </div>
+    <template #footer-actions>
+      <Button
+        data-testid="organization-rename-dialog-cancel"
+        :disabled="busy"
+        label="Cancel"
+        severity="secondary"
+        variant="text"
+        @click="emit('close')"
+      />
+      <Button
+        data-testid="organization-rename-dialog-save"
+        :disabled="!canSave"
+        :loading="busy"
+        label="Save"
+        @click="submit"
+      />
     </template>
-  </AppDialog>
+  </OrganizationDialogShell>
 </template>

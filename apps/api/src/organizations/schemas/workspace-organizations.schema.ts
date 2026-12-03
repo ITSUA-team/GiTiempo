@@ -32,6 +32,7 @@ export const workspaceOrganizations = pgTable(
       .notNull(),
     normalizedLogin: text('normalized_login'),
     displayNameOverride: text('display_name_override'),
+    avatarUrl: text('avatar_url'),
     isArchived: boolean('is_archived').default(false).notNull(),
     createdByUserId: uuid('created_by_user_id').references(() => users.id, {
       onDelete: 'set null',

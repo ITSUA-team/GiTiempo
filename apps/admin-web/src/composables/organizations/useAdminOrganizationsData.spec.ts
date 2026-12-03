@@ -121,12 +121,10 @@ function primeCaches(queryClient: QueryClient): void {
 
 function mountOrganizationsData(
 	options: {
-		allProjectsCount?: number | undefined;
 		client: OrganizationsClientMock;
 		onError?: (message: string, error: unknown, action: string) => void;
 		refreshProjects?: () => Promise<unknown> | unknown;
 		scope?: ShallowRef<AdminServerStateScope>;
-		ungroupedCount?: number | undefined;
 	},
 	queryClient = createTestQueryClient(),
 ) {
@@ -136,12 +134,10 @@ function mountOrganizationsData(
 		defineComponent({
 			setup() {
 				data = useAdminOrganizationsData({
-					allProjectsCount: options.allProjectsCount,
 					onError: options.onError,
 					organizationsClient: options.client,
 					refreshProjects: options.refreshProjects,
 					scope: options.scope ?? shallowRef(workspaceScope),
-					ungroupedCount: options.ungroupedCount,
 				});
 
 				return () => null;
@@ -248,26 +244,6 @@ describe('useAdminOrganizationsData', () => {
 		expect(
 			data.filteredOrganizations.value.map(org => org.displayName),
 		).toEqual(['Acme Corp', 'Manual QA', 'Octo Labs']);
-	});
-
-	it('exposes presets with the provided workspace and ungrouped counts', async () => {
-		const client = createClientMock();
-		client.listOrganizations.mockResolvedValue(listResponse(fullList));
-		const { data } = mountOrganizationsData({
-			allProjectsCount: 24,
-			client,
-			ungroupedCount: 3,
-		});
-		await flushPromises();
-
-		expect(data.presets.value).toEqual([
-			{ count: 24, id: null, name: 'All projects' },
-			{
-				count: 3,
-				id: UNGROUPED_ORGANIZATION_ID,
-				name: 'Ungrouped',
-			},
-		]);
 	});
 
 	it('notifies the projects data layer on every selection change', async () => {

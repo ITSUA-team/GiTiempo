@@ -438,7 +438,9 @@ export class GithubTaskMaterializationService {
    * Resolves the repository owner to a persisted organization entity, creating
    * an external one in the same transaction when the owner has never been
    * tracked. The lookup is case-insensitive so concurrent starts using
-   * different owner casing collapse onto one entity.
+   * different owner casing collapse onto one entity. An archived owner is
+   * skipped (the resolved id is null) so newly materialized projects stay
+   * organization-less instead of silently attaching to an inactive entity.
    */
   private async resolveOwnerOrganizationId(
     executor: QueryExecutor,
@@ -464,12 +466,15 @@ export class GithubTaskMaterializationService {
     );
 
     const [existing] = await executor
-      .select({ id: workspaceOrganizations.id })
+      .select({
+        id: workspaceOrganizations.id,
+        isArchived: workspaceOrganizations.isArchived,
+      })
       .from(workspaceOrganizations)
       .where(entityCondition)
       .limit(1);
     if (existing) {
-      return existing.id;
+      return existing.isArchived ? null : existing.id;
     }
 
     const [created] = await executor
@@ -490,7 +495,10 @@ export class GithubTaskMaterializationService {
     }
 
     const [winner] = await executor
-      .select({ id: workspaceOrganizations.id })
+      .select({
+        id: workspaceOrganizations.id,
+        isArchived: workspaceOrganizations.isArchived,
+      })
       .from(workspaceOrganizations)
       .where(entityCondition)
       .limit(1);
@@ -500,7 +508,7 @@ export class GithubTaskMaterializationService {
         'Failed to persist external reference owner',
       );
     }
-    return winner.id;
+    return winner.isArchived ? null : winner.id;
   }
 
   private async createExternalProjectForRepo(

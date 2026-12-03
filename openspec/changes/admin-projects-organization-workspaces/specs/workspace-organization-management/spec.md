@@ -7,13 +7,13 @@ Define the admin-facing workspace organization lifecycle: listing organizations 
 ## ADDED Requirements
 
 ### Requirement: Workspace Organizations Are Listed With Classification
-The system SHALL provide an admin endpoint listing every workspace organization in one collection, including allowed organizations persisted by policy and external organizations derived from project external reference owners without a policy row plus persisted external organization entities. Each entry SHALL include id, login, displayName, classification (allowed, external, or manual), projectCount, isActive, and avatarUrl when GitHub-linked.
+The system SHALL provide an admin endpoint listing every workspace organization in one collection, including allowed organizations persisted by policy and external organizations derived from project external reference owners without a policy row plus persisted external organization entities. Each entry SHALL include id, canonicalLogin, displayName, classification (allowed, external, or manual), projectCount, isArchived, and avatarUrl when GitHub-linked.
 
 #### Scenario: Admin sees allowed and external organizations together
 - **GIVEN** a workspace has one allowed organization and one external organization whose owner is only known from external reference projects
 - **WHEN** an admin requests the organization list
 - **THEN** both organizations are returned in the same response with their classifications
-- **AND** each entry carries id, login, displayName, projectCount, isActive, and avatarUrl when GitHub-linked
+- **AND** each entry carries id, canonicalLogin, displayName, projectCount, isArchived, and avatarUrl when GitHub-linked
 
 #### Scenario: Non-admin is rejected
 - **GIVEN** an authenticated user without an admin role in the workspace
@@ -34,7 +34,7 @@ The organization list endpoint SHALL support case-insensitive search across orga
 - **GIVEN** a workspace contains organizations including one named acme-corp
 - **WHEN** an admin searches the list with the partial term acme
 - **THEN** only matching organizations such as acme-corp are returned
-- **AND** the search matches both the login and the displayName override
+- **AND** the search matches both the canonicalLogin and the displayName override
 
 #### Scenario: Filter returns external organizations only
 - **GIVEN** the workspace list contains allowed, external, and manual organizations

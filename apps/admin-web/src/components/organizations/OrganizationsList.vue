@@ -411,7 +411,7 @@ function updateSort(value: OrganizationListSort): void {
               </span>
             </Button>
             <div
-              class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+              class="flex shrink-0 items-center gap-0.5"
             >
               <Button
                 v-tooltip.bottom="`Rename ${organization.displayName}`"

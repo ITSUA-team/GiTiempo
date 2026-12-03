@@ -2,8 +2,8 @@
 import { computed } from 'vue';
 import Button from 'primevue/button';
 import type { OrganizationSummary } from '@gitiempo/shared';
-import { AppDialog, InlineRequestMessage } from '@gitiempo/web-shared';
 
+import OrganizationDialogShell from './OrganizationDialogShell.vue';
 import {
   organizationCountLabel,
   type OrganizationArchiveImpact,
@@ -12,7 +12,6 @@ import {
 const props = withDefaults(
   defineProps<{
     busy?: boolean;
-    /** Pre-mapped mutation error message from the parent. */
     error?: string;
     impact?: OrganizationArchiveImpact | null;
     isOpen: boolean;
@@ -26,7 +25,6 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const requestError = computed(() => props.error ?? '');
 const organizationName = computed(() => props.organization?.displayName ?? '');
 const impactParts = computed(() => {
   return [
@@ -44,26 +42,20 @@ const impactParts = computed(() => {
   ].filter((part): part is string => part !== null);
 });
 
-function handleVisibleChange(nextVisible: boolean): void {
-  if (!nextVisible && !props.busy) emit('close');
-}
-
 function handleArchive(): void {
   if (!props.busy) emit('archive');
 }
 </script>
 
 <template>
-  <AppDialog
-    :closable="!busy"
-    :close-on-escape="!busy"
-    :draggable="false"
+  <OrganizationDialogShell
+    error-title="Could not archive this organization."
     header="Archive organization"
-    modal
-    :style="{ width: 'min(480px, calc(100vw - 2rem))' }"
-    :visible="isOpen"
     data-testid="organization-archive-confirm"
-    @update:visible="handleVisibleChange"
+    :is-open="isOpen"
+    :busy="busy"
+    :error="error"
+    @update:is-open="emit('close')"
   >
     <div class="flex flex-col gap-3">
       <p class="text-text-muted text-sm">
@@ -76,31 +68,24 @@ function handleArchive(): void {
       >
         {{ impactParts.join(', ') }}
       </p>
-      <InlineRequestMessage
-        v-if="requestError"
-        :message="requestError"
-        title="Could not archive this organization."
-      />
     </div>
-    <template #footer>
-      <div class="flex justify-end gap-2">
-        <Button
-          data-testid="organization-archive-confirm-cancel"
-          :disabled="busy"
-          label="Cancel"
-          severity="secondary"
-          variant="text"
-          @click="emit('close')"
-        />
-        <Button
-          data-testid="organization-archive-confirm-submit"
-          :disabled="busy"
-          :loading="busy"
-          label="Archive"
-          severity="danger"
-          @click="handleArchive"
-        />
-      </div>
+    <template #footer-actions>
+      <Button
+        data-testid="organization-archive-confirm-cancel"
+        :disabled="busy"
+        label="Cancel"
+        severity="secondary"
+        variant="text"
+        @click="emit('close')"
+      />
+      <Button
+        data-testid="organization-archive-confirm-submit"
+        :disabled="busy"
+        :loading="busy"
+        label="Archive"
+        severity="danger"
+        @click="handleArchive"
+      />
     </template>
-  </AppDialog>
+  </OrganizationDialogShell>
 </template>

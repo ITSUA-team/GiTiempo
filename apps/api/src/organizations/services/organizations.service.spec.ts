@@ -224,6 +224,10 @@ function collectSqlText(node: unknown): string {
   if (Array.isArray(candidates.value)) {
     return candidates.value.map((chunk) => collectSqlText(chunk)).join('');
   }
+  const tableName = getTableName(node as never);
+  if (typeof tableName === 'string') {
+    return tableName;
+  }
   if (typeof (node as { name?: unknown }).name === 'string') {
     return (node as { name: string }).name;
   }
@@ -235,6 +239,7 @@ type AggregateRow = {
   classification: 'allowed' | 'external' | 'manual';
   normalizedLogin: string | null;
   displayNameOverride: string | null;
+  avatarUrl: string | null;
   isArchived: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -248,6 +253,7 @@ function aggregateRow(overrides: Partial<AggregateRow> = {}): AggregateRow {
     classification: 'manual',
     normalizedLogin: null,
     displayNameOverride: 'Gamma Manual',
+    avatarUrl: null,
     isArchived: false,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-02T00:00:00.000Z'),
@@ -269,7 +275,10 @@ function githubOrganizationsStub(
   return {
     validateOrganizationVisible:
       overrides.validateOrganizationVisible ??
-      vi.fn().mockResolvedValue('Acme-Corp'),
+      vi.fn().mockResolvedValue({
+        login: 'Acme-Corp',
+        avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
+      }),
   };
 }
 
@@ -327,6 +336,7 @@ describe('OrganizationsService', () => {
           classification: 'allowed',
           normalizedLogin: 'acme-corp',
           displayNameOverride: null,
+          avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
           projectCount: 3,
           activeProjectCount: 2,
         }),
@@ -361,12 +371,13 @@ describe('OrganizationsService', () => {
         isArchived: false,
         projectCount: 3,
         activeProjectCount: 2,
-        avatarUrl: null,
+        avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
       });
       expect(response.data[1]).toMatchObject({
         displayName: 'Beta Labs',
         canonicalLogin: 'beta-labs',
         classification: 'external',
+        avatarUrl: null,
       });
       expect(response.data[2]).toMatchObject({
         displayName: 'Gamma Manual',
@@ -635,14 +646,16 @@ describe('OrganizationsService', () => {
   });
 
   describe('renameOrganization', () => {
-    it('writes only the display name override and keeps the canonical login', async () => {
-      const db = createExecutor({
-        update: new Map<unknown, UpdateOutcome[]>([
-          [
-            workspaceOrganizations,
-            [{ rowCount: 1, returningRows: [{ id: 'org-external' }] }],
-          ],
+    function renameHarness(updatePlan: UpdateOutcome[], selectPlan: unknown[]) {
+      const tx = createExecutor({
+        select: new Map<unknown, unknown[]>([
+          [workspaceOrganizations, [selectPlan]],
         ]),
+        update: new Map<unknown, UpdateOutcome[]>([
+          [workspaceOrganizations, updatePlan],
+        ]),
+      });
+      const db = createExecutor({
         select: new Map<unknown, unknown[]>([
           [
             workspaceOrganizations,
@@ -657,6 +670,15 @@ describe('OrganizationsService', () => {
           ],
         ]),
       });
+      wireTransaction(db, tx);
+      return { tx, db };
+    }
+
+    it('writes only the display name override and keeps the canonical login', async () => {
+      const { tx, db } = renameHarness(
+        [{ rowCount: 1, returningRows: [{ id: 'org-external' }] }],
+        [],
+      );
       const service = serviceOf(db.executor);
 
       const result = await service.renameOrganization(
@@ -671,7 +693,7 @@ describe('OrganizationsService', () => {
         id: 'org-external',
         displayName: 'Beta Renamed',
       });
-      const updateChain = lastChain(db, workspaceOrganizations, 'update');
+      const updateChain = lastChain(tx, workspaceOrganizations, 'update');
       expect(updateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ displayNameOverride: 'Beta Renamed' }),
       );
@@ -685,12 +707,20 @@ describe('OrganizationsService', () => {
       ]);
     });
 
+    it('rejects a rename colliding with another organization name', async () => {
+      const { tx, db } = renameHarness([], [{ name: 'Existing Org' }]);
+      const service = serviceOf(db.executor);
+
+      await expect(
+        service.renameOrganization(adminUser, 'org-external', {
+          displayName: 'existing org',
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.executor.update).not.toHaveBeenCalled();
+    });
+
     it('rejects a rename of an unknown organization with 404', async () => {
-      const db = createExecutor({
-        update: new Map<unknown, UpdateOutcome[]>([
-          [workspaceOrganizations, [{ rowCount: 0, returningRows: [] }]],
-        ]),
-      });
+      const { db } = renameHarness([{ rowCount: 0, returningRows: [] }], []);
       const service = serviceOf(db.executor);
 
       await expect(
@@ -770,6 +800,15 @@ describe('OrganizationsService', () => {
         }),
       });
 
+      const updateTables = tx.executor.update.mock.calls.map((call) => call[0]);
+      // Tasks and entries are archived before the projects flip so the
+      // tasks subquery still sees the active project set (design D4).
+      expect(updateTables).toEqual([
+        tasks,
+        timeEntries,
+        projects,
+        workspaceOrganizations,
+      ]);
       const projectUpdateChain = lastChain(tx, projects, 'update');
       expect(projectUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false }),
@@ -778,10 +817,14 @@ describe('OrganizationsService', () => {
       expect(taskUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false }),
       );
-      const taskWhereText = collectSqlText(
-        taskUpdateChain.where.mock.calls[0][0],
+      expect(collectSqlText(taskUpdateChain.where.mock.calls[0][0])).toContain(
+        'project_id',
       );
-      expect(taskWhereText).toContain('project_id');
+      const activeProjectSubqueryText = collectSqlText(
+        lastChain(tx, projects, 'select').where.mock.calls[0][0],
+      );
+      expect(activeProjectSubqueryText).toContain('organization_id');
+      expect(activeProjectSubqueryText).toContain('is_active');
       const orgUpdateChain = lastChain(tx, workspaceOrganizations, 'update');
       expect(orgUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isArchived: true }),
@@ -1014,11 +1057,13 @@ describe('OrganizationsService', () => {
         id: string;
         classification: 'allowed' | 'external' | 'manual';
         normalizedLogin: string | null;
+        avatarUrl?: string | null;
       };
       lockedRow?: {
         id: string;
         classification: 'allowed' | 'external' | 'manual';
         normalizedLogin: string | null;
+        avatarUrl?: string | null;
       };
       policyRow?: { id: string; organizationId: string | null };
       summaryRows?: unknown[];
@@ -1102,8 +1147,74 @@ describe('OrganizationsService', () => {
         'update',
       );
       expect(classificationChain.set).toHaveBeenCalledWith(
-        expect.objectContaining({ classification: 'allowed' }),
+        expect.objectContaining({
+          classification: 'allowed',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
+        }),
       );
+    });
+
+    it('keeps the previously stored avatar when validation returns none', async () => {
+      const { tx, db } = conversionHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'external',
+          normalizedLogin: 'acme-corp',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/acme-old',
+        },
+      });
+      const service = serviceOf(
+        db.executor,
+        undefined,
+        githubOrganizationsStub({
+          validateOrganizationVisible: vi.fn().mockResolvedValue({
+            login: 'Acme-Corp',
+            avatarUrl: null,
+          }),
+        }),
+      );
+
+      await service.convertToAllowed(adminUser, 'org-1');
+
+      const updateChain = lastChain(tx, workspaceOrganizations, 'update');
+      expect(updateChain.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          classification: 'allowed',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/acme-old',
+        }),
+      );
+    });
+
+    it('returns the conversion with a null installation setup when setup fails', async () => {
+      const { tx, db } = conversionHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'external',
+          normalizedLogin: 'acme-corp',
+        },
+      });
+      const githubInstallations = githubInstallationsStub({
+        setup: vi
+          .fn()
+          .mockRejectedValue(
+            new ServiceUnavailableException('setup is unavailable'),
+          ),
+      });
+      const service = serviceOf(
+        db.executor,
+        undefined,
+        githubOrganizationsStub(),
+        githubInstallations,
+      );
+
+      const result = await service.convertToAllowed(adminUser, 'org-1');
+
+      expect(result.installationSetup).toBeNull();
+      expect(result.organization).toMatchObject({
+        id: 'org-1',
+        classification: 'allowed',
+      });
+      expect(tx.executor.update).toHaveBeenCalledWith(workspaceOrganizations);
     });
 
     it('reuses an existing policy row instead of duplicating it', async () => {
@@ -1154,6 +1265,40 @@ describe('OrganizationsService', () => {
       expect(
         githubOrganizations.validateOrganizationVisible,
       ).not.toHaveBeenCalled();
+      expect(githubInstallations.setup).not.toHaveBeenCalled();
+    });
+
+    it('returns the unconverted state without mutation when a concurrent convert wins the race', async () => {
+      const { tx, db } = conversionHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'external',
+          normalizedLogin: 'acme-corp',
+        },
+        lockedRow: {
+          id: 'org-1',
+          classification: 'allowed',
+          normalizedLogin: 'acme-corp',
+        },
+      });
+      const githubOrganizations = githubOrganizationsStub();
+      const githubInstallations = githubInstallationsStub();
+      const service = serviceOf(
+        db.executor,
+        undefined,
+        githubOrganizations,
+        githubInstallations,
+      );
+
+      const result = await service.convertToAllowed(adminUser, 'org-1');
+
+      expect(result).toMatchObject({
+        organization: { id: 'org-1', classification: 'allowed' },
+        installationSetup: null,
+      });
+      expect(db.executor.transaction).toHaveBeenCalled();
+      expect(tx.executor.update).not.toHaveBeenCalled();
+      expect(tx.executor.insert).not.toHaveBeenCalled();
       expect(githubInstallations.setup).not.toHaveBeenCalled();
     });
 
@@ -1218,6 +1363,58 @@ describe('OrganizationsService', () => {
       expect(tx.executor.update).not.toHaveBeenCalled();
       expect(tx.executor.insert).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [
+        'workspace_github_organization_connection_required',
+        'organization_promotion_connection_required',
+        'Authorize your GitHub account before promoting this organization',
+      ],
+      [
+        'workspace_github_organization_permission_required',
+        'organization_promotion_oauth_permission_required',
+        'Allow GitHub organization access before promoting this organization',
+      ],
+      [
+        'workspace_github_organization_oauth_access_blocked',
+        'organization_promotion_oauth_access_blocked',
+        'GitHub organization restricts OAuth access. Request approval from an organization owner.',
+      ],
+    ])(
+      'maps %s to its promotion 422 category and leaves the org external',
+      async (
+        upstreamCode: string,
+        expectedCode: string,
+        expectedMessage: string,
+      ) => {
+        const { tx, db } = conversionHarness({
+          orgRow: {
+            id: 'org-1',
+            classification: 'external',
+            normalizedLogin: 'acme-corp',
+          },
+        });
+        const githubOrganizations = githubOrganizationsStub({
+          validateOrganizationVisible: vi.fn().mockRejectedValue(
+            new BadRequestException({
+              code: upstreamCode,
+              error: 'BadRequest',
+              message: `Upstream failure: ${upstreamCode}`,
+            }),
+          ),
+        });
+        const service = serviceOf(db.executor, undefined, githubOrganizations);
+
+        await expect(
+          service.convertToAllowed(adminUser, 'org-1'),
+        ).rejects.toMatchObject({
+          status: 422,
+          response: { code: expectedCode, message: expectedMessage },
+        });
+        expect(tx.executor.update).not.toHaveBeenCalled();
+        expect(tx.executor.insert).not.toHaveBeenCalled();
+      },
+    );
 
     it('distinguishes transient provider failures from permission issues', async () => {
       const { db } = conversionHarness({
@@ -1389,7 +1586,7 @@ describe('OrganizationsService', () => {
   });
 
   describe('listOrganizations classification visibility', () => {
-    it('hides external organizations that hold no projects via the aggregate filter', async () => {
+    it('keeps non-external organizations in the list regardless of project counts', async () => {
       const db = createExecutor({
         select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
       });
@@ -1400,9 +1597,25 @@ describe('OrganizationsService', () => {
       const havingText = collectSqlText(
         lastChain(db, workspaceOrganizations).having.mock.calls[0][0],
       );
-      expect(havingText).toContain('count');
-      expect(havingText).toContain('classification');
-      expect(havingText).toContain("<> 'external'");
+      expect(havingText).toContain('classification <> external or');
+    });
+
+    it('requires an external-referenced project before an external organization is listed', async () => {
+      const db = createExecutor({
+        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
+      });
+      const service = serviceOf(db.executor);
+
+      await service.listOrganizations(adminUser, listQuery({}));
+
+      const havingText = collectSqlText(
+        lastChain(db, workspaceOrganizations).having.mock.calls[0][0],
+      );
+      expect(havingText).toContain('filter (where exists');
+      expect(havingText).toContain('project_external_refs');
+      expect(havingText).toContain('project_id');
+      // Managed-only projects alone must not keep an external org listed.
+      expect(havingText).not.toContain('count(id) > 0');
     });
   });
 });

@@ -191,50 +191,68 @@ describe('Organizations lifecycle (e2e)', () => {
     if (!installation) throw new Error('Failed to create test installation');
     installationId = installation.id;
 
-    await db.insert(projects).values([
-      {
-        workspaceId,
-        organizationId: allowedOrgId,
-        name: `Acme Platform ${suffix}`,
-        isActive: true,
-      },
-      {
-        workspaceId,
-        organizationId: allowedOrgId,
-        name: `Acme Client ${suffix}`,
-        isActive: true,
-      },
-      {
-        workspaceId,
-        organizationId: allowedOrgId,
-        name: `Acme Legacy ${suffix}`,
-        isActive: false,
-      },
-      {
-        workspaceId,
-        organizationId: externalOrgId,
-        name: `Beta Portal ${suffix}`,
-        isActive: true,
-      },
-      {
-        workspaceId,
-        organizationId: manualOrgId,
-        name: `Gamma Setup ${suffix}`,
-        isActive: true,
-      },
-      {
-        workspaceId,
-        organizationId: manualOrgId,
-        name: `Gamma Rollout ${suffix}`,
-        isActive: true,
-      },
-      {
-        workspaceId,
-        organizationId: archivedOrgId,
-        name: `Delta Archive ${suffix}`,
-        isActive: false,
-      },
-    ]);
+    const insertedProjects = await db
+      .insert(projects)
+      .values([
+        {
+          workspaceId,
+          organizationId: allowedOrgId,
+          name: `Acme Platform ${suffix}`,
+          isActive: true,
+        },
+        {
+          workspaceId,
+          organizationId: allowedOrgId,
+          name: `Acme Client ${suffix}`,
+          isActive: true,
+        },
+        {
+          workspaceId,
+          organizationId: allowedOrgId,
+          name: `Acme Legacy ${suffix}`,
+          isActive: false,
+        },
+        {
+          workspaceId,
+          organizationId: externalOrgId,
+          name: `Beta Portal ${suffix}`,
+          trackingMode: 'external-reference',
+          isActive: true,
+        },
+        {
+          workspaceId,
+          organizationId: manualOrgId,
+          name: `Gamma Setup ${suffix}`,
+          isActive: true,
+        },
+        {
+          workspaceId,
+          organizationId: manualOrgId,
+          name: `Gamma Rollout ${suffix}`,
+          isActive: true,
+        },
+        {
+          workspaceId,
+          organizationId: archivedOrgId,
+          name: `Delta Archive ${suffix}`,
+          isActive: false,
+        },
+      ])
+      .returning();
+    const betaProject = insertedProjects[3]!;
+
+    // Beta Portal tracks an external repository: the external organization
+    // stays listed only while this external ref exists.
+    await db.insert(projectExternalRefs).values({
+      workspaceId,
+      projectId: betaProject.id,
+      provider: 'github',
+      externalType: 'repository',
+      externalKey: 'beta-labs/beta-portal',
+      externalUrl: 'https://github.com/beta-labs/beta-portal',
+      referenceProvenance: 'user-supplied',
+      syncedAt: null,
+    });
   });
 
   afterAll(async () => {

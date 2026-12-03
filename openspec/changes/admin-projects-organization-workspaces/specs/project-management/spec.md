@@ -122,13 +122,13 @@ The system MUST allow admins and project managers to create provider-neutral pro
 
 ### Requirement: Project List Response Includes Organization Association
 
-The project list response SHALL include an optional organization field with the organization id, login, and classification for each project, so the frontend can group and display projects by organization without a separate fetch.
+The project list response SHALL include an optional organization field with the organization id, displayName, and classification for each project, so the frontend can group and display projects by organization without a separate fetch.
 
 #### Scenario: Associated project returns organization details
 
 - **GIVEN** a listed project is associated with an organization
 - **WHEN** the project list response is returned
-- **THEN** that project entry includes the organization id, login, and classification
+- **THEN** that project entry includes the organization id, displayName, and classification
 - **AND** the frontend groups and displays projects by organization without a separate fetch
 
 #### Scenario: Unassociated project omits the organization field

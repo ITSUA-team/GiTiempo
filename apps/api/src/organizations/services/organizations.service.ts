@@ -3,6 +3,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
   UnprocessableEntityException,
@@ -31,6 +32,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  ne,
   or,
   sql,
   type SQL,
@@ -59,6 +61,7 @@ type OrganizationAggregateRow = {
   classification: OrganizationClassification;
   normalizedLogin: string | null;
   displayNameOverride: string | null;
+  avatarUrl: string | null;
   isArchived: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -71,6 +74,7 @@ const organizationAggregateSelection = {
   classification: workspaceOrganizations.classification,
   normalizedLogin: workspaceOrganizations.normalizedLogin,
   displayNameOverride: workspaceOrganizations.displayNameOverride,
+  avatarUrl: workspaceOrganizations.avatarUrl,
   isArchived: workspaceOrganizations.isArchived,
   createdAt: workspaceOrganizations.createdAt,
   updatedAt: workspaceOrganizations.updatedAt,
@@ -109,7 +113,7 @@ function toOrganizationSummary(
     isArchived: row.isArchived,
     projectCount: row.projectCount,
     activeProjectCount: row.activeProjectCount,
-    avatarUrl: null,
+    avatarUrl: row.avatarUrl,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -130,6 +134,8 @@ function normalizeOrganizationDisplayName(value: string): string {
 
 @Injectable()
 export class OrganizationsService {
+  private readonly logger = new Logger(OrganizationsService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly members: MembersService,
@@ -185,13 +191,17 @@ export class OrganizationsService {
       orderBy.push(asc(nameOrderSql));
     }
 
-    // External organizations exist while their projects reference them: one
-    // with no projects left drops out of the management list (the entity row
-    // survives for potential re-promotion), while allowed and manual rows stay
-    // listed regardless of their project counts.
+    // External organizations exist while their projects still hold external
+    // references: one whose projects have no external-ref rows drops out of
+    // the management list (the entity row survives for potential
+    // re-promotion), while allowed and manual rows stay listed regardless of
+    // their project counts.
     const rows = await organizationAggregateQuery(this.db, and(...conditions)!)
       .having(
-        sql`count(${projects.id}) > 0 or ${workspaceOrganizations.classification} <> 'external'`,
+        or(
+          ne(workspaceOrganizations.classification, 'external'),
+          sql`count(${projects.id}) filter (where exists (select 1 from ${projectExternalRefs} where ${projectExternalRefs.projectId} = ${projects.id})) > 0`,
+        ),
       )
       .orderBy(...orderBy);
 
@@ -244,24 +254,33 @@ export class OrganizationsService {
 
     const displayName = normalizeOrganizationDisplayName(input.displayName);
 
-    const [renamed] = await this.db
-      .update(workspaceOrganizations)
-      .set({ displayNameOverride: displayName, updatedAt: new Date() })
-      .where(
-        and(
-          eq(workspaceOrganizations.id, id),
-          eq(workspaceOrganizations.workspaceId, workspaceId),
-        ),
-      )
-      .returning({ id: workspaceOrganizations.id });
+    const renamedId = await this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`organization-name:${workspaceId}`}))`,
+      );
+      await this.requireNameAvailable(tx, workspaceId, displayName, id);
 
-    if (!renamed) {
-      throw new NotFoundException('Organization not found');
-    }
+      const [renamed] = await tx
+        .update(workspaceOrganizations)
+        .set({ displayNameOverride: displayName, updatedAt: new Date() })
+        .where(
+          and(
+            eq(workspaceOrganizations.id, id),
+            eq(workspaceOrganizations.workspaceId, workspaceId),
+          ),
+        )
+        .returning({ id: workspaceOrganizations.id });
+
+      if (!renamed) {
+        throw new NotFoundException('Organization not found');
+      }
+
+      return renamed.id;
+    });
 
     return this.requireOrganizationSummary(
       workspaceId,
-      renamed.id,
+      renamedId,
       'organization_rename_response_missing',
     );
   }
@@ -314,20 +333,12 @@ export class OrganizationsService {
         );
       const projectIds = projectRows.map((row) => row.id);
 
-      const archivedProjects = await tx
-        .update(projects)
-        .set({ isActive: false, updatedAt: now })
-        .where(
-          and(
-            eq(projects.organizationId, organization.id),
-            eq(projects.workspaceId, workspaceId),
-            eq(projects.isActive, true),
-          ),
-        );
-
       let affectedTasks = 0;
       let stoppedRunningEntries = 0;
       if (projectIds.length > 0) {
+        // Runs before the projects flip so the active-project set is still
+        // visible to the subquery; only the tasks of active projects are
+        // archived, keeping both counters scoped to the same project set.
         const archivedTasks = await tx
           .update(tasks)
           .set({ isActive: false, updatedAt: now })
@@ -339,7 +350,12 @@ export class OrganizationsService {
                 tx
                   .select({ id: projects.id })
                   .from(projects)
-                  .where(eq(projects.organizationId, organization.id)),
+                  .where(
+                    and(
+                      eq(projects.organizationId, organization.id),
+                      eq(projects.isActive, true),
+                    ),
+                  ),
               ),
             ),
           );
@@ -352,6 +368,17 @@ export class OrganizationsService {
           now,
         );
       }
+
+      const archivedProjects = await tx
+        .update(projects)
+        .set({ isActive: false, updatedAt: now })
+        .where(
+          and(
+            eq(projects.organizationId, organization.id),
+            eq(projects.workspaceId, workspaceId),
+            eq(projects.isActive, true),
+          ),
+        );
 
       await tx
         .update(workspaceOrganizations)
@@ -508,10 +535,11 @@ export class OrganizationsService {
       );
     }
 
-    const canonicalLogin = await this.validatePromotionVisibility(
-      user,
-      organization.normalizedLogin,
-    );
+    const { login: canonicalLogin, avatarUrl } =
+      await this.validatePromotionVisibility(
+        user,
+        organization.normalizedLogin,
+      );
 
     const converted = await this.db.transaction(async (tx) => {
       const [locked] = await tx
@@ -519,6 +547,7 @@ export class OrganizationsService {
           id: workspaceOrganizations.id,
           classification: workspaceOrganizations.classification,
           normalizedLogin: workspaceOrganizations.normalizedLogin,
+          avatarUrl: workspaceOrganizations.avatarUrl,
         })
         .from(workspaceOrganizations)
         .where(
@@ -579,18 +608,36 @@ export class OrganizationsService {
 
       await tx
         .update(workspaceOrganizations)
-        .set({ classification: 'allowed', updatedAt: new Date() })
+        .set({
+          classification: 'allowed',
+          updatedAt: new Date(),
+          // The freshly validated avatar wins, but a null provider value
+          // never erases an avatar stored by a previous conversion.
+          avatarUrl: avatarUrl ?? locked.avatarUrl,
+        })
         .where(eq(workspaceOrganizations.id, locked.id));
       return true;
     });
 
     // The setup payload is only freshly issued for a real flip; a repeat
-    // promote returns the current state without duplicating records.
-    const installationSetup: OrganizationInstallationSetup | null = converted
-      ? await this.githubInstallations.setup(user, {
+    // promote returns the current state without duplicating records. The
+    // conversion above has already committed, so a failed setup must not
+    // surface as an error — the standalone endpoint can retry it.
+    let installationSetup: OrganizationInstallationSetup | null = null;
+    if (converted) {
+      try {
+        installationSetup = await this.githubInstallations.setup(user, {
           organizationLogin: canonicalLogin,
-        })
-      : null;
+        });
+      } catch (error) {
+        this.logger.error({
+          event: 'organizations.conversion_installation_setup_failed',
+          workspaceId,
+          organizationId: id,
+          reason: error instanceof Error ? error.message : 'unknown_error',
+        });
+      }
+    }
 
     const summary = await this.requireOrganizationSummary(
       workspaceId,
@@ -699,7 +746,7 @@ export class OrganizationsService {
   private async validatePromotionVisibility(
     user: AuthUser,
     normalizedLogin: string,
-  ): Promise<string> {
+  ): Promise<{ login: string; avatarUrl: string | null }> {
     try {
       return await this.githubOrganizations.validateOrganizationVisible(
         user,
@@ -757,6 +804,7 @@ export class OrganizationsService {
     tx: DbTransaction,
     workspaceId: string,
     name: string,
+    excludeOrganizationId?: string,
   ): Promise<void> {
     const [conflict] = await tx
       .select({
@@ -766,6 +814,9 @@ export class OrganizationsService {
       .where(
         and(
           eq(workspaceOrganizations.workspaceId, workspaceId),
+          excludeOrganizationId
+            ? ne(workspaceOrganizations.id, excludeOrganizationId)
+            : undefined,
           or(
             sql`lower(${workspaceOrganizations.normalizedLogin}) = lower(${name})`,
             sql`lower(${workspaceOrganizations.displayNameOverride}) = lower(${name})`,

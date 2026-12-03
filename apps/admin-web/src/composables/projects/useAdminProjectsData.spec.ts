@@ -174,7 +174,7 @@ describe('useAdminProjectsData', () => {
     expect(client.listMembers).toHaveBeenCalledTimes(1);
   });
 
-  it('refetches through the generation guards on every selection change', async () => {
+  it('maps the current selection into each refetch through the generation guards', async () => {
     const client = createClientMocks();
     stubSuccessfulDefaults(client);
     const organizationId = ref<string | null>(null);
@@ -183,8 +183,10 @@ describe('useAdminProjectsData', () => {
     await flushPromises();
 
     organizationId.value = UNGROUPED_ORGANIZATION_ID;
-    await flushPromises();
+    await data.refreshProjects();
+
     organizationId.value = ORGANIZATION_ID;
+    await data.refreshProjects();
     await flushPromises();
 
     expect(selectedOrganizationParams(client)).toEqual([
@@ -233,6 +235,7 @@ describe('useAdminProjectsData', () => {
     await flushPromises();
 
     organizationId.value = ORGANIZATION_ID;
+    await data.refreshProjects();
     await flushPromises();
 
     expect(data.projects.value).toEqual(organizationProjects);

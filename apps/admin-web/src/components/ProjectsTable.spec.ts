@@ -148,6 +148,7 @@ function mountProjectsTable(options: {
   loading?: boolean;
   rows?: ProjectsTableRow[];
   slots?: Record<string, string>;
+  title?: string;
 } = {}) {
   return mount(ProjectsTable, {
     props: {
@@ -160,6 +161,7 @@ function mountProjectsTable(options: {
       memberFilterOptions,
       rows: options.rows ?? createRows(),
       sourceFilterOptions,
+      title: options.title ?? 'Projects Table',
       visibilityFilterOptions,
     },
     slots: options.slots,
@@ -308,6 +310,24 @@ describe('ProjectsTable', () => {
     await newProjectButton.trigger('click');
 
     expect(wrapper.emitted('new-project')).toEqual([[]]);
+  });
+
+  it('renders the supplied section title with an optional badge inline', () => {
+    const wrapper = mountProjectsTable({
+      title: 'Acme Corp',
+      slots: { badge: '<span data-testid="panel-badge">Allowed</span>' },
+    });
+
+    const title = wrapper.get('h2');
+    const badge = wrapper.get('[data-testid="panel-badge"]');
+
+    expect(title.text()).toBe('Acme Corp');
+    expect(badge.element.parentElement).toBe(title.element.parentElement);
+    expect(
+      title.element.parentElement?.contains(
+        wrapper.get('input[aria-label="Search projects"]').element,
+      ),
+    ).toBe(false);
   });
 
   it('emits expanded row updates from the table shell contract', async () => {

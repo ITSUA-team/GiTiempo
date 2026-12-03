@@ -157,6 +157,16 @@ const stubs = {
     props: ['inputId', 'name'],
     template: '<input :id="inputId" :name="name" type="checkbox" />',
   },
+  InputText: {
+    props: {
+      disabled: Boolean,
+      fluid: Boolean,
+      invalid: Boolean,
+      name: String,
+    },
+    template:
+      '<input :name="name" :disabled="disabled" :data-invalid="invalid" type="text" />',
+  },
   Select: {
     name: 'Select',
     props: {
@@ -472,6 +482,44 @@ describe('ProjectEditForm', () => {
     });
   });
 
+  it('renders the project name as the first editable field', async () => {
+    const wrapper = mountProjectEditForm({ project: { visibility: 'private' } });
+    const nameInput = wrapper.get('[data-testid="edit-project-name"]');
+
+    expect(wrapper.get('label[for="edit-project-name"]').text()).toBe('Project name');
+    expect(wrapper.getComponent({ name: 'Form' }).props('initialValues')).toMatchObject({
+      name: 'Project Orion',
+    });
+    // The name input sits before the members section in the form layout.
+    expect(
+      (nameInput.element.compareDocumentPosition(
+        wrapper.get('label[for="edit-members"]').element,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    ).toBe(true);
+
+    await nameInput.setValue('Orion Renamed');
+
+    expect((nameInput.element as HTMLInputElement).value).toBe('Orion Renamed');
+  });
+
+  it('includes the project name in the save payload', async () => {
+    const wrapper = mountProjectEditForm();
+    submitOptions = { name: 'Orion Renamed' };
+
+    await wrapper.get('[data-testid="project-edit-form-submit"]').trigger('click');
+
+    expect(wrapper.emitted('save')?.[0]).toEqual([
+      {
+        name: 'Orion Renamed',
+        defaultBillableForTasks: true,
+        timeRoundingStepMinutes: null,
+        managerUserId: 'user-2',
+        visibility: 'public',
+        memberIds: ['user-2'],
+      },
+    ]);
+  });
+
   it('saves the selected rounding step value', async () => {
     const wrapper = mountProjectEditForm();
     submitOptions = { timeRoundingStepMinutes: 10 };
@@ -480,6 +528,7 @@ describe('ProjectEditForm', () => {
 
     expect(wrapper.emitted('save')?.[0]).toEqual([
       {
+        name: 'Project Orion',
         defaultBillableForTasks: true,
         timeRoundingStepMinutes: 10,
         managerUserId: 'user-2',
@@ -497,6 +546,7 @@ describe('ProjectEditForm', () => {
 
     expect(wrapper.emitted('save')?.[0]).toEqual([
       {
+        name: 'Project Orion',
         defaultBillableForTasks: true,
         timeRoundingStepMinutes: null,
         managerUserId: 'user-2',

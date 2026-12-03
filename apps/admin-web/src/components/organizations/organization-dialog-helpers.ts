@@ -46,10 +46,7 @@ export function promoteOrganizationErrorMessage(error: unknown): string {
  * carry the linked-entry count, so the docs guard copy renders without a number.
  */
 export function deleteOrganizationErrorMessage(error: unknown): string {
-  const message = getErrorMessage(
-    error,
-    'Unable to delete this organization.',
-  );
+  const message = getErrorMessage(error, 'Unable to delete this organization.');
 
   return /invoice/i.test(message)
     ? 'Time entries are linked to invoices. Remove invoice links before deleting.'

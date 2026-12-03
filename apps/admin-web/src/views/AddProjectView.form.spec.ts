@@ -17,6 +17,7 @@ const testMocks = vi.hoisted(() => ({
   getWorkspaceSettings: vi.fn(),
   importGitHubProjects: vi.fn(),
   listMembers: vi.fn(),
+  routeQuery: {} as Record<string, unknown>,
   routerPush: vi.fn(),
   successToast: vi.fn(),
 }));
@@ -27,6 +28,7 @@ vi.mock('vue-router', async (importOriginal) => {
   return {
     ...actual,
     useRouter: () => ({ push: testMocks.routerPush }),
+    useRoute: () => ({ query: testMocks.routeQuery }),
   };
 });
 
@@ -135,6 +137,7 @@ async function submit(wrapper: ReturnType<typeof mountWithRealForm>) {
 describe('AddProjectView with the real PrimeVue form', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    testMocks.routeQuery = {};
     testMocks.listMembers.mockResolvedValue([]);
     testMocks.createProject.mockResolvedValue({ id: 'project-1' });
     testMocks.getWorkspaceSettings.mockResolvedValue(
@@ -152,6 +155,7 @@ describe('AddProjectView with the real PrimeVue form', () => {
     expect(testMocks.createProject).toHaveBeenCalledWith({
       defaultBillableForTasks: true,
       name: 'Customer Portal',
+      organizationId: null,
       timeRoundingStepMinutes: null,
       visibility: 'private',
     });
@@ -193,6 +197,7 @@ describe('AddProjectView with the real PrimeVue form', () => {
     expect(testMocks.createProject).toHaveBeenCalledWith({
       defaultBillableForTasks: true,
       name: 'Second Try',
+      organizationId: null,
       timeRoundingStepMinutes: null,
       visibility: 'private',
     });

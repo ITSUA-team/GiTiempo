@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, effectScope, onBeforeUnmount, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   WorkspaceRoles,
   type WorkspaceMemberListResponse,
@@ -51,8 +51,17 @@ type FormFieldState = { value?: unknown } | undefined;
 type FormState = Record<string, FormFieldState>;
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const { errorToast } = useToasts();
+
+// Passed by ProjectsView.handleNewProject so a manual project lands in the
+// organization the user was viewing instead of the ungrouped preset.
+const organizationId = computed(() => {
+  const raw = route.query.organizationId;
+  if (typeof raw === 'string' && raw.length > 0) return raw;
+  return null;
+});
 
 const accessToken = computed(() => authStore.accessToken);
 const scope = computed(() => getAdminServerStateScope(accessToken.value));
@@ -324,6 +333,7 @@ async function handleSubmit({
           await adminProjectsClient.createProject({
             defaultBillableForTasks: formValues.defaultBillableForTasks,
             name: trimmedName,
+            organizationId: organizationId.value,
             timeRoundingStepMinutes: toApiRoundingStepMinutes(formValues.timeRoundingStepMinutes),
             visibility: formValues.visibility,
           })
@@ -341,7 +351,12 @@ async function handleSubmit({
     }
 
     if (!viewActive || !isCurrent()) return;
-    await router.push({ name: routeNames.projects });
+    await router.push({
+      name: routeNames.projects,
+      ...(organizationId.value
+        ? { query: { organizationId: organizationId.value } }
+        : {}),
+    });
   } catch (err) {
     if (!viewActive || !isCurrent()) return;
     if (isNameConflict(err)) {
@@ -362,12 +377,23 @@ async function handleSubmit({
   }
 }
 
+// The API also returns 409 for other conflicts (e.g. assigning a project to
+// an archived organization); only the name-conflict message becomes the
+// inline field error, everything else falls through to the error toast.
 function isNameConflict(error: unknown): boolean {
-  return isApiErrorStatus(error, [409]);
+  return (
+    isApiErrorStatus(error, [409]) &&
+    error.message.includes('already exists in this workspace')
+  );
 }
 
 function handleBack(): void {
-  router.push({ name: routeNames.projects });
+  router.push({
+    name: routeNames.projects,
+    ...(organizationId.value
+      ? { query: { organizationId: organizationId.value } }
+      : {}),
+  });
 }
 
 watch(

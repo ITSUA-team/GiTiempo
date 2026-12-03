@@ -150,10 +150,8 @@ export class WorkspaceGitHubOrganizationsService {
       return this.toResponse(existing);
     }
 
-    const organizationLogin = await this.validateVisibleOrganization(
-      user,
-      input,
-    );
+    const { login: organizationLogin, avatarUrl } =
+      await this.validateVisibleOrganization(user, input);
 
     try {
       const row = await this.db.transaction(async (tx) => {
@@ -162,6 +160,7 @@ export class WorkspaceGitHubOrganizationsService {
           user.workspaceId,
           normalizedLogin,
           organizationLogin,
+          avatarUrl,
         );
         const [createdRow] = await tx
           .insert(workspaceGitHubOrganizations)
@@ -272,15 +271,16 @@ export class WorkspaceGitHubOrganizationsService {
   }
 
   /**
-   * Resolves the canonical login of a GitHub organization the promoting
-   * admin's connected account can access, running the allow-list OAuth
-   * membership validation. Shared by the allow-list add flow and the
-   * external → allowed conversion endpoint.
+   * Resolves the canonical login and owner avatar of a GitHub organization the
+   * promoting admin's connected account can access, running the allow-list
+   * OAuth membership validation. Shared by the allow-list add flow and the
+   * external → allowed conversion endpoint. The avatar comes from the same
+   * validation responses, so conversion never incurs an extra GitHub call.
    */
   async validateOrganizationVisible(
     user: AuthUser,
     organizationLogin: string,
-  ): Promise<string> {
+  ): Promise<{ login: string; avatarUrl: string | null }> {
     return this.validateVisibleOrganization(user, { organizationLogin });
   }
 
@@ -342,7 +342,9 @@ export class WorkspaceGitHubOrganizationsService {
   /**
    * Resolves the organization entity for a policy row: find-or-create by
    * case-insensitive login inside the policy transaction, flipping an
-   * existing entity to 'allowed'. The entity lock serializes the flip with
+   * existing entity to 'allowed'. Existing entities only adopt the validated
+   * avatar when their own is null, so repeated adds never overwrite it with
+   * a degraded provider value. The entity lock serializes the flip with
    * remove()/unlink which demote that same classification.
    */
   private async resolveAllowedOrganizationEntity(
@@ -350,6 +352,7 @@ export class WorkspaceGitHubOrganizationsService {
     workspaceId: string,
     normalizedLogin: string,
     organizationLogin: string,
+    avatarUrl: string | null,
   ): Promise<string> {
     const entityCondition = and(
       eq(workspaceOrganizations.workspaceId, workspaceId),
@@ -359,6 +362,7 @@ export class WorkspaceGitHubOrganizationsService {
       .select({
         id: workspaceOrganizations.id,
         classification: workspaceOrganizations.classification,
+        avatarUrl: workspaceOrganizations.avatarUrl,
       })
       .from(workspaceOrganizations)
       .where(entityCondition)
@@ -367,7 +371,7 @@ export class WorkspaceGitHubOrganizationsService {
 
     const [existing] = await selectEntityId;
     if (existing) {
-      await this.classifyEntityAllowed(db, existing);
+      await this.classifyEntityAllowed(db, existing, avatarUrl);
       return existing.id;
     }
 
@@ -377,6 +381,7 @@ export class WorkspaceGitHubOrganizationsService {
         workspaceId,
         classification: 'allowed',
         normalizedLogin: organizationLogin,
+        avatarUrl,
       })
       // The unique index guarding this insert is keyed on
       // lower(normalized_login), an expression a column-list conflict target
@@ -394,7 +399,7 @@ export class WorkspaceGitHubOrganizationsService {
         'GitHub organization entity could not be resolved for this workspace',
       );
     }
-    await this.classifyEntityAllowed(db, winner);
+    await this.classifyEntityAllowed(db, winner, avatarUrl);
     return winner.id;
   }
 
@@ -403,15 +408,27 @@ export class WorkspaceGitHubOrganizationsService {
     entity: {
       id: string;
       classification: OrganizationClassification;
+      avatarUrl: string | null;
     },
+    avatarUrl: string | null,
   ): Promise<void> {
     if (entity.classification === 'allowed') {
+      if (entity.avatarUrl === null && avatarUrl !== null) {
+        await db
+          .update(workspaceOrganizations)
+          .set({ avatarUrl })
+          .where(eq(workspaceOrganizations.id, entity.id));
+      }
       return;
     }
 
     await db
       .update(workspaceOrganizations)
-      .set({ classification: 'allowed', updatedAt: new Date() })
+      .set({
+        classification: 'allowed',
+        updatedAt: new Date(),
+        avatarUrl: avatarUrl ?? entity.avatarUrl,
+      })
       .where(eq(workspaceOrganizations.id, entity.id));
   }
 
@@ -602,7 +619,7 @@ export class WorkspaceGitHubOrganizationsService {
   private async validateVisibleOrganization(
     user: AuthUser,
     input: AddWorkspaceGitHubOrganizationInput,
-  ): Promise<string> {
+  ): Promise<{ login: string; avatarUrl: string | null }> {
     const status = await this.accounts.status(user.sub);
     if (status.status !== 'connected') {
       throw createGitHubOrganizationBadRequest(
@@ -637,7 +654,7 @@ export class WorkspaceGitHubOrganizationsService {
     );
 
     if (matchedOwner) {
-      return matchedOwner.login;
+      return { login: matchedOwner.login, avatarUrl: matchedOwner.avatarUrl };
     }
 
     let membership;
@@ -656,7 +673,7 @@ export class WorkspaceGitHubOrganizationsService {
       membership.state === 'active' &&
       normalizeGitHubLogin(membership.login) === normalizedLogin
     ) {
-      return membership.login;
+      return { login: membership.login, avatarUrl: membership.avatarUrl };
     }
 
     let memberships;
@@ -679,7 +696,10 @@ export class WorkspaceGitHubOrganizationsService {
       );
     }
 
-    return matchedMembership.login;
+    return {
+      login: matchedMembership.login,
+      avatarUrl: matchedMembership.avatarUrl,
+    };
   }
 
   private async invalidateRejectedOAuth(

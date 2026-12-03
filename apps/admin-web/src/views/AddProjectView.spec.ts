@@ -16,6 +16,7 @@ const testMocks = vi.hoisted(() => ({
   getWorkspaceSettings: vi.fn(),
   importGitHubProjects: vi.fn(),
   listMembers: vi.fn(),
+  routeQuery: {} as Record<string, unknown>,
   routerPush: vi.fn(),
   successToast: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock('vue-router', async (importOriginal) => {
   return {
     ...actual,
     useRouter: () => ({ push: testMocks.routerPush }),
+    useRoute: () => ({ query: testMocks.routeQuery }),
   };
 });
 
@@ -74,6 +76,8 @@ const projectResponse = {
   visibility: 'private',
   workspaceId: 'workspace-1',
 };
+
+const ORGANIZATION_ID = '55555555-5555-4555-8555-555555555555';
 
 function createWorkspaceSettingsFixture(
   overrides: Partial<WorkspaceSettingsResponse> = {},
@@ -338,6 +342,7 @@ describe('AddProjectView', () => {
     testMocks.getWorkspaceSettings.mockReset();
     testMocks.importGitHubProjects.mockReset();
     testMocks.listMembers.mockReset();
+    testMocks.routeQuery = {};
     testMocks.routerPush.mockReset();
     testMocks.successToast.mockReset();
 
@@ -398,12 +403,34 @@ describe('AddProjectView', () => {
     expect(testMocks.createProject).toHaveBeenCalledWith({
       defaultBillableForTasks: false,
       name: 'Customer Portal',
+      organizationId: null,
       timeRoundingStepMinutes: null,
       visibility: 'private',
     });
     expect(testMocks.assignMember).toHaveBeenCalledWith('project-1', 'pm-user');
     expect(testMocks.successToast).not.toHaveBeenCalled();
     expect(testMocks.routerPush).toHaveBeenCalledWith({ name: 'admin-projects' });
+  });
+
+  it('creates the project inside the organization passed as a query param', async () => {
+    testMocks.routeQuery = { organizationId: ORGANIZATION_ID };
+    const wrapper = mountAddProjectView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="submit-project-form"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.createProject).toHaveBeenCalledWith({
+      defaultBillableForTasks: false,
+      name: 'Customer Portal',
+      organizationId: ORGANIZATION_ID,
+      timeRoundingStepMinutes: null,
+      visibility: 'private',
+    });
+    expect(testMocks.routerPush).toHaveBeenCalledWith({
+      name: 'admin-projects',
+      query: { organizationId: ORGANIZATION_ID },
+    });
   });
 
   it('keeps the shared settings fields in both source modes and hides the rounding step for GitHub imports', async () => {
@@ -538,6 +565,27 @@ describe('AddProjectView', () => {
       'already exists in this workspace',
     );
     expect(testMocks.errorToast).not.toHaveBeenCalled();
+    expect(testMocks.routerPush).not.toHaveBeenCalled();
+  });
+
+  it('toasts a 409 that is not a name conflict instead of blaming the project name', async () => {
+    testMocks.createProject.mockRejectedValue(
+      new ApiError('Cannot assign project to archived organization', {
+        code: null,
+        status: 409,
+      }),
+    );
+    const wrapper = mountAddProjectView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="submit-project-form"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="project-name-conflict"]').exists()).toBe(false);
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'Cannot assign project to archived organization',
+      expect.objectContaining({ error: expect.anything() }),
+    );
     expect(testMocks.routerPush).not.toHaveBeenCalled();
   });
 
@@ -677,6 +725,7 @@ describe('AddProjectView', () => {
     expect(testMocks.createProject).toHaveBeenCalledWith({
       defaultBillableForTasks: false,
       name: 'Customer Portal',
+      organizationId: null,
       timeRoundingStepMinutes: 10,
       visibility: 'private',
     });

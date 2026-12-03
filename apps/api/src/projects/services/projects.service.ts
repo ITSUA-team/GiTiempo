@@ -874,7 +874,10 @@ export class ProjectsService {
       return null;
     }
     const [row] = await db
-      .select({ id: workspaceOrganizations.id })
+      .select({
+        id: workspaceOrganizations.id,
+        isArchived: workspaceOrganizations.isArchived,
+      })
       .from(workspaceOrganizations)
       .where(
         and(
@@ -884,6 +887,11 @@ export class ProjectsService {
       )
       .limit(1);
     if (!row) throw new NotFoundException('Organization not found');
+    if (row.isArchived) {
+      throw new ConflictException(
+        'Cannot assign project to archived organization',
+      );
+    }
     return row.id;
   }
 

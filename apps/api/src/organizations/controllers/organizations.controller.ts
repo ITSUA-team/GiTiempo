@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -76,7 +77,7 @@ export class OrganizationsController {
   @ZodSerializerDto(OrganizationSummaryResponseDto)
   renameOrganization(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() body: RenameOrganizationDto,
   ): Promise<OrganizationSummaryResponseDto> {
     return this.organizations.renameOrganization(user, id, body);
@@ -91,7 +92,7 @@ export class OrganizationsController {
   @ZodSerializerDto(ArchiveOrganizationResponseDto)
   archiveOrganization(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ): Promise<ArchiveOrganizationResponseDto> {
     return this.organizations.archiveOrganization(user, id);
   }
@@ -105,7 +106,7 @@ export class OrganizationsController {
   @ZodSerializerDto(DeleteOrganizationResponseDto)
   deleteOrganization(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ): Promise<DeleteOrganizationResponseDto> {
     return this.organizations.deleteOrganization(user, id);
   }
@@ -119,7 +120,7 @@ export class OrganizationsController {
   @ZodSerializerDto(ConvertToAllowedResponseDto)
   convertToAllowed(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ): Promise<ConvertToAllowedResponseDto> {
     return this.organizations.convertToAllowed(user, id);
   }
@@ -133,7 +134,7 @@ export class OrganizationsController {
   @ZodSerializerDto(OrganizationSummaryResponseDto)
   unlinkAllowList(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ): Promise<OrganizationSummaryResponseDto> {
     return this.organizations.unlinkAllowList(user, id);
   }

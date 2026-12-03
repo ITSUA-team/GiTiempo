@@ -34,6 +34,7 @@ const testMocks = vi.hoisted(() => ({
   removeAssignment: vi.fn(),
   renameOrganization: vi.fn(),
   requireConfirmation: vi.fn(),
+  routeQuery: {} as Record<string, unknown>,
   routerPush: vi.fn(),
   successToast: vi.fn(),
   unlinkFromAllowList: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('vue-router', async (importOriginal) => {
   return {
     ...actual,
     useRouter: () => ({ push: testMocks.routerPush }),
+    useRoute: () => ({ query: testMocks.routeQuery }),
   };
 });
 
@@ -278,9 +280,12 @@ const ProjectsTableStub = {
     memberFilterOptions: { type: Array, required: true },
     rows: { type: Array, required: true },
     sourceFilterOptions: { type: Array, required: true },
+    title: { type: String, required: true },
     visibilityFilterOptions: { type: Array, required: true },
   },
   template: `<div data-testid="projects-table">
+    <h2 data-testid="projects-panel-title">{{ title }}</h2>
+    <slot name="badge" />
     {{ rows.length }} rows | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }}
     <button
       v-if="rows[0]"
@@ -312,11 +317,11 @@ const ProjectEditFormStub = {
       Edit {{ project.name }} with {{ allMembers.length }} members | saving={{ saving }} | rounding={{ workspaceRoundingStepMinutes }}
       <button
         data-testid="project-edit-save"
-        @click="$emit('save', { defaultBillableForTasks: project.defaultBillableForTasks, timeRoundingStepMinutes: null, visibility: 'private', memberIds: ['user-3'] })"
+        @click="$emit('save', { name: project.name, defaultBillableForTasks: project.defaultBillableForTasks, timeRoundingStepMinutes: null, visibility: 'private', memberIds: ['user-3'] })"
       />
       <button
         data-testid="project-edit-save-default-change"
-        @click="$emit('save', { defaultBillableForTasks: !project.defaultBillableForTasks, timeRoundingStepMinutes: project.timeRoundingStepMinutes ?? null, visibility: project.visibility, memberIds: [] })"
+        @click="$emit('save', { name: project.name, defaultBillableForTasks: !project.defaultBillableForTasks, timeRoundingStepMinutes: project.timeRoundingStepMinutes ?? null, visibility: project.visibility, memberIds: [] })"
       />
       <button
         v-if="project.isActive"
@@ -516,6 +521,7 @@ describe('ProjectsView', () => {
     testMocks.removeAssignment.mockReset();
     testMocks.renameOrganization.mockReset();
     testMocks.requireConfirmation.mockReset();
+    testMocks.routeQuery = {};
     testMocks.routerPush.mockReset();
     testMocks.successToast.mockReset();
     testMocks.unlinkFromAllowList.mockReset();
@@ -656,6 +662,11 @@ describe('ProjectsView', () => {
       .trigger('click');
     await flushPromises();
 
+    // The selection change must trigger exactly one projects fetch: the
+    // organizations composable selection watcher refreshes via the
+    // `refreshProjects` callback. `useAdminProjectsData` no longer watches
+    // the same ref.
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
       'Acme Corp',
     );
@@ -840,7 +851,7 @@ describe('ProjectsView', () => {
     ).toBe(false);
   });
 
-  it('opens the convert dialog from the selected organization header and submits it', async () => {
+  it('opens the convert dialog from the organization row and submits it', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
 
@@ -848,7 +859,11 @@ describe('ProjectsView', () => {
       .get(`[data-testid="organization-option-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper.get('[data-testid="organization-convert-action"]').trigger('click');
+    await wrapper
+      .get(
+        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
+      )
+      .trigger('click');
     expect(
       wrapper.find('[data-testid="organization-convert-dialog"]').exists(),
     ).toBe(true);
@@ -885,7 +900,11 @@ describe('ProjectsView', () => {
       .get(`[data-testid="organization-option-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper.get('[data-testid="organization-convert-action"]').trigger('click');
+    await wrapper
+      .get(
+        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
+      )
+      .trigger('click');
     await wrapper
       .get('[data-testid="organization-convert-dialog-submit"]')
       .trigger('click');
@@ -899,7 +918,7 @@ describe('ProjectsView', () => {
     ).toBe(false);
   });
 
-  it('opens the unlink confirmation from the selected organization header and submits it', async () => {
+  it('opens the unlink confirmation from the organization row and submits it', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
 
@@ -907,7 +926,9 @@ describe('ProjectsView', () => {
       .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper.get('[data-testid="organization-unlink-action"]').trigger('click');
+    await wrapper
+      .get(`[data-testid="organization-action-unlink-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
     expect(
       wrapper.find('[data-testid="organization-unlink-confirm"]').exists(),
     ).toBe(true);
@@ -1008,6 +1029,37 @@ describe('ProjectsView', () => {
     });
   });
 
+  it('selects the queried organization and fetches its projects on mount', async () => {
+    testMocks.routeQuery = { organizationId: ALLOWED_ORG_ID };
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('Acme Corp');
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    expect(testMocks.getManagementSummary).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    wrapper.unmount();
+  });
+
+  it('ignores the organization query in the URL after the workspace switches', async () => {
+    testMocks.routeQuery = { organizationId: ALLOWED_ORG_ID };
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('Acme Corp');
+
+    useAuthStore().accessToken = workspaceToken('B');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('All projects');
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: undefined,
+    });
+    wrapper.unmount();
+  });
+
   it('resets the selection and open dialogs when the workspace switches', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -1016,7 +1068,9 @@ describe('ProjectsView', () => {
       .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper.get('[data-testid="organization-rename-action"]').trigger('click');
+    await wrapper
+      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
     expect(
       wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
     ).toBe(true);
@@ -1559,6 +1613,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: true,
       timeRoundingStepMinutes: null,
       visibility: 'private',
@@ -1653,6 +1708,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1723,6 +1779,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1759,6 +1816,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',

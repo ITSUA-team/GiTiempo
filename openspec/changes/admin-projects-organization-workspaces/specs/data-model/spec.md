@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Workspace GitHub Organization Policy Persistence
-The backend data model SHALL persist allowed GitHub organization logins as workspace-owned records. The organization entity SHALL additionally store a classification (allowed, external, or manual), an isActive flag, an optional displayName override, and createdAt/updatedAt timestamps beyond the bare policy row. The policy table and the organization entity MAY be the same extended table or separate tables; the data model SHALL persist all of these fields.
+The backend data model SHALL persist allowed GitHub organization logins as workspace-owned records. The organization entity SHALL additionally store a classification (allowed, external, or manual), an isArchived flag, an optional displayName override, and createdAt/updatedAt timestamps beyond the bare policy row. The policy table and the organization entity MAY be the same extended table or separate tables; the data model SHALL persist all of these fields.
 
 #### Scenario: Allowed organization row stores workspace policy data
 - **GIVEN** a GitHub organization login is allowed for a workspace
@@ -24,7 +24,7 @@ The backend data model SHALL persist allowed GitHub organization logins as works
 #### Scenario: Organization entity stores classification and lifecycle fields
 - **GIVEN** an organization is stored under any classification, external or manual included
 - **WHEN** its record is read back
-- **THEN** the row exposes classification, isActive, an optional displayName override, and createdAt/updatedAt timestamps
+- **THEN** the row exposes classification, isArchived, an optional displayName override, and createdAt/updatedAt timestamps
 - **AND** duplicate comparisons still use the normalized login
 
 ### Requirement: Project And Task Soft-Disable

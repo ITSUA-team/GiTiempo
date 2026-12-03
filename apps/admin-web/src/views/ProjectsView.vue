@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type {
   OrganizationClassification,
   OrganizationListSort,
@@ -12,7 +12,6 @@ import {
   SurfaceCard,
   useIsMobileViewport,
 } from '@gitiempo/web-shared';
-import Button from 'primevue/button';
 import Tag from 'primevue/tag';
 
 import ManagementPageSkeleton from '@/components/loading/ManagementPageSkeleton.vue';
@@ -27,8 +26,6 @@ import OrganizationRenameDialog from '@/components/organizations/OrganizationRen
 import OrganizationUnlinkConfirm from '@/components/organizations/OrganizationUnlinkConfirm.vue';
 import OrganizationsList from '@/components/organizations/OrganizationsList.vue';
 import {
-  canConvertToAllowed,
-  canUnlinkFromAllowList,
   organizationClassificationBadges,
 } from '@/components/organizations/organization-classification';
 import {
@@ -60,6 +57,7 @@ import { routeNames } from '@/router';
 import { useAuthStore } from '@/stores/auth';
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const { requireConfirmation, dismissConfirmation } = useConfirmation();
 const { errorToast, successToast } = useToasts();
@@ -121,12 +119,23 @@ const {
   sort: organizationSort,
   unlinkFromAllowList,
 } = useAdminOrganizationsData({
-  allProjectsCount,
   onError: notifyOrganizationsError,
   refreshProjects: () => void refreshProjectsData?.(),
   scope,
-  ungroupedCount: ungroupedProjectCount,
 });
+
+// One-time mount read: the add-project flow passes the organization the user
+// was viewing and ProjectsView remounts on return. Scope changes must not
+// re-read the URL; a stale id falls back to "All projects" through the
+// composable's reselectAfterLoad once the list loads.
+const queryOrganizationId = route.query.organizationId;
+if (
+  typeof queryOrganizationId === 'string' &&
+  queryOrganizationId.length > 0 &&
+  queryOrganizationId !== UNGROUPED_ORGANIZATION_ID
+) {
+  selectedOrgId.value = queryOrganizationId;
+}
 
 const {
   initialLoaded,
@@ -291,12 +300,6 @@ function closeOrganizationDialog(): void {
   organizationDialogError.value = '';
 }
 
-function resetOrganizationDialogs(): void {
-  openOrganizationDialogKind.value = null;
-  organizationDialogTargetId.value = null;
-  organizationDialogError.value = '';
-}
-
 function selectOrganization(id: string | null): void {
   selectedOrgId.value = id;
 }
@@ -428,7 +431,7 @@ watch(
     visit += 1;
     dismissConfirmation?.();
     resetProjectsData();
-    resetOrganizationDialogs();
+    closeOrganizationDialog();
     projectTableFilters.memberIds = [];
     setProjectTableExpandedRows({});
     projectBackfillDialog.value = null;
@@ -518,73 +521,6 @@ onScopeDispose(() => {
           class="projects-list-panel min-w-0"
           padding-class="p-0 sm:p-4"
         >
-          <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <div class="flex min-w-0 items-center gap-2">
-              <h2
-                class="text-text-dark text-lg font-semibold wrap-break-word"
-                data-testid="projects-panel-title"
-              >
-                {{ selectedPanelTitle }}
-              </h2>
-              <Tag
-                v-if="selectedPanelBadge"
-                class="shrink-0"
-                :pt="{ root: selectedPanelBadge.class }"
-                :value="selectedPanelBadge.label"
-              />
-            </div>
-            <div
-              v-if="selectedOrganization"
-              class="flex flex-wrap items-center gap-1"
-              data-testid="organization-header-actions"
-            >
-              <Button
-                data-testid="organization-rename-action"
-                label="Rename"
-                severity="secondary"
-                size="small"
-                text
-                @click="openOrganizationDialog('rename')"
-              />
-              <Button
-                v-if="!selectedOrganization.isArchived"
-                data-testid="organization-archive-action"
-                label="Archive"
-                severity="danger"
-                size="small"
-                text
-                @click="openOrganizationDialog('archive')"
-              />
-              <Button
-                v-else
-                data-testid="organization-delete-action"
-                label="Delete"
-                severity="danger"
-                size="small"
-                text
-                @click="openOrganizationDialog('delete')"
-              />
-              <Button
-                v-if="canConvertToAllowed(selectedOrganization)"
-                data-testid="organization-convert-action"
-                label="Convert to allowed"
-                severity="secondary"
-                size="small"
-                text
-                @click="openOrganizationDialog('convert')"
-              />
-              <Button
-                v-else-if="canUnlinkFromAllowList(selectedOrganization)"
-                data-testid="organization-unlink-action"
-                label="Unlink"
-                severity="danger"
-                size="small"
-                text
-                @click="openOrganizationDialog('unlink')"
-              />
-            </div>
-          </div>
-
           <ProjectsTable
             :empty-description="projectTableEmptyDescription"
             :expanded-rows="projectTableExpandedRows"
@@ -595,12 +531,23 @@ onScopeDispose(() => {
             :member-filter-options="memberFilterOptions"
             :rows="projectTableRows"
             :source-filter-options="sourceFilterOptions"
+            :title="selectedPanelTitle"
             :visibility-filter-options="visibilityFilterOptions"
+            @archive-project="handleArchive"
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
+            @unarchive-project="handleUnarchive"
             @update:expanded-rows="setProjectTableExpandedRows"
             @update:filters="updateProjectTableFilters"
           >
+            <template #badge>
+              <Tag
+                v-if="selectedPanelBadge"
+                class="shrink-0"
+                :pt="{ root: selectedPanelBadge.class }"
+                :value="selectedPanelBadge.label"
+              />
+            </template>
             <template #row-expansion="{ row }">
               <ProjectEditForm
                 v-if="projectTableExpandedRows[row.id]"

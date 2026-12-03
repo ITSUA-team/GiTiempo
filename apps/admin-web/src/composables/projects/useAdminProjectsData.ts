@@ -1,7 +1,6 @@
 import {
   ref,
   toValue,
-  watch,
   type ComputedRef,
   type MaybeRefOrGetter,
   type Ref,
@@ -36,7 +35,10 @@ interface UseAdminProjectsDataOptions {
   accessToken: Ref<string | null> | ComputedRef<string | null>;
   /**
    * Selected organization context: `null` (All projects), `'ungrouped'`
-   * (unassociated projects), or an organization uuid.
+   * (unassociated projects), or an organization uuid. Sampled at fetch time;
+   * the caller owns fetching when the selection changes. In ProjectsView the
+   * organizations composable's selection watcher drives this via the
+   * `refreshProjects` callback, keeping a single refresh path.
    */
   organizationId?: MaybeRefOrGetter<OrganizationSelection>;
   membersClient?: Pick<AdminMembersClient, 'listMembers'>;
@@ -56,7 +58,9 @@ function createEmptySummary(): ManagementProjectSummaryResponse {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'An unexpected error occurred';
+  return error instanceof Error
+    ? error.message
+    : 'An unexpected error occurred';
 }
 
 export function useAdminProjectsData({
@@ -134,14 +138,6 @@ export function useAdminProjectsData({
   async function refreshProjects(): Promise<void> {
     await loadProjectsData({ errorAction: 'refresh-projects' });
   }
-
-  watch(
-    () => toValue(organizationId) ?? null,
-    () => {
-      void loadProjectsData({ errorAction: 'refresh-projects' });
-    },
-    { flush: 'sync' },
-  );
 
   return {
     reset,

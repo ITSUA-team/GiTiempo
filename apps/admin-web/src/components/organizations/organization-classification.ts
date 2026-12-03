@@ -20,7 +20,9 @@ export const organizationClassificationBadges: Record<
   },
 };
 
-export function canConvertToAllowed(organization: OrganizationSummary): boolean {
+export function canConvertToAllowed(
+  organization: OrganizationSummary,
+): boolean {
   return (
     !organization.isArchived &&
     organization.classification === 'external' &&

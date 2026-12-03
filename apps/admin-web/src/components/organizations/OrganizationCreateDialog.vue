@@ -2,14 +2,13 @@
 import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
 import InputText from 'primevue/inputtext';
-import { AppDialog, InlineRequestMessage } from '@gitiempo/web-shared';
 
+import OrganizationDialogShell from './OrganizationDialogShell.vue';
 import { organizationDisplayNameSchema } from './organization-dialog-helpers';
 
 const props = withDefaults(
   defineProps<{
     busy?: boolean;
-    /** Pre-mapped mutation error message from the parent. */
     error?: string;
     isOpen: boolean;
   }>(),
@@ -24,7 +23,6 @@ const emit = defineEmits<{
 const displayName = ref('');
 const fieldError = ref('');
 
-const requestError = computed(() => props.error ?? '');
 const trimmedName = computed(() => displayName.value.trim());
 const canCreate = computed(() => trimmedName.value.length > 0);
 
@@ -38,10 +36,6 @@ watch(
   },
   { immediate: true },
 );
-
-function handleVisibleChange(nextVisible: boolean): void {
-  if (!nextVisible && !props.busy) emit('close');
-}
 
 function submit(): void {
   if (props.busy) return;
@@ -59,23 +53,15 @@ function submit(): void {
 </script>
 
 <template>
-  <AppDialog
-    :closable="!busy"
-    :close-on-escape="!busy"
-    :dismissable-mask="!busy"
-    :draggable="false"
+  <OrganizationDialogShell
+    error-title="Could not create this organization."
     header="Create organization"
-    modal
-    :style="{ width: 'min(480px, calc(100vw - 2rem))' }"
-    :visible="isOpen"
     data-testid="organization-create-dialog"
-    @update:visible="handleVisibleChange"
+    :is-open="isOpen"
+    :busy="busy"
+    :error="error"
+    @update:is-open="emit('close')"
   >
-    <InlineRequestMessage
-      v-if="requestError"
-      :message="requestError"
-      title="Could not create this organization."
-    />
     <form
       class="flex flex-col gap-4 pt-2"
       @submit.prevent="submit"
@@ -106,24 +92,22 @@ function submit(): void {
         </small>
       </div>
     </form>
-    <template #footer>
-      <div class="flex justify-end gap-2">
-        <Button
-          data-testid="organization-create-dialog-cancel"
-          :disabled="busy"
-          label="Cancel"
-          severity="secondary"
-          variant="text"
-          @click="emit('close')"
-        />
-        <Button
-          data-testid="organization-create-dialog-submit"
-          :disabled="!canCreate"
-          :loading="busy"
-          label="Create"
-          @click="submit"
-        />
-      </div>
+    <template #footer-actions>
+      <Button
+        data-testid="organization-create-dialog-cancel"
+        :disabled="busy"
+        label="Cancel"
+        severity="secondary"
+        variant="text"
+        @click="emit('close')"
+      />
+      <Button
+        data-testid="organization-create-dialog-submit"
+        :disabled="!canCreate"
+        :loading="busy"
+        label="Create"
+        @click="submit"
+      />
     </template>
-  </AppDialog>
+  </OrganizationDialogShell>
 </template>
