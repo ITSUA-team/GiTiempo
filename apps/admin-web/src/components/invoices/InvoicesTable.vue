@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { entryListColumnPt } from '@/constants/entry-list-table';
 import { routeNames } from '@/constants/routes';
@@ -7,21 +7,19 @@ import { PlusIcon } from '@heroicons/vue/24/outline';
 import type { InvoiceStatus } from '@gitiempo/shared';
 import { MAX_SEARCH_LENGTH } from '@gitiempo/shared';
 import {
-  DatePickerButtonBar,
+  DateRangePicker,
   EmptyStateBlock,
   EntryActionButton,
   MobileRecordCard,
-  useDatePickerConfirmCancel,
+  type DateRange,
 } from '@gitiempo/web-shared';
 import {
-  giTiempoDatePickerPt,
   giTiempoFieldWidthSelectPt,
   giTiempoSelectPt,
 } from '@gitiempo/web-config/theme';
 import Button from 'primevue/button';
 import Column from 'primevue/column';
 import Checkbox from 'primevue/checkbox';
-import DatePicker from 'primevue/datepicker';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
@@ -34,9 +32,8 @@ import InvoiceListRowActions from './InvoiceListRowActions.vue';
 import { formatCurrency, formatInvoiceAmount } from '@/lib/format-currency';
 import {
   formatInvoicePeriod,
-  fromInvoicesDatePickerRange,
-  toInvoicesDatePickerRange,
-  type InvoicesDatePickerRangeValue,
+  fromInvoicesPeriodRange,
+  toInvoicesPeriodRange,
   type InvoicesTableFilterOptions,
   type InvoicesTableFilterUpdate,
   type InvoicesTableFilters,
@@ -89,29 +86,11 @@ const columnPt = {
   ...entryListColumnPt,
   bodyCell: { class: [entryListColumnPt.bodyCell, 'px-2'] },
 };
-// Local mirror of the period picker value. PrimeVue DatePicker with
-// selectionMode="range" emits [start, null] after the first click; keeping that
-// partial selection local prevents the parent filter from clearing (which
-// would reset the picker via the computed model-value and lose the start).
-// The filter is emitted only once the range is complete or explicitly cleared.
-const localDateRange = ref<InvoicesDatePickerRangeValue>(
-  toInvoicesDatePickerRange(props.filters.dateFrom, props.filters.dateTo),
+// The shared DateRangePicker handles partial selections, presets, and cancel
+// internally; it emits complete [Date, Date] ranges or null.
+const periodRange = computed<DateRange | null>(() =>
+  toInvoicesPeriodRange(props.filters.dateFrom, props.filters.dateTo),
 );
-
-// Sync from the parent when the filter changes externally (e.g., a reset).
-// A partial local selection has no corresponding filter yet, so the parent's
-// dateFrom/dateTo are still null — this watcher only fires on actual external
-// changes, not on partial selections we kept local.
-watch(
-  () => [props.filters.dateFrom, props.filters.dateTo] as const,
-  ([dateFrom, dateTo]) => {
-    localDateRange.value = toInvoicesDatePickerRange(dateFrom, dateTo);
-  },
-);
-
-const periodPicker =
-  useDatePickerConfirmCancel<InvoicesDatePickerRangeValue>();
-
 
 const desktopTitleRootClass =
   'text-brand flex w-full items-center justify-start rounded-none p-0 text-left text-[14px] leading-none font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
@@ -134,30 +113,8 @@ function updateStatusFilter(value: InvoiceStatus | null | undefined): void {
   updateFilters({ status: value ?? null });
 }
 
-function isPartialDateRange(
-  value: Date | InvoicesDatePickerRangeValue | undefined,
-): boolean {
-  if (value === null || value === undefined || value instanceof Date) {
-    return false;
-  }
-  const [start, end] = value;
-  return Boolean(start) && !end;
-}
-
-function updatePeriodFilter(
-  value: Date | InvoicesDatePickerRangeValue | undefined,
-): void {
-  // Always mirror the picker value locally so partial selections survive.
-  localDateRange.value =
-    value === null || value === undefined || value instanceof Date
-      ? null
-      : value;
-
-  // A partial [start, null] selection stays local until the user picks the
-  // end date; only complete ranges and explicit clears propagate to the filter.
-  if (isPartialDateRange(value)) return;
-
-  updateFilters(fromInvoicesDatePickerRange(value));
+function updatePeriodFilter(value: DateRange | null): void {
+  updateFilters(fromInvoicesPeriodRange(value));
 }
 
 function getProjectName(row: InvoicesTableRow): string {
@@ -230,38 +187,20 @@ const selectedPeriodLabel = computed(() => {
       />
     </div>
 
-    <div class="@container/invoice-period flex min-w-0 flex-col gap-1.5">
+    <div class="flex min-w-0 flex-col gap-1.5">
       <label
         for="invoice-period-filter"
         class="text-text-dark text-[13px] font-medium @min-[50rem]/invoice-list:sr-only"
       >Period</label>
-      <DatePicker
-        :ref="periodPicker.datePickerRef"
+      <DateRangePicker
+        :model-value="periodRange"
         input-id="invoice-period-filter"
-        :model-value="localDateRange"
         aria-label="Filter invoices by period"
-        date-format="M d, yy"
-        data-testid="invoices-table-period-filter"
-        icon-display="input"
-        input-class="@max-[18rem]/invoice-period:text-xs"
-        :manual-input="false"
         placeholder="Date range"
-        :pt="giTiempoDatePickerPt"
-        selection-mode="range"
-        show-button-bar
-        show-clear
-        show-icon
+        data-testid="invoices-table-period-filter"
         :title="selectedPeriodLabel"
-        @show="periodPicker.handleShow"
         @update:model-value="updatePeriodFilter"
-      >
-        <template #buttonbar>
-          <DatePickerButtonBar
-            @cancel="periodPicker.handleCancel"
-            @confirm="periodPicker.handleConfirm"
-          />
-        </template>
-      </DatePicker>
+      />
     </div>
 
     <div class="flex min-w-0 flex-col gap-1.5">

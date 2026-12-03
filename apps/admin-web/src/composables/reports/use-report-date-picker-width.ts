@@ -5,7 +5,7 @@ import type { ReportDateRange } from '@/validation/report-view-model';
 
 /**
  * Default field width on desktop (matches the `sm:w-[220px]` class on the
- * DatePicker in ReportsTable).  The composable never shrinks below this.
+ * DateRangePicker in ReportsTable).  The composable never shrinks below this.
  */
 export const REPORT_DATE_PICKER_MIN_WIDTH_PX = 220;
 
@@ -46,11 +46,7 @@ function measureTextWidth(text: string): number {
 export function formatReportDateRangeText(range: ReportDateRange): string {
   if (!range) return '';
   const [start, end] = range;
-  if (!start && !end) return '';
-  const startText = start ? formatLocalCalendarDate(start) : '';
-  const endText = end ? formatLocalCalendarDate(end) : '';
-  if (start && end) return `${startText}${RANGE_SEPARATOR}${endText}`;
-  return startText || endText;
+  return `${formatLocalCalendarDate(start)}${RANGE_SEPARATOR}${formatLocalCalendarDate(end)}`;
 }
 
 /**

@@ -22,6 +22,12 @@ import {
 } from "./primevue";
 
 describe("giTiempoPrimeVueOptions", () => {
+  it("starts the DatePicker week grid on Monday", () => {
+    // PrimeVue v4 reads firstDayOfWeek only from the locale config; the
+    // quick-period presets are Monday-based, so the grid must match.
+    expect(giTiempoPrimeVueOptions.locale.firstDayOfWeek).toBe(1);
+  });
+
   it("defines one shared autocomplete baseline", () => {
     expect(giTiempoAutoCompletePt).toMatchObject({
       listContainer: { class: "max-w-full overflow-x-hidden" },

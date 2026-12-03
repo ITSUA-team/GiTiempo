@@ -21,6 +21,7 @@ import {
   giTiempoAnchorWidthOverlayClass,
   giTiempoPrimeVueOptions,
 } from '@gitiempo/web-config/theme';
+import { DateRangePicker } from '@gitiempo/web-shared';
 import { ApiError } from '@gitiempo/web-shared/http';
 import { previewInvoiceResponseSchema } from '@gitiempo/shared';
 import { ref } from 'vue';
@@ -301,7 +302,7 @@ async function completeBusinessFields(wrapper: MountedDialog): Promise<void> {
 async function completeDocumentForBillingPeriod(wrapper: MountedDialog): Promise<void> {
   await completeBusinessFields(wrapper);
   await wrapper
-    .findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!
+    .getComponent(DateRangePicker)
     .vm.$emit('update:modelValue', [
       new Date(2026, 3, 1),
       new Date(2026, 3, 30),
@@ -549,7 +550,9 @@ describe('InvoiceCreateDialog', () => {
       expect(bodyText()).toContain(label);
     }
     expect(wrapper.findAllComponents(Select)).toHaveLength(5);
-    expect(wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.exists()).toBe(true);
+    expect(wrapper.findComponent(DateRangePicker).props('inputId')).toBe(
+      'invoice-create-date-range',
+    );
     expect(wrapper.findAllComponents(InputNumber)).toHaveLength(2);
     expect(wrapper.findComponent(Textarea).exists()).toBe(true);
     for (const label of ['From', 'Bill to', 'Services', 'Payment', 'Personal group']) expect(bodyText()).toContain(label);
@@ -1104,7 +1107,7 @@ describe('InvoiceCreateDialog', () => {
 
     // A fresh preview response arrives after the setting was known-then-cleared;
     // the workspaceCurrencyKnown guard must keep the field empty.
-    await wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [
+    await wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [
       new Date(2026, 4, 1),
       new Date(2026, 4, 31),
     ]);
@@ -1267,7 +1270,7 @@ describe('InvoiceCreateDialog', () => {
 
     // A fresh preview response arrives after the setting was known-then-cleared;
     // the workspaceRateKnown guard must keep the field empty.
-    await wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [
+    await wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [
       new Date(2026, 4, 1),
       new Date(2026, 4, 31),
     ]);
@@ -1596,7 +1599,7 @@ describe('InvoiceCreateDialog', () => {
 
     // Trigger a fresh preview response (different date range → new query key).
     await wrapper
-      .findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!
+      .getComponent(DateRangePicker)
       .vm.$emit('update:modelValue', [
         new Date(2026, 4, 1),
         new Date(2026, 4, 31),
@@ -1735,7 +1738,7 @@ describe('InvoiceCreateDialog', () => {
 
     // A later preview refetch brings the default back again; the user value
     // still wins.
-    await wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [
+    await wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [
       new Date(2026, 4, 1),
       new Date(2026, 4, 31),
     ]);
@@ -2025,7 +2028,7 @@ describe('InvoiceCreateDialog', () => {
     expect(included()[0]!.props('modelValue')).toEqual([april.id]);
     included()[0]!.vm.$emit('update:modelValue', []);
     await flushPromises();
-    wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [new Date(2026, 4, 1), new Date(2026, 4, 31)]);
+    wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [new Date(2026, 4, 1), new Date(2026, 4, 31)]);
     await flushPromises();
     expect(included()[0]!.props('modelValue')).toEqual([may.id]);
     await completeDocumentForBillingPeriod(wrapper);
@@ -2047,7 +2050,7 @@ describe('InvoiceCreateDialog', () => {
     const wrapper = await mountDialog();
     await completeDocumentForBillingPeriod(wrapper);
     await flushPromises();
-    wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [new Date(2026, 4, 1), new Date(2026, 4, 31)]);
+    wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [new Date(2026, 4, 1), new Date(2026, 4, 31)]);
     await flushPromises();
     await completeDocumentForBillingPeriod(wrapper);
     await flushPromises();
@@ -2067,7 +2070,7 @@ describe('InvoiceCreateDialog', () => {
     const wrapper = await mountDialog({ source: createInvoiceResponse(), editing: true });
     const included = () => wrapper.findAllComponents(Checkbox).filter(field => !field.props('binary'));
     expect(included()[0]!.props('modelValue')).toEqual([entries[0]!.id]);
-    wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [new Date(2026, 4, 1), new Date(2026, 4, 31)]);
+    wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [new Date(2026, 4, 1), new Date(2026, 4, 31)]);
     await flushPromises();
     expect(included()[0]!.props('modelValue')).toEqual(entries.map(entry => entry.id));
   });
@@ -2524,7 +2527,7 @@ describe('InvoiceCreateDialog', () => {
       testMocks.listEligibleEntries.mockImplementation(async query => createEntriesResponse(query.dateFrom === '2026-12-01' ? {entries: [decemberEntry]} : {}));
       const createInvoice = createCreateInvoiceSpy();
       const wrapper = await mountDialog({source, createInvoice});
-      await wrapper.findAllComponents(DatePicker).find(field => field.props('inputId') === 'invoice-create-date-range')!.vm.$emit('update:modelValue', [new Date(2026, 11, 1), new Date(2026, 11, 31)]);
+      await wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', [new Date(2026, 11, 1), new Date(2026, 11, 31)]);
       await flushPromises();
       await submitInvoice(wrapper);
       expect(createInvoice).toHaveBeenCalledWith(expect.objectContaining({timeDisplayMode: 'tasks', dateFrom: '2026-12-01', dateTo: '2026-12-31', timeEntryIds: [decemberEntry.id]}));

@@ -9,14 +9,12 @@ import {
   type InvoiceResponse,
   type CreateInvoiceInput,
 } from '@gitiempo/shared';
-import { AppDialog, DatePickerButtonBar, getErrorMessage, SurfaceCard, useDatePickerConfirmCancel } from '@gitiempo/web-shared';
-import { giTiempoDatePickerPt } from '@gitiempo/web-config/theme';
+import { AppDialog, DateRangePicker, getErrorMessage, SurfaceCard, type DateRange } from '@gitiempo/web-shared';
 import { getLocalDateKey } from '@gitiempo/web-shared/time';
 import { ApiError } from '@gitiempo/web-shared/http';
 import Button from 'primevue/button';
 import InvoiceGroupSelect from '@/components/invoices/InvoiceGroupSelect.vue';
 import { useInvoiceGroups } from '@/composables/invoices/useInvoiceGroups';
-import DatePicker from 'primevue/datepicker';
 import InvoiceDetailDocument from '@/components/invoices/InvoiceDetailDocument.vue';
 import InvoiceDetailHeader from '@/components/invoices/InvoiceDetailHeader.vue';
 import InvoiceCreateDialog from '@/components/invoices/InvoiceCreateDialog.vue';
@@ -167,8 +165,7 @@ watch(
   { flush: 'sync' },
 );
 const copyOpen = ref(false);
-const copyPeriod = ref<Date[] | null>(null);
-const copyPeriodPicker = useDatePickerConfirmCancel<Date[] | null>();
+const copyPeriod = ref<DateRange | null>(null);
 const copyGroup = ref<string | null>(null);
 const groupsQuery = useInvoiceGroups({
   scope,
@@ -215,11 +212,11 @@ async function moveToGroup(groupId: string | null) {
   }
 }
 const copySource = computed(() =>
-  invoice.value && !editing.value && copyPeriod.value?.[1]
+  invoice.value && !editing.value && copyPeriod.value
     ? {
         ...invoice.value,
         groupId: copyGroup.value,
-        dateFrom: getLocalDateKey(copyPeriod.value[0]!),
+        dateFrom: getLocalDateKey(copyPeriod.value[0]),
         dateTo: getLocalDateKey(copyPeriod.value[1]),
       }
     : invoice.value,
@@ -545,27 +542,13 @@ function goBack(): void {
               for="copy-period"
               class="text-[13px] font-medium"
             >New billing period</label>
-            <DatePicker
-              :ref="copyPeriodPicker.datePickerRef"
+            <DateRangePicker
               v-model="copyPeriod"
               input-id="copy-period"
-              selection-mode="range"
-              date-format="dd M yy"
-              icon-display="input"
-              :manual-input="false"
-              show-button-bar
-              show-icon
+              aria-label="New billing period"
               class="w-full"
-              :pt="giTiempoDatePickerPt"
-              @show="copyPeriodPicker.handleShow"
-            >
-              <template #buttonbar>
-                <DatePickerButtonBar
-                  @cancel="copyPeriodPicker.handleCancel"
-                  @confirm="copyPeriodPicker.handleConfirm"
-                />
-              </template>
-            </DatePicker>
+              data-testid="copy-period"
+            />
           </div>
           <InvoiceGroupSelect
             v-model="copyGroup"
@@ -589,7 +572,7 @@ function goBack(): void {
           <Button
             label="Continue to new draft"
             class="h-[38px] w-full sm:w-auto"
-            :disabled="!copyPeriod?.[1] || groupSelectionUnavailable"
+            :disabled="!copyPeriod || groupSelectionUnavailable"
             @click="
               copyOpen = false;
               editorOpen = true;

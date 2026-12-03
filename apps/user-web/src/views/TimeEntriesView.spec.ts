@@ -11,7 +11,10 @@ import type {
 } from "@gitiempo/shared";
 import { ApiError } from "@gitiempo/web-shared/http";
 
-import { INPUT_DEBOUNCE_MS } from "@gitiempo/web-shared";
+import {
+  DATE_RANGE_PICKER_DEBOUNCE_MS,
+  INPUT_DEBOUNCE_MS,
+} from "@gitiempo/web-shared";
 import {
   timeEntriesKeys,
   userProjectsKeys,
@@ -1244,6 +1247,7 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
+    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1634,7 +1638,7 @@ describe("TimeEntriesView", () => {
     const dateRangeFilter = wrapper.get('[data-testid="date-range-filter"]');
 
     expect(dateRangeFilter.attributes("data-date-format")).toBe("M d, yy");
-    expect(dateRangeFilter.attributes("data-manual-input")).toBe("false");
+    expect(dateRangeFilter.attributes("data-manual-input")).toBe("true");
     expect(dateRangeFilter.attributes("data-placeholder")).toBe(
       "Select date range",
     );
@@ -1694,6 +1698,7 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
+    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1703,6 +1708,7 @@ describe("TimeEntriesView", () => {
     await wrapper.get('[data-testid="paginator-page-2"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
+    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({
@@ -1717,12 +1723,13 @@ describe("TimeEntriesView", () => {
     expect(wrapper.get('[data-testid="date-range-filter"]').text()).toBe("");
   });
 
-  it("clears a partial date range without dropping the other active filters", async () => {
+  it("clears a single-day date range without dropping the other active filters", async () => {
     const client = createClientMock();
     const { wrapper } = await mountView(client);
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter-start-only"]').trigger("click");
+    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1732,7 +1739,7 @@ describe("TimeEntriesView", () => {
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({
       dateFrom: new Date(2026, 3, 1, 0, 0, 0, 0).toISOString(),
-      dateTo: undefined,
+      dateTo: nextLocalDay(new Date(2026, 3, 1)).toISOString(),
       limit: 20,
       page: 1,
       projectId: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f1002",
@@ -1741,6 +1748,7 @@ describe("TimeEntriesView", () => {
     });
 
     await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
+    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({

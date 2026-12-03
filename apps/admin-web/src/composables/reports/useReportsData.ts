@@ -23,7 +23,7 @@ import { useReportExport } from './useReportExport';
 import { useReportFilters } from './useReportFilters';
 import { useReportLoadErrorNotifications } from './useReportLoadErrorNotifications';
 import { useReportOptions } from './useReportOptions';
-import { useReportRefreshDebounce } from './useReportRefreshDebounce';
+import { useReportRefresh } from './useReportRefresh';
 import { useReportRowsData } from './useReportRowsData';
 
 interface UseReportsDataOptions {
@@ -39,8 +39,8 @@ function hasChangedDateRange(
   currentDateRange: ReportDateRange,
   appliedDateRange: ReportDateRange,
 ): boolean {
-  return JSON.stringify(currentDateRange?.map((date) => date?.getTime() ?? null) ?? null) !==
-    JSON.stringify(appliedDateRange?.map((date) => date?.getTime() ?? null) ?? null);
+  return JSON.stringify(currentDateRange?.map((date) => date.getTime()) ?? null) !==
+    JSON.stringify(appliedDateRange?.map((date) => date.getTime()) ?? null);
 }
 
 export function useReportsData({
@@ -98,7 +98,7 @@ export function useReportsData({
     ),
   );
 
-  useReportRefreshDebounce({
+  useReportRefresh({
     applyCurrentFilters: filters.applyCurrentFilters,
     dateRange: filters.dateRange,
     initialLoaded: rowsData.initialLoaded,

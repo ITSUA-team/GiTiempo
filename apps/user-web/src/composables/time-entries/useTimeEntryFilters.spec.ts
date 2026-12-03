@@ -194,6 +194,36 @@ describe("useTimeEntryFilters URL hydration and sync", () => {
     expect(session.filters.selectedTaskId.value).toBeNull();
   });
 
+  it("maps a lone dateFrom to a single-day range for legacy URLs", async () => {
+    const session = await mountFilters(
+      urlWith({ dateFrom: "2026-04-10T00:00:00.000Z" }),
+    );
+    mounted.push(session.unmount);
+
+    await flushPromises();
+
+    expect(session.filters.selectedDateRange.value).toEqual([
+      new Date("2026-04-10T00:00:00.000Z"),
+      new Date("2026-04-10T00:00:00.000Z"),
+    ]);
+  });
+
+  it("maps a lone dateTo to the single final day for legacy URLs", async () => {
+    const session = await mountFilters(
+      urlWith({ dateTo: "2026-04-22T00:00:00.000Z" }),
+    );
+    mounted.push(session.unmount);
+
+    await flushPromises();
+
+    // dateTo is the exclusive next-day boundary, so the lone boundary
+    // resolves to the inclusive final day 2026-04-21 as a one-day range.
+    expect(session.filters.selectedDateRange.value).toEqual([
+      new Date("2026-04-21T00:00:00.000Z"),
+      new Date("2026-04-21T00:00:00.000Z"),
+    ]);
+  });
+
   it("updates the URL with replace for control-driven filter changes", async () => {
     const session = await mountFilters("/time-entries");
     mounted.push(session.unmount);
@@ -303,6 +333,12 @@ describe("useTimeEntryFilters URL hydration and sync", () => {
     expect(filters.selectedDateRange.value?.[1]?.getFullYear()).toBe(2026);
     expect(filters.selectedDateRange.value?.[1]?.getMonth()).toBe(3);
     expect(filters.selectedDateRange.value?.[1]?.getDate()).toBe(12);
+
+    filters.setDateRange(null);
+
+    await flushPromises();
+
+    expect(history.currentRoute.value.query).toEqual({});
   });
 });
 
