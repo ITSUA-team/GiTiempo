@@ -12,6 +12,7 @@ import type {
   InvoiceTimeEntrySummary,
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
+import { DateRangePicker, DATE_RANGE_PICKER_DEBOUNCE_MS } from '@gitiempo/web-shared';
 import { ApiError } from '@gitiempo/web-shared/http';
 
 import { routeNames } from '@/constants/routes';
@@ -866,7 +867,7 @@ describe('InvoiceDetailView', () => {
     const copyGroup = dialog.get('#copy-group');
     expect(dialog.get('#' + copyGroup.attributes('aria-labelledby')).text()).toBe('Personal group');
     const period = [new Date(2026, 11, 1), new Date(2026, 11, 31)];
-    wrapper.getComponent(DatePicker).vm.$emit('update:modelValue', period);
+    wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', period);
     await wrapper.vm.$nextTick();
 
     const retryResult = createDeferred<{ groups: Array<{ id: string; name: string }> }>();
@@ -877,7 +878,7 @@ describe('InvoiceDetailView', () => {
     retryResult.resolve({ groups: [{ id: 'recovered', name: 'Recovered group' }] });
     await flushPromises();
     expect(dialog.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.getComponent(DatePicker).props('modelValue')).toEqual(period);
+    expect(wrapper.getComponent(DateRangePicker).props('modelValue')).toEqual(period);
     const select = wrapper.findAllComponents(Select).find(field => field.props('inputId') === 'copy-group')!;
     expect(select.props('options')).toContainEqual({id: 'recovered', name: 'Recovered group'});
     expect(detailGroup.attributes('aria-disabled')).toBe('false');
@@ -1077,7 +1078,7 @@ describe('InvoiceDetailView', () => {
     const wrapper = mountInvoiceDetailView('admin', true);
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Create from this invoice')!.trigger('click');
-    const picker = wrapper.getComponent(DatePicker);
+    const picker = wrapper.getComponent(DateRangePicker);
     picker.vm.$emit('update:modelValue', [new Date(2026, 11, 1), new Date(2026, 11, 31)]);
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!.trigger('click');
@@ -1099,23 +1100,35 @@ describe('InvoiceDetailView', () => {
     expect(editor.props('visible')).toBe(false);
     expect(testMocks.updateInvoice).not.toHaveBeenCalled();
   });
-  it('cancels or confirms the copy period before continuing to an independent draft', async () => {
+  it('applies the copy period automatically, keeps it across cancel, and continues to the draft', async () => {
     const wrapper = mountInvoiceDetailView();
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Create from this invoice')!.trigger('click');
-    const picker = wrapper.getComponent(DatePicker);
+    const picker = wrapper.getComponent(DateRangePicker);
+    const continueButton = () =>
+      wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!;
     const range = [new Date(2026, 11, 1), new Date(2026, 11, 31)];
-    await picker.get('input').trigger('click');
-    picker.vm.$emit('update:modelValue', range);
-    await wrapper.get('[data-testid="date-picker-cancel"]').trigger('click');
-    expect(picker.props('modelValue')).toBeNull();
-    expect(wrapper.find('[data-testid="date-picker-confirm"]').exists()).toBe(false);
-    await picker.get('input').trigger('click');
-    picker.vm.$emit('update:modelValue', range);
-    await wrapper.get('[data-testid="date-picker-confirm"]').trigger('click');
+
+    // A selection auto-applies — the copy dialog has no confirm button. The
+    // update flows through the picker's internal debounce so rapid selections
+    // coalesce before the parent receives them.
+    await picker.getComponent(DatePicker).get('input').trigger('click');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 12, 1));
+    picker.getComponent(DatePicker).vm.$emit('update:modelValue', range);
+    await vi.advanceTimersByTimeAsync(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    await flushPromises();
+    vi.useRealTimers();
+    expect(continueButton().attributes('disabled')).toBeUndefined();
+
+    // Cancel only closes the overlay: the selection already applied live,
+    // so nothing is reverted and the continue action stays available.
+    await picker.get('[data-testid="date-range-cancel"]').trigger('click');
+    await flushPromises();
     expect(picker.props('modelValue')).toEqual(range);
-    expect(wrapper.find('[data-testid="date-picker-confirm"]').exists()).toBe(false);
-    await wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!.trigger('click');
+    expect(continueButton().attributes('disabled')).toBeUndefined();
+
+    await continueButton().trigger('click');
     expect(wrapper.getComponent(InvoiceCreateDialog).props('source')).toMatchObject({dateFrom:'2026-12-01',dateTo:'2026-12-31'});
     expect(wrapper.getComponent(InvoiceCreateDialog).props('visible')).toBe(true);
   });

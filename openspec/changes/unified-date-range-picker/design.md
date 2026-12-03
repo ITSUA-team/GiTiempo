@@ -47,15 +47,16 @@ See proposal.md for motivation and scope.
 - *External preset chips above the input*: rejected — takes more layout space, especially on mobile, and disconnects presets from the calendar interaction.
 - *PrimeVue `template` slot*: viable but the `#header` slot is more predictable for positioning.
 
-### 3. Remove the Confirm button for range pickers; keep Cancel as "revert and close"
+### 3. Remove the Confirm button for range pickers; make Cancel close-only
 
-**Decision:** The shared component drops the Confirm button from `DatePickerButtonBar`. Range application is automatic: one click applies a single-day range, two clicks complete the range, presets apply instantly. Cancel reverts to the previously applied range and closes the overlay. Clear resets to empty.
+**Decision:** The shared component drops the Confirm button from `DatePickerButtonBar`. Range application is automatic: one click applies a single-day range, two clicks complete the range, presets apply instantly. Cancel only closes the overlay — it never reverts, because every selection already applied live while the picker was open. A pending debounced selection is flushed on close, exactly like a plain dismissal. Clear resets to empty.
 
-**Rationale:** The issue explicitly requires no confirmation for range or preset application. The current draft-then-confirm model is the root cause of the interrupted multi-session UX. Keeping Cancel as revert preserves the ability to discard an in-progress selection.
+**Rationale:** The issue explicitly requires no confirmation for range or preset application. The current draft-then-confirm model is the root cause of the interrupted multi-session UX. Cancel was first implemented as revert-and-close, but browser testing showed the revert model is a live-apply UX trap: users watch results refresh with each selection, then Cancel silently undoes all of it and causes double refetch churn. With live application there is nothing left to cancel.
 
 **Alternatives considered:**
 - *Keep Confirm but make it optional*: rejected — adds complexity and the issue wants no confirmation at all.
-- *Remove both buttons*: rejected — Cancel provides value for reverting an accidental selection, and Clear is needed for resetting.
+- *Remove both buttons*: rejected — Cancel still provides an explicit way to dismiss the overlay, and Clear is needed for resetting.
+- *Revert-and-close Cancel*: rejected after browser testing (see rationale above).
 
 ### 4. Coalescing via debounce + TanStack Query stale guards
 
@@ -92,10 +93,10 @@ See proposal.md for motivation and scope.
 ## Risks / Trade-offs
 
 - **PrimeVue overlay slot limitations** → The `#header` slot may not render presets ideally on all viewport sizes. Mitigation: test on mobile early; fall back to a custom panel template if needed, documenting the PrimeVue exception per the `components` spec.
-- **Removing Confirm changes user expectations** → Users accustomed to the draft-then-confirm flow may accidentally apply ranges. Mitigation: Cancel still reverts; Clear resets. The single-click-applies-single-day behavior is explicitly requested by the issue.
+- **Removing Confirm changes user expectations** → Users accustomed to the draft-then-confirm flow may accidentally apply ranges. Mitigation: Clear resets; Cancel dismisses the overlay explicitly. The single-click-applies-single-day behavior is explicitly requested by the issue.
 - **`manual-input` parse edge cases** → PrimeVue's parser may behave unexpectedly with partial or ambiguous input. Mitigation: validate before emitting; show inline error feedback.
 - **Invoice create dialog date format change** → Changing from `dd M yy` to `M d, yy` is a visual change in the create/edit dialog. Mitigation: verify with the approved `.pen` design; document any deviation.
-- **Admin Time Entries `@hide` re-sync** → The current admin TE picker re-syncs the draft on `@hide`. Removing the draft model changes this behavior. Mitigation: the shared component's Cancel-on-close replaces this with revert-to-applied.
+- **Admin Time Entries `@hide` re-sync** → The current admin TE picker re-syncs the draft on `@hide`. Removing the draft model changes this behavior. Mitigation: the shared component's close handler normalizes the field back to the applied range on hide.
 
 ## Migration Plan
 

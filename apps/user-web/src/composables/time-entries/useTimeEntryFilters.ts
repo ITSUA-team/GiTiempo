@@ -1,5 +1,6 @@
 import type { ProjectResponse, TimeEntryListQuery } from '@gitiempo/shared';
 import { INPUT_DEBOUNCE_MS } from '@gitiempo/web-shared';
+import type { DateRange } from '@gitiempo/web-shared';
 import { addLocalDays, nextLocalDay, startOfLocalDay } from '@gitiempo/web-shared/time';
 import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 import {
@@ -18,33 +19,12 @@ import {
   type TaskLookupValue,
 } from './time-entry-task-lookup';
 
-export type TimeEntryDateRange = [Date | null, Date | null] | null;
-export type TimeEntryDatePickerRangeValue =
-  | Date
-  | (Date | null)[]
-  | null
-  | undefined;
-
-function normalizeDateRange(
-  value: TimeEntryDatePickerRangeValue,
-): TimeEntryDateRange {
-  if (!value) {
-    return null;
-  }
-
-  if (value instanceof Date) {
-    return [value, null];
-  }
-
-  if (!Array.isArray(value) || value.length === 0) {
-    return null;
-  }
-
-  const startDate = value[0] ?? null;
-  const endDate = value[1] ?? null;
-
-  return startDate || endDate ? [startDate, endDate] : null;
-}
+/**
+ * Selected calendar-day range: both bounds are always present when a range is
+ * set, matching the shared DateRangePicker emission shape. The URL round-trip
+ * converts them to exclusive browser-local ISO boundaries (see below).
+ */
+export type TimeEntryDateRange = DateRange | null;
 
 /**
  * URL query filters for the Time Entries list. `dateTo` is the exclusive
@@ -250,15 +230,15 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
       : null,
   );
   const entryListQuery = computed<Partial<TimeEntryListQuery>>(() => {
-    const [startDate, endDate] = selectedDateRange.value ?? [];
+    const range = selectedDateRange.value;
     const searchValue =
       typeof appliedTaskFilter.value === 'string'
         ? appliedTaskFilter.value.trim()
         : '';
 
     return {
-      dateFrom: startDate ? startOfLocalDay(startDate).toISOString() : undefined,
-      dateTo: endDate ? nextLocalDay(endDate).toISOString() : undefined,
+      dateFrom: range ? startOfLocalDay(range[0]).toISOString() : undefined,
+      dateTo: range ? nextLocalDay(range[1]).toISOString() : undefined,
       limit: pageSize.value,
       page: currentPage.value,
       projectId: selectedProjectId.value ?? undefined,
@@ -273,15 +253,12 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
   }
 
   function buildUrlFilterQuery(): Record<string, string> {
-    const [startDate, endDate] = selectedDateRange.value ?? [];
+    const range = selectedDateRange.value;
     const query: Record<string, string> = {};
 
-    if (startDate) {
-      query.dateFrom = startOfLocalDay(startDate).toISOString();
-    }
-
-    if (endDate) {
-      query.dateTo = nextLocalDay(endDate).toISOString();
+    if (range) {
+      query.dateFrom = startOfLocalDay(range[0]).toISOString();
+      query.dateTo = nextLocalDay(range[1]).toISOString();
     }
 
     if (selectedProjectId.value) {
@@ -319,11 +296,25 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
     currentPage.value = filters.page ?? 1;
     selectedProjectId.value = filters.projectId ?? null;
 
+    // The picker always emits complete [start, end] ranges. A URL carrying a
+    // lone boundary (bookmarked or emailed before the paired shape existed)
+    // maps to a single-day range instead of dropping the date filter: the
+    // inclusive day before the exclusive dateTo, or the day at dateFrom.
     const startDate = filters.dateFrom ? new Date(filters.dateFrom) : null;
     const endDate = filters.dateTo
       ? addLocalDays(new Date(filters.dateTo), -1)
       : null;
-    selectedDateRange.value = startDate || endDate ? [startDate, endDate] : null;
+    let selectedRange: TimeEntryDateRange;
+    if (startDate && endDate) {
+      selectedRange = [startDate, endDate];
+    } else if (startDate) {
+      selectedRange = [startDate, startDate];
+    } else if (endDate) {
+      selectedRange = [endDate, endDate];
+    } else {
+      selectedRange = null;
+    }
+    selectedDateRange.value = selectedRange;
 
     const taskFilter = filters.taskId
       ? createHydratedTaskFilterStub(filters.taskId, filters.projectId ?? '')
@@ -366,8 +357,8 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
     syncUrl('replace');
   }
 
-  function setDateRange(range: TimeEntryDatePickerRangeValue): void {
-    selectedDateRange.value = normalizeDateRange(range);
+  function setDateRange(range: TimeEntryDateRange): void {
+    selectedDateRange.value = range;
     syncUrl('replace');
   }
 

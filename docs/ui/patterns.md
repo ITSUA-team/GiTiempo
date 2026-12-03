@@ -101,27 +101,26 @@ Use PrimeVue `<Dialog>` for non-destructive propagation choices after a project 
 
 ## Date And Time Pickers
 
-Use `<DatePicker>`.
+Use `<DatePicker>` for single-date fields and the shared `DateRangePicker` for date range filters.
 
-- Date range filters use `selectionMode="range"` and expose the PrimeVue clear affordance when a selected range can be reset independently from other filters.
+Single-date pickers:
+
 - Time-only fields use `timeOnly` and `hourFormat="24"`.
 - Date and time combined uses `showTime` and should be used for time-entry create and edit forms that submit `startedAt` and `endedAt` ISO datetimes.
 - Do not split HH/MM into separate text inputs.
-- All DatePickers use `showButtonBar` with the shared `DatePickerButtonBar` component in the `#buttonbar` slot to provide explicit Cancel and Confirm actions. The `useDatePickerConfirmCancel` composable manages the value snapshot and overlay lifecycle. Use a dynamic `:ref` binding (not a string `ref`) so the composable's ref receives the component instance.
+- Single-date pickers use `showButtonBar` with the shared `DatePickerButtonBar` component in the `#buttonbar` slot to provide explicit Cancel and Confirm actions. The `useDatePickerConfirmCancel` composable manages the value snapshot and overlay lifecycle. Use a dynamic `:ref` binding (not a string `ref`) so the composable's ref receives the component instance. This draft-then-confirm pattern applies to single-date pickers only; never compose it for range filters.
 
 ```vue
 <script setup lang="ts">
 import { DatePickerButtonBar, useDatePickerConfirmCancel } from "@gitiempo/web-shared";
 
-const picker = useDatePickerConfirmCancel<Date[]>();
+const picker = useDatePickerConfirmCancel<Date | null>();
 </script>
 
 <template>
   <DatePicker
     :ref="picker.datePickerRef"
-    v-model="dateRange"
-    selection-mode="range"
-    :manual-input="false"
+    v-model="pickedDate"
     show-button-bar
     show-clear
     show-icon
@@ -135,6 +134,36 @@ const picker = useDatePickerConfirmCancel<Date[]>();
     </template>
   </DatePicker>
   <DatePicker v-model="startTime" time-only hour-format="24" />
+</template>
+```
+
+Range filters use the shared `DateRangePicker` from `@gitiempo/web-shared`: a PrimeVue `<DatePicker>` in `selection-mode="range"` with a quick-period preset bar in the `#header` slot. Selections apply automatically — there is no Confirm button, and Cancel only closes the overlay.
+
+- Six quick-period presets: Today, Yesterday, This week, Last week, This month, Last month. There are no Last 7/30 days presets. Weeks run Monday–Sunday; presets resolve to concrete local calendar dates and apply immediately.
+- Single-session custom selection: one click applies a single-day range, a second click completes the custom range, and every valid selection applies automatically while the overlay stays open.
+- Keyboard input is enabled (`manual-input`), so dates can be typed as well as picked.
+- Emissions are debounced for 300ms so rapid successive selections coalesce before dependent work runs. A pending emission applies when the session ends (Cancel and dismissal both close the overlay, and the pending selection is flushed on close); it is dropped when an external model change (saved view, reset) replaces an in-progress selection. Consumers must key per-range requests on the emitted value so late responses for a superseded range cannot overwrite newer results.
+- Inverted custom ranges (end before start) are rejected with inline feedback inside the overlay and never emit.
+- Cancel closes the overlay without reverting: selections apply live while the picker is open, so there is nothing left to cancel and no previous value is restored. The PrimeVue clear affordance resets the model to `null` and leaves other filters untouched.
+- The calendar week grid starts on Monday (shared PrimeVue locale `firstDayOfWeek: 1`), matching the Monday–Sunday week presets, and the overlay refocuses the input when it opens so typed input lands in the field immediately.
+- Display format is `M d, yy`. The picker renders responsively on desktop and mobile.
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { DateRangePicker, type DateRange } from "@gitiempo/web-shared";
+
+const dateRange = ref<DateRange | null>(null);
+</script>
+
+<template>
+  <DateRangePicker
+    v-model="dateRange"
+    placeholder="Select date range"
+    input-id="report-date-range"
+    aria-label="Report date range"
+    :fluid="true"
+  />
 </template>
 ```
 

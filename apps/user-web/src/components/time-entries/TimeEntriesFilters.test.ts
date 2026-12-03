@@ -3,6 +3,7 @@ import { mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import PrimeVue from "primevue/config";
 import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
+import { DateRangePicker } from "@gitiempo/web-shared";
 
 import type { TaskLookupOption } from "@/composables/time-entries/time-entry-task-lookup";
 
@@ -80,6 +81,33 @@ describe("TimeEntriesFilters", () => {
     expect(
       wrapper.get("#time-entries-date-range").attributes("placeholder"),
     ).toBe("Select date range");
+  });
+
+  it("forwards the shared picker range selection to the date range change event", async () => {
+    const wrapper = mount(TimeEntriesFilters, {
+      props: {
+        isLoadingProjects: false,
+        projectSuggestions: [],
+        projectsErrorMessage: null,
+        selectedDateRange: null,
+        selectedProject: null,
+        selectedTask: null,
+        taskSuggestions: [],
+      },
+      global: {
+        plugins: [[PrimeVue, giTiempoPrimeVueOptions]],
+      },
+    });
+    const picker = wrapper.getComponent(DateRangePicker);
+    const range = [new Date(2026, 3, 10), new Date(2026, 3, 12)];
+
+    await picker.vm.$emit("update:modelValue", range);
+    await picker.vm.$emit("update:modelValue", null);
+
+    const events = wrapper.emitted("update:dateRange");
+
+    expect(events?.at(-2)).toEqual([range]);
+    expect(events?.at(-1)).toEqual([null]);
   });
 
   it("keeps the project filter when a typed query never matched an option", async () => {

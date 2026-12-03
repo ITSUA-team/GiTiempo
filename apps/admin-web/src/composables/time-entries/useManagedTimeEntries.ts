@@ -1,5 +1,5 @@
 import type { TimeEntryListResponse, TimeEntryResponse } from '@gitiempo/shared';
-import { getErrorMessage } from '@gitiempo/web-shared';
+import { getErrorMessage, type DateRange } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import { replaceEqualDeep } from '@tanstack/vue-query';
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
@@ -16,7 +16,7 @@ export function useManagedTimeEntries(scope: Readonly<Ref<string>>, client: Admi
   const projectId = ref<string>();
   const memberId = ref<string>();
   const search = ref('');
-  const dates = ref<(Date | null)[] | null>(null);
+  const dates = ref<DateRange | null>(null);
   const page = ref(1);
   const loadingProjects = ref(false);
   const loadingEntries = ref(false);

@@ -1,14 +1,19 @@
 import { mount } from '@vue/test-utils';
-import { defineComponent, nextTick, reactive } from 'vue';
+import { defineComponent, nextTick, reactive, ref, watch } from 'vue';
 import AutoComplete from 'primevue/autocomplete';
 import PrimeVue from 'primevue/config';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   giTiempoPrimeVueOptions,
   giTiempoSelfAppendedAutoCompleteOverlayStyle,
 } from '@gitiempo/web-config/theme';
 import {
+  computeDateRangePeriod,
+  DATE_RANGE_PICKER_DEBOUNCE_MS,
+} from '@gitiempo/web-shared';
+import {
   createDefaultReportTableFilters,
+  type ReportDateRange,
   type ReportGrouping,
   type ReportTableRow,
 } from '@/lib/report-view-model';
@@ -860,5 +865,86 @@ describe('ReportsTable', () => {
 
     expect(wrapper.text()).toContain('Project Orion');
     expect(wrapper.text()).toContain('10h 00m');
+  });
+
+  describe('date range picker wiring', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Owns the date range exactly like ReportsView does and mirrors its
+    // refetch link (useReportRefresh): a settled picker emission promotes the
+    // range into the fetch filters and triggers the next rows request.
+    // eslint-disable-next-line vue/one-component-per-file
+    const ReportsTableRangeHost = defineComponent({
+      name: 'ReportsTableRangeHost',
+      components: { ReportsTable },
+      setup() {
+        const dateRange = ref<ReportDateRange>(null);
+        const filters = createDefaultReportTableFilters();
+        const grouping = ref<ReportGrouping>(['project']);
+        const refreshed = ref(0);
+        watch(
+          [
+            () => dateRange.value?.[0]?.getTime() ?? null,
+            () => dateRange.value?.[1]?.getTime() ?? null,
+          ],
+          () => { refreshed.value += 1; },
+        );
+        return { dateRange, filters, grouping, refreshed, rows };
+      },
+      template: `
+        <div>
+          <ReportsTable
+            v-model:date-range="dateRange"
+            v-model:filters="filters"
+            v-model:grouping="grouping"
+            :loading="false"
+            :member-options="[{ label: 'Alex Admin', value: 'member-1' }]"
+            :project-options="[{ label: 'Project Orion', value: 'project-1' }]"
+            :rows="rows"
+          />
+          <span data-testid="report-range-refresh-count">{{ refreshed }}</span>
+        </div>
+      `,
+    });
+
+    it('applies a preset range to the report model and triggers the refresh', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 0, 14, 15, 30));
+      const wrapper = mount(ReportsTableRangeHost, {
+        global: {
+          plugins: [[PrimeVue, giTiempoPrimeVueOptions]],
+          stubs: {
+            Select: SelectStub,
+            Teleport: true,
+          },
+        },
+      });
+      await nextTick();
+
+      await wrapper.get('input[aria-label="Report date range"]').trigger('click');
+      await nextTick();
+      const reportsTable = wrapper.getComponent(ReportsTable);
+      const preset = wrapper.get('[data-testid="date-range-preset-this-month"]');
+      const expectedRange = computeDateRangePeriod('this-month');
+
+      await preset.trigger('click');
+      // The class is asserted on a freshly-queried node: applying the preset
+      // re-renders the preset bar. The preset marks itself active
+      // immediately, but the report model only receives the range once the
+      // picker debounce settles.
+      expect(wrapper.get('[data-testid="date-range-preset-this-month"]').classes()).toContain('text-brand');
+      expect(reportsTable.emitted('update:dateRange')).toBeUndefined();
+      expect(reportsTable.props('dateRange')).toBeNull();
+
+      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      await nextTick();
+
+      expect(reportsTable.emitted('update:dateRange')).toHaveLength(1);
+      expect(reportsTable.props('dateRange')).toEqual(expectedRange);
+      expect(wrapper.get('[data-testid="report-range-refresh-count"]').text()).toBe('1');
+      wrapper.unmount();
+    });
   });
 });
