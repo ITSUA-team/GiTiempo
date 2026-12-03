@@ -25,6 +25,7 @@ import {
   workspaces,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 type SourceConnection = {
   githubUserId: string;
@@ -188,14 +189,14 @@ async function run(): Promise<void> {
       refreshTokenExpiresAt: source.refreshTokenExpiresAt,
       connected: true,
     });
-    await db.insert(workspaceGitHubOrganizations).values(
-      organizations.map((organizationLogin) => ({
+    for (const organizationLogin of organizations) {
+      await seedAllowedGitHubOrganization(db, {
         workspaceId: workspace.id,
         organizationLogin,
         normalizedLogin: organizationLogin.toLowerCase(),
         createdByUserId: user.id,
-      })),
-    );
+      });
+    }
 
     const token = (await login(app, `test:${uid}:${qaEmail}:Live import QA`))
       .accessToken;

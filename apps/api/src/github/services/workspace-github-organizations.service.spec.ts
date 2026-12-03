@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../../auth/types/auth-user';
 import { projectExternalRefs } from '../../projects/schemas/project-external-refs.schema';
 import { taskExternalRefs } from '../../tasks/schemas/task-external-refs.schema';
+import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 import { workspaceGitHubOrganizations } from '../schemas/workspace-github-organizations.schema';
 import { WorkspaceGitHubOrganizationsService } from './workspace-github-organizations.service';
 
@@ -43,9 +44,27 @@ function createSelectOrderBy(rows: unknown[]) {
   return { from, where, orderBy };
 }
 
+function createSelectForUpdate(nextRows: () => unknown[]) {
+  const limit = vi.fn().mockImplementation(() => Promise.resolve(nextRows()));
+  const lockFor = vi.fn().mockReturnValue({ limit });
+  const where = vi.fn().mockReturnValue({ for: lockFor });
+  const from = vi.fn().mockReturnValue({ where });
+  return { from, where, for: lockFor, limit };
+}
+
+const createdOrganizationRow = {
+  id: 'entity-1',
+  workspaceId: 'workspace-1',
+  classification: 'allowed',
+  normalizedLogin: 'Octo-Org',
+};
+
 function createAddDb({
   existingRows = [],
   existingRowsByCall,
+  organizationRows = [] as unknown[],
+  organizationRowsByCall,
+  createdOrganizationRows = [createdOrganizationRow],
   projectRows = [],
   taskRows = [],
   insertedRows = [storedRow],
@@ -53,12 +72,18 @@ function createAddDb({
 }: {
   existingRows?: unknown[];
   existingRowsByCall?: unknown[][];
+  organizationRows?: unknown[];
+  organizationRowsByCall?: unknown[][];
+  createdOrganizationRows?: unknown[];
   projectRows?: unknown[];
   taskRows?: unknown[];
   insertedRows?: unknown[];
   insertError?: unknown;
 }) {
   let workspaceOrganizationSelectCount = 0;
+  let entitySelectCount = 0;
+  const entityNextRows = () =>
+    organizationRowsByCall?.[entitySelectCount++] ?? organizationRows;
   const insertReturning = insertError
     ? vi.fn().mockRejectedValue(insertError)
     : vi.fn().mockResolvedValue(insertedRows);
@@ -66,6 +91,14 @@ function createAddDb({
   const insertManyValues = vi.fn().mockResolvedValue(undefined);
   const updateWhere = vi.fn().mockResolvedValue(undefined);
   const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
+  const insertOrgReturning = vi.fn().mockResolvedValue(createdOrganizationRows);
+  const insertOrgValues = vi.fn().mockReturnValue({
+    onConflictDoNothing: vi.fn().mockReturnValue({
+      returning: insertOrgReturning,
+    }),
+  });
+  const updateOrgWhere = vi.fn().mockResolvedValue(undefined);
+  const updateOrgSet = vi.fn().mockReturnValue({ where: updateOrgWhere });
   const select = vi.fn().mockImplementation(() => ({
     from: vi.fn((table) => {
       if (table === workspaceGitHubOrganizations) {
@@ -80,6 +113,9 @@ function createAddDb({
             }),
           }),
         };
+      }
+      if (table === workspaceOrganizations) {
+        return createSelectForUpdate(entityNextRows);
       }
       if (table === projectExternalRefs) {
         return {
@@ -100,12 +136,18 @@ function createAddDb({
       if (table === workspaceGitHubOrganizations) {
         return { values: insertValues };
       }
+      if (table === workspaceOrganizations) {
+        return { values: insertOrgValues };
+      }
       if (table === projectExternalRefs || table === taskExternalRefs) {
         return { values: insertManyValues };
       }
       throw new Error('Unexpected insert table');
     }),
     update: vi.fn((table) => {
+      if (table === workspaceOrganizations) {
+        return { set: updateOrgSet };
+      }
       if (table === taskExternalRefs) {
         return { set: updateSet };
       }
@@ -120,7 +162,9 @@ function createAddDb({
     },
     insertValues,
     insertManyValues,
+    insertOrgValues,
     updateSet,
+    updateOrgSet,
   };
 }
 
@@ -150,7 +194,9 @@ describe('WorkspaceGitHubOrganizationsService', () => {
   });
 
   it('adds an allowed organization after validating GitHub visibility', async () => {
-    const { db, insertValues, insertManyValues } = createAddDb({});
+    const { db, insertValues, insertManyValues, insertOrgValues } = createAddDb(
+      {},
+    );
     const connections = {
       status: vi.fn().mockResolvedValue({
         status: 'connected',
@@ -202,16 +248,116 @@ describe('WorkspaceGitHubOrganizationsService', () => {
     expect(
       apiClient.getAuthenticatedUserOrganizationMembership,
     ).not.toHaveBeenCalled();
+    expect(insertOrgValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'workspace-1',
+        classification: 'allowed',
+        normalizedLogin: 'Octo-Org',
+      }),
+    );
     expect(insertValues).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: 'workspace-1',
         organizationLogin: 'Octo-Org',
         normalizedLogin: 'octo-org',
+        organizationId: 'entity-1',
         createdByUserId: 'user-1',
       }),
     );
     expect(insertManyValues).not.toHaveBeenCalled();
     expect(result.organizationLogin).toBe('Octo-Org');
+  });
+
+  it('flips an existing external entity to allowed and links the policy row to it', async () => {
+    const { db, insertValues, insertOrgValues, updateOrgSet } = createAddDb({
+      organizationRows: [{ id: 'entity-existing', classification: 'external' }],
+      createdOrganizationRows: [],
+    });
+    const connections = {
+      status: vi.fn().mockResolvedValue({
+        status: 'connected',
+        account: {
+          githubUserId: '123',
+          login: 'octocat',
+          avatarUrl: null,
+        },
+      }),
+      getValidAccessToken: vi.fn().mockResolvedValue('ghu_token'),
+    };
+    const apiClient = {
+      listOwners: vi.fn().mockResolvedValue({
+        items: [
+          {
+            login: 'Octo-Org',
+            label: 'Octo-Org',
+            type: 'organization',
+            avatarUrl: null,
+            url: 'https://github.com/Octo-Org',
+          },
+        ],
+      }),
+    };
+    const service = new WorkspaceGitHubOrganizationsService(
+      db as never,
+      connections as never,
+      apiClient as never,
+    );
+
+    const result = await service.add(user, { organizationLogin: 'octo-org' });
+
+    expect(result.organizationLogin).toBe('Octo-Org');
+    // The matched entity is reused, not created, and no policy row exists
+    // without the entity link.
+    expect(insertOrgValues).not.toHaveBeenCalled();
+    expect(updateOrgSet).toHaveBeenCalledWith({
+      classification: 'allowed',
+      updatedAt: expect.any(Date),
+    });
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: 'entity-existing',
+        organizationLogin: 'Octo-Org',
+      }),
+    );
+  });
+
+  it('keeps an already allowed entity untouched while linking the policy row', async () => {
+    const { db, insertValues, updateOrgSet } = createAddDb({
+      organizationRows: [{ id: 'entity-allowed', classification: 'allowed' }],
+      createdOrganizationRows: [],
+    });
+    const connections = {
+      status: vi.fn().mockResolvedValue({
+        status: 'connected',
+        account: { githubUserId: '123', login: 'octocat', avatarUrl: null },
+      }),
+      getValidAccessToken: vi.fn().mockResolvedValue('ghu_token'),
+    };
+    const apiClient = {
+      listOwners: vi.fn().mockResolvedValue({
+        items: [
+          {
+            login: 'Octo-Org',
+            label: 'Octo-Org',
+            type: 'organization',
+            avatarUrl: null,
+            url: 'https://github.com/Octo-Org',
+          },
+        ],
+      }),
+    };
+    const service = new WorkspaceGitHubOrganizationsService(
+      db as never,
+      connections as never,
+      apiClient as never,
+    );
+
+    await service.add(user, { organizationLogin: 'octo-org' });
+
+    expect(updateOrgSet).not.toHaveBeenCalled();
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'entity-allowed' }),
+    );
   });
 
   it('adds an organization found through exact active membership when owner listing omits it', async () => {
@@ -630,10 +776,37 @@ describe('WorkspaceGitHubOrganizationsService', () => {
     });
   });
 
-  it('scopes remove operations to the current workspace', async () => {
-    const where = vi.fn().mockResolvedValue(undefined);
+  it('deletes the policy row and flips the linked entity to external on remove', async () => {
+    const deleteWhere = vi.fn().mockResolvedValue(undefined);
+    const updateWhere = vi.fn().mockResolvedValue(undefined);
+    const tx = {
+      select: vi.fn().mockImplementation(() => ({
+        from: vi.fn((table) => {
+          if (table === workspaceGitHubOrganizations) {
+            return {
+              where: vi.fn().mockReturnValue({
+                limit: vi
+                  .fn()
+                  .mockResolvedValue([
+                    { id: 'row-1', entityOrganizationId: 'entity-1' },
+                  ]),
+              }),
+            };
+          }
+          if (table === workspaceOrganizations) {
+            return createSelectForUpdate(() => [{ id: 'entity-1' }]);
+          }
+          throw new Error('Unexpected select table');
+        }),
+      })),
+      delete: vi.fn().mockReturnValue({ where: deleteWhere }),
+      update: vi.fn().mockReturnValue({
+        set: vi.fn().mockReturnValue({ where: updateWhere }),
+      }),
+    };
     const db = {
-      delete: vi.fn().mockReturnValue({ where }),
+      ...tx,
+      transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(tx)),
     };
     const service = new WorkspaceGitHubOrganizationsService(
       db as never,
@@ -645,6 +818,79 @@ describe('WorkspaceGitHubOrganizationsService', () => {
       service.remove('workspace-1', 'row-1'),
     ).resolves.toBeUndefined();
     expect(db.delete).toHaveBeenCalledTimes(1);
+    expect(deleteWhere).toHaveBeenCalled();
+    expect(tx.update).toHaveBeenCalledWith(workspaceOrganizations);
+  });
+
+  it('keeps the workspace scoping when removing a policy row without a linked entity', async () => {
+    const deleteWhere = vi.fn().mockResolvedValue(undefined);
+    const tx = {
+      select: vi.fn().mockImplementation(() => ({
+        from: vi.fn((table) => {
+          if (table === workspaceGitHubOrganizations) {
+            return {
+              where: vi.fn().mockReturnValue({
+                limit: vi
+                  .fn()
+                  .mockResolvedValue([{ id: 'row-1', organizationId: null }]),
+              }),
+            };
+          }
+          throw new Error('Unexpected select table');
+        }),
+      })),
+      delete: vi.fn().mockReturnValue({ where: deleteWhere }),
+      update: vi.fn(),
+    };
+    const db = {
+      ...tx,
+      transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(tx)),
+    };
+    const service = new WorkspaceGitHubOrganizationsService(
+      db as never,
+      { status: vi.fn(), getValidAccessToken: vi.fn() } as never,
+      { listOwners: vi.fn() } as never,
+    );
+
+    await expect(
+      service.remove('workspace-1', 'row-1'),
+    ).resolves.toBeUndefined();
+    expect(db.delete).toHaveBeenCalledTimes(1);
+    expect(tx.update).not.toHaveBeenCalled();
+  });
+
+  it('removes nothing when the policy row is missing', async () => {
+    const tx = {
+      select: vi.fn().mockImplementation(() => ({
+        from: vi.fn((table) => {
+          if (table === workspaceGitHubOrganizations) {
+            return {
+              where: vi.fn().mockReturnValue({
+                limit: vi.fn().mockResolvedValue([]),
+              }),
+            };
+          }
+          throw new Error('Unexpected select table');
+        }),
+      })),
+      delete: vi.fn(),
+      update: vi.fn(),
+    };
+    const db = {
+      ...tx,
+      transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(tx)),
+    };
+    const service = new WorkspaceGitHubOrganizationsService(
+      db as never,
+      { status: vi.fn(), getValidAccessToken: vi.fn() } as never,
+      { listOwners: vi.fn() } as never,
+    );
+
+    await expect(
+      service.remove('workspace-1', 'missing-row'),
+    ).resolves.toBeUndefined();
+    expect(tx.delete).not.toHaveBeenCalled();
+    expect(tx.update).not.toHaveBeenCalled();
   });
 
   it('treats organization allow-list matching as case-insensitive', async () => {

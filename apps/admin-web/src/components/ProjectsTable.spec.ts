@@ -128,7 +128,10 @@ function createRows(projects = createProjects()): ProjectsTableRow[] {
     hoursLabel: `${project.totalSeconds / 3600}h`,
     id: project.id,
     isActive: project.isActive,
-      isExternal: project.trackingMode === 'external-reference',
+    isExternal: project.trackingMode === 'external-reference',
+    memberLabels: project.members.map(
+      (member) => member.displayName?.trim() || member.email,
+    ),
     name: project.name,
     nameClass: 'text-brand',
     project,
@@ -366,8 +369,26 @@ describe('ProjectsTable', () => {
     expect(wrapper.text()).not.toContain('No projects found');
   });
 
-  it('renders supplied mobile card fields, name edit entry points, and expansion slot content', async () => {
-    const activeProject = createProjects()[0]!;
+  it('renders supplied mobile card fields, member tags, metadata, and expansion slot content', async () => {
+    const activeProject: ProjectResponse = {
+      ...createProjects()[0]!,
+      members: [
+        {
+          avatarUrl: null,
+          displayName: 'Alexa Admin',
+          email: 'alexa@example.com',
+          role: 'admin',
+          userId: '11111111-1111-4111-8111-111111111111',
+        },
+        {
+          avatarUrl: null,
+          displayName: 'Pat PM',
+          email: 'pat@example.com',
+          role: 'pm',
+          userId: '22222222-2222-4222-8222-222222222222',
+        },
+      ],
+    };
     const archivedProject = createProjects()[1]!;
     const rows = [
       {
@@ -388,16 +409,17 @@ describe('ProjectsTable', () => {
 
     expect(mobileCards).toHaveLength(2);
     expect(mobileCards[0]?.text()).toContain('Project Orion');
-    expect(mobileCards[0]?.text()).toContain('GitHub Repo');
-    expect(mobileCards[0]?.text()).toContain('Public');
+    expect(mobileCards[0]?.text()).toContain('Alexa Admin');
+    expect(mobileCards[0]?.text()).toContain('Pat PM');
+    expect(mobileCards[0]?.text()).toContain('Hours');
     expect(mobileCards[0]?.text()).toContain('12h 30m');
+    expect(mobileCards[0]?.text()).toContain('Source');
+    expect(mobileCards[0]?.text()).toContain('GitHub Repo');
+    expect(mobileCards[0]?.text()).toContain('Visibility');
+    expect(mobileCards[0]?.text()).toContain('Public');
     expect(mobileCards[1]?.text()).toContain('Legacy Project');
     expect(mobileCards[1]?.text()).toContain('Private');
     expect(wrapper.get('[data-testid="row-expansion"]').text()).toBe('Project Orion');
-
-    expect(wrapper.find('[data-testid="project-mobile-edit-project-active"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="project-mobile-archive-project-active"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="project-mobile-unarchive-project-inactive"]').exists()).toBe(false);
 
     await wrapper.get('[data-testid="project-mobile-name-project-active"]').trigger('click');
     await wrapper.get('[data-testid="project-mobile-name-project-inactive"]').trigger('click');
@@ -415,5 +437,55 @@ describe('ProjectsTable', () => {
 
     expect(wrapper.emitted('edit-project')).toEqual([[activeProject], [archivedProject]]);
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
+  });
+
+  it('renders only the supplied org-scoped rows with the filters still wired', () => {
+    const orgRows = createRows([createProjects()[0]!]);
+    const wrapper = mountProjectsTable({ rows: orgRows });
+
+    expect(wrapper.getComponent(ManagementTableShell).props('value')).toEqual(orgRows);
+    expect(wrapper.text()).toContain('Project Orion');
+    expect(wrapper.text()).not.toContain('Legacy Project');
+    expect(wrapper.get('input[aria-label="Search projects"]').attributes('placeholder')).toBe('Search projects');
+    expect(wrapper.get('input[aria-label="Filter projects by name"]').attributes('placeholder')).toBe('Filter project');
+  });
+
+  it('switches the surface between the desktop table and the mobile card list below 640px', () => {
+    const desktop = mountProjectsTable();
+
+    expect(desktop.findComponent(ManagementTableShell).exists()).toBe(true);
+    expect(desktop.findAll('[data-testid="project-mobile-card"]')).toHaveLength(0);
+
+    const mobile = mountProjectsTable({ isMobileViewport: true });
+
+    expect(mobile.findComponent(ManagementTableShell).exists()).toBe(false);
+    expect(mobile.find('table').exists()).toBe(false);
+    expect(mobile.findAll('[data-testid="projects-mobile-loading-card"]')).toHaveLength(0);
+    expect(mobile.findAll('[data-testid="project-mobile-card"]')).toHaveLength(2);
+  });
+
+  it('emits mobile card edit, archive, and unarchive intents from icon-only tooltip actions', async () => {
+    const activeProject = createProjects()[0]!;
+    const archivedProject = createProjects()[1]!;
+    const wrapper = mountProjectsTable({ isMobileViewport: true, rows: createRows() });
+
+    const editAction = wrapper.get('[data-testid="project-mobile-edit-project-active"]');
+    const archiveAction = wrapper.get('[data-testid="project-mobile-archive-project-active"]');
+    const unarchiveAction = wrapper.get('[data-testid="project-mobile-unarchive-project-inactive"]');
+
+    expect(editAction.attributes('aria-label')).toBe('Edit project Project Orion');
+    expect(editAction.attributes('data-tooltip')).toBe('Edit project');
+    expect(archiveAction.attributes('aria-label')).toBe('Archive project Project Orion');
+    expect(archiveAction.attributes('data-tooltip')).toBe('Archive project');
+    expect(unarchiveAction.attributes('aria-label')).toBe('Unarchive project Legacy Project');
+    expect(unarchiveAction.attributes('data-tooltip')).toBe('Unarchive project');
+
+    await archiveAction.trigger('click');
+    await unarchiveAction.trigger('click');
+    await editAction.trigger('click');
+
+    expect(wrapper.emitted('archive-project')).toEqual([[activeProject]]);
+    expect(wrapper.emitted('unarchive-project')).toEqual([[archivedProject]]);
+    expect(wrapper.emitted('edit-project')).toEqual([[activeProject]]);
   });
 });

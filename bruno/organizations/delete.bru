@@ -1,0 +1,34 @@
+meta {
+  name: Delete archived organization
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/organizations/{{organizationId}}
+  body: none
+  auth: bearer
+}
+
+tests {
+  test("status is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("reports deleted counts", function() {
+    expect(res.body).to.have.property("deletedProjects");
+    expect(res.body).to.have.property("deletedTasks");
+    expect(res.body).to.have.property("deletedTimeEntries");
+  });
+}
+
+docs {
+  Permanently deletes an ARCHIVED organization bottom-up: time entries, tasks,
+  external refs, projects, installations, the GitHub organization policy row,
+  and finally the organization entity. Active organizations are rejected with
+  409 - run **Archive organization with cascade** first. There is also a 409
+  invoice guard when invoice data references the org's time entries or
+  projects; the response lists the blocking invoices.
+
+  Prefer targeting the throwaway org created by **Create manual organization**.
+}

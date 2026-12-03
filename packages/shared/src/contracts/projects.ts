@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { roundingStepMinutesSchema } from './common.js';
 import { githubRepoKeySchema } from './github.js';
+import { organizationSummarySchema } from './organizations.js';
 import { workspaceRoleSchema } from './workspace-members.js';
 
 export const projectVisibilitySchema = z.enum(['public', 'private']);
@@ -21,6 +22,12 @@ export const projectCapabilitiesSchema = z.object({
 });
 
 const projectDescriptionSchema = z.string().max(2000).nullable();
+
+const projectOrganizationSummarySchema = organizationSummarySchema.pick({
+  id: true,
+  displayName: true,
+  classification: true,
+});
 
 export const projectMemberSchema = z.object({
   userId: z.uuid(),
@@ -69,6 +76,7 @@ export const projectResponseSchema = z.object({
   source: projectSourceSchema,
   trackingMode: projectTrackingModeSchema,
   referenceProvenance: referenceProvenanceSchema.nullable(),
+  organization: projectOrganizationSummarySchema.nullable().optional(),
   accessScope: projectAccessScopeSchema,
   capabilities: projectCapabilitiesSchema,
   totalSeconds: z.number().int().min(0),
@@ -141,6 +149,7 @@ export const createProjectSchema = z
     visibility: projectVisibilitySchema.optional(),
     defaultBillableForTasks: z.boolean().optional(),
     timeRoundingStepMinutes: roundingStepMinutesSchema.nullable().optional(),
+    organizationId: z.uuid().nullable().optional(),
   })
   .strict();
 
@@ -361,3 +370,9 @@ export type ImportGitHubProjectsResponse = z.infer<
 export type ProjectGitHubProjectListResponse = z.infer<
   typeof projectGitHubProjectListResponseSchema
 >;
+export type ProjectOrganizationSummary = z.infer<
+  typeof projectOrganizationSummarySchema
+>;
+
+export { organizationIdQuerySchema } from './organizations.js';
+export type { OrganizationIdQuery } from './organizations.js';

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { githubTrackingErrorMessages } from '@gitiempo/shared';
 import { ThrottlerStorage } from '@nestjs/throttler';
 import {
@@ -28,6 +28,7 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  workspaceOrganizations,
 } from '../src/db/schema';
 import { GithubInstallationsService } from '../src/github/services/github-installations.service';
 import { DomainError } from '../src/commons/errors/domain-error';
@@ -120,6 +121,9 @@ describe('External GitHub extension tracking (e2e)', () => {
       .where(eq(timeEntries.workspaceId, workspaceId));
     await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
     await db.delete(projects).where(eq(projects.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     await db.delete(users).where(eq(users.id, memberId));
     await db.delete(users).where(eq(users.id, peerId));
@@ -129,11 +133,11 @@ describe('External GitHub extension tracking (e2e)', () => {
     await app.close();
   });
 
-  async function start(token: string, issueNumber = 41) {
+  async function start(token: string, issueNumber = 41, githubRepo = repo) {
     return request(app.getHttpServer())
       .post('/time-entries/timer/start-from-github-reference')
       .set('Authorization', bearer(token))
-      .send(issue(issueNumber));
+      .send(issue(issueNumber, githubRepo));
   }
 
   async function capability(token: string, issueNumber = 41) {
@@ -144,35 +148,46 @@ describe('External GitHub extension tracking (e2e)', () => {
   }
 
   async function workspaceRecordCounts() {
-    const [projectRows, taskRows, projectRefRows, taskRefRows, entryRows] =
-      await Promise.all([
-        db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(eq(projects.workspaceId, workspaceId)),
-        db
-          .select({ id: tasks.id })
-          .from(tasks)
-          .where(eq(tasks.workspaceId, workspaceId)),
-        db
-          .select({ id: projectExternalRefs.id })
-          .from(projectExternalRefs)
-          .where(eq(projectExternalRefs.workspaceId, workspaceId)),
-        db
-          .select({ id: taskExternalRefs.id })
-          .from(taskExternalRefs)
-          .where(eq(taskExternalRefs.workspaceId, workspaceId)),
-        db
-          .select({ id: timeEntries.id })
-          .from(timeEntries)
-          .where(eq(timeEntries.workspaceId, workspaceId)),
-      ]);
+    const [
+      projectRows,
+      taskRows,
+      projectRefRows,
+      taskRefRows,
+      entryRows,
+      ownerRows,
+    ] = await Promise.all([
+      db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.workspaceId, workspaceId)),
+      db
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(eq(tasks.workspaceId, workspaceId)),
+      db
+        .select({ id: projectExternalRefs.id })
+        .from(projectExternalRefs)
+        .where(eq(projectExternalRefs.workspaceId, workspaceId)),
+      db
+        .select({ id: taskExternalRefs.id })
+        .from(taskExternalRefs)
+        .where(eq(taskExternalRefs.workspaceId, workspaceId)),
+      db
+        .select({ id: timeEntries.id })
+        .from(timeEntries)
+        .where(eq(timeEntries.workspaceId, workspaceId)),
+      db
+        .select({ id: workspaceOrganizations.id })
+        .from(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.workspaceId, workspaceId)),
+    ]);
     return [
       projectRows.length,
       taskRows.length,
       projectRefRows.length,
       taskRefRows.length,
       entryRows.length,
+      ownerRows.length,
     ];
   }
 
@@ -541,5 +556,78 @@ describe('External GitHub extension tracking (e2e)', () => {
         .from(projects)
         .where(eq(projects.workspaceId, workspaceId)),
     ).toHaveLength(2);
+  });
+
+  async function ownerOrganizationsFor(ownerLogin: string) {
+    return db
+      .select()
+      .from(workspaceOrganizations)
+      .where(
+        and(
+          eq(workspaceOrganizations.workspaceId, workspaceId),
+          sql`lower(${workspaceOrganizations.normalizedLogin}) = ${ownerLogin.toLowerCase()}`,
+        ),
+      );
+  }
+
+  it('persists the external owner organization with the first tracked repository', async () => {
+    const owner = `OwnerE2E-${randomUUID().slice(0, 8)}`;
+    const ownerRepo = `${owner}/${randomUUID().slice(0, 12)}`;
+    const before = await workspaceRecordCounts();
+    expect(before).toEqual([0, 0, 0, 0, 0, 0]);
+
+    const started = await start(memberToken, 91, ownerRepo);
+    expect(started.status).toBe(201);
+
+    const ownerEntities = await ownerOrganizationsFor(owner);
+    expect(ownerEntities).toHaveLength(1);
+    expect(ownerEntities[0]).toMatchObject({
+      workspaceId,
+      classification: 'external',
+      isArchived: false,
+    });
+
+    const [projectRow] = await db
+      .select()
+      .from(projects)
+      .where(eq(projects.workspaceId, workspaceId));
+    expect(projectRow?.organizationId).toBe(ownerEntities[0]!.id);
+  });
+
+  it('creates at most one owner entity across concurrent starts with different casing', async () => {
+    const owner = `CaseE2E-${randomUUID().slice(0, 8)}`;
+    const ownerRepoSuffix = randomUUID().slice(0, 12);
+    const casedRepo = `${owner}/${ownerRepoSuffix}`;
+    const lowerCasedRepo = `${owner.toLowerCase()}/${ownerRepoSuffix}`;
+
+    const [first, second] = await Promise.all([
+      start(memberToken, 92, casedRepo),
+      start(peerToken, 93, lowerCasedRepo),
+    ]);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+
+    const ownerEntities = await ownerOrganizationsFor(owner);
+    expect(ownerEntities).toHaveLength(1);
+
+    const projectRows = await db
+      .select({ id: projects.id, organizationId: projects.organizationId })
+      .from(projects)
+      .where(eq(projects.workspaceId, workspaceId));
+    expect(projectRows).toHaveLength(1);
+    expect(projectRows[0]?.organizationId).toBe(ownerEntities[0]!.id);
+  });
+
+  it('grants nothing, including the owner organization, when a start conflicts with a running timer', async () => {
+    const started = await start(memberToken, 95);
+    expect(started.status).toBe(201);
+
+    const before = await workspaceRecordCounts();
+    expect(before).toEqual([1, 1, 1, 1, 1, 1]);
+
+    const conflict = await start(memberToken, 96);
+    expect(conflict.status).toBe(409);
+
+    expect(await workspaceRecordCounts()).toEqual(before);
   });
 });

@@ -9,6 +9,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { users } from '../../users/schemas/users.schema';
 import { workspaces } from '../../workspaces/schemas/workspaces.schema';
+import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 
 export const workspaceGitHubOrganizations = pgTable(
   'workspace_github_organizations',
@@ -19,6 +20,9 @@ export const workspaceGitHubOrganizations = pgTable(
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     organizationLogin: varchar('organization_login', { length: 255 }).notNull(),
     normalizedLogin: varchar('normalized_login', { length: 255 }).notNull(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => workspaceOrganizations.id, { onDelete: 'restrict' }),
     createdByUserId: uuid('created_by_user_id')
       .notNull()
       .references(() => users.id),

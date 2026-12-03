@@ -1,0 +1,40 @@
+meta {
+  name: List workspace organizations
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/organizations
+  body: none
+  auth: bearer
+}
+
+params:query {
+  includeArchived: true
+  search: acme
+  sort: projectCount
+  classification: external
+  archived: false
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+docs {
+  Requires an active workspace administrator. Lists every organization in the
+  workspace with its classification (allowed/external/manual), archived state,
+  and project counts.
+
+  Query params:
+  - includeArchived (default true): include archived organizations.
+  - search: case-insensitive match over canonical login and display name.
+  - sort: name | projectCount | createdAt.
+  - classification: allowed | external | manual.
+  - archived: filter to archived (true) or active (false) only.
+
+  The sample filters combined usually return an empty list; adjust or remove
+  them to see everything. Every entry carries an `id` you can paste into the
+  other organization requests.
+}

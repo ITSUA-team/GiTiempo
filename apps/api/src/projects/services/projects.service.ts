@@ -24,11 +24,13 @@ import type {
   CreateProjectInput,
   ManagementProjectSummaryResponse,
   MyProjectSummaryResponse,
+  OrganizationIdQuery,
   ProjectAssignedMembersSummary,
   ProjectAssignmentResponse,
   ProjectDetailResponse,
   ProjectMember,
   ProjectBillableDefaultBackfillResponse,
+  ProjectOrganizationSummary,
   ProjectProviderSummary,
   ProjectResponse,
   ProjectSource,
@@ -43,6 +45,10 @@ import { DRIZZLE } from '../../db/db.constants';
 import type { DrizzleDB } from '../../db/db.types';
 import { MembersService } from '../../members/services/members.service';
 import { workspaceMembers } from '../../members/schemas/workspace-members.schema';
+import {
+  workspaceOrganizations,
+  type OrganizationClassification,
+} from '../../organizations/schemas/workspace-organizations.schema';
 import { tasks } from '../../tasks/schemas/tasks.schema';
 import { timeEntries } from '../../time-entries/schemas/time-entries.schema';
 import { users } from '../../users/schemas/users.schema';
@@ -56,6 +62,7 @@ import {
   resolveAvailableProjectName,
   type ProjectNameExecutor,
 } from '../project-name-policy';
+import { stopRunningEntriesForProjectIds } from '../stop-running-entries';
 
 export type ProjectRow = typeof projects.$inferSelect;
 export type ProjectAccessScope = 'project' | 'own-time';
@@ -69,6 +76,12 @@ type ProjectResponseRow = ProjectRow & {
   referenceProvenance: 'provider-verified' | 'user-supplied' | null;
   totalSeconds: number | string | null;
   members?: unknown;
+  organization?: {
+    id: string | null;
+    classification: OrganizationClassification | null;
+    displayNameOverride: string | null;
+    normalizedLogin: string | null;
+  } | null;
 };
 type ProjectAssignmentRow = Omit<ProjectAssignmentResponse, 'assignedAt'> & {
   assignedAt: Date;
@@ -82,7 +95,10 @@ export class ProjectsService {
     private readonly members: MembersService,
   ) {}
 
-  async listProjects(user: AuthUser): Promise<ProjectResponse[]> {
+  async listProjects(
+    user: AuthUser,
+    organizationId: OrganizationIdQuery,
+  ): Promise<ProjectResponse[]> {
     const membership = await this.members.requireActiveMembership(
       user.sub,
       user.workspaceId,
@@ -92,7 +108,16 @@ export class ProjectsService {
       const rows = await this.db
         .select(this.projectResponseSelection())
         .from(projects)
-        .where(eq(projects.workspaceId, user.workspaceId));
+        .leftJoin(
+          workspaceOrganizations,
+          eq(workspaceOrganizations.id, projects.organizationId),
+        )
+        .where(
+          and(
+            eq(projects.workspaceId, user.workspaceId),
+            this.organizationIdFilter(organizationId),
+          ),
+        );
       return rows.map((row) => this.toProjectResponse(row, undefined, true));
     }
 
@@ -106,6 +131,10 @@ export class ProjectsService {
           eq(projectAssignments.userId, user.sub),
         ),
       )
+      .leftJoin(
+        workspaceOrganizations,
+        eq(workspaceOrganizations.id, projects.organizationId),
+      )
       .where(
         and(
           eq(projects.workspaceId, user.workspaceId),
@@ -114,6 +143,7 @@ export class ProjectsService {
             eq(projects.visibility, 'public'),
             eq(projectAssignments.userId, user.sub),
           ),
+          this.organizationIdFilter(organizationId),
         ),
       );
 
@@ -121,11 +151,16 @@ export class ProjectsService {
     const ownRows = await this.db
       .select(this.projectResponseSelection())
       .from(projects)
+      .leftJoin(
+        workspaceOrganizations,
+        eq(workspaceOrganizations.id, projects.organizationId),
+      )
       .where(
         and(
           eq(projects.workspaceId, user.workspaceId),
           eq(projects.trackingMode, 'external-reference'),
           eq(projects.isActive, true),
+          this.organizationIdFilter(organizationId),
           exists(
             this.db
               .select({ id: timeEntries.id })
@@ -161,6 +196,7 @@ export class ProjectsService {
 
   async getManagementSummary(
     user: AuthUser,
+    organizationId: OrganizationIdQuery,
   ): Promise<ManagementProjectSummaryResponse> {
     const membership = await this.members.requireRole(
       user.sub,
@@ -174,6 +210,10 @@ export class ProjectsService {
     ];
     if (membership.role !== 'admin') {
       conditions.push(this.visibleNonAdminProjectCondition(user.sub));
+    }
+    const organizationFilter = this.organizationIdFilter(organizationId);
+    if (organizationFilter) {
+      conditions.push(organizationFilter);
     }
 
     const [row] = await this.db
@@ -276,11 +316,19 @@ export class ProjectsService {
     };
 
     const row = await this.db.transaction(async (tx) => {
+      const organizationId = await this.requireOrganizationInWorkspace(
+        tx,
+        user.workspaceId,
+        input.organizationId,
+      );
       await lockProjectNamespace(tx, user.workspaceId);
       await this.requireNameAvailable(tx, user.workspaceId, input.name, null);
 
       const inserted = (
-        await tx.insert(projects).values(createValues).returning()
+        await tx
+          .insert(projects)
+          .values({ ...createValues, organizationId })
+          .returning()
       )[0]!;
 
       if (membership.role !== 'admin') {
@@ -806,6 +854,39 @@ export class ProjectsService {
     return row;
   }
 
+  private organizationIdFilter(
+    organizationId: OrganizationIdQuery,
+  ): SQL | undefined {
+    if (!organizationId) {
+      return undefined;
+    }
+    return organizationId === 'none'
+      ? isNull(projects.organizationId)
+      : eq(projects.organizationId, organizationId);
+  }
+
+  private async requireOrganizationInWorkspace(
+    db: Pick<DrizzleDB, 'select'>,
+    workspaceId: string,
+    organizationId: string | null | undefined,
+  ): Promise<string | null> {
+    if (organizationId == null) {
+      return null;
+    }
+    const [row] = await db
+      .select({ id: workspaceOrganizations.id })
+      .from(workspaceOrganizations)
+      .where(
+        and(
+          eq(workspaceOrganizations.id, organizationId),
+          eq(workspaceOrganizations.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!row) throw new NotFoundException('Organization not found');
+    return row.id;
+  }
+
   private async findProjectInWorkspace(
     workspaceId: string,
     projectId: string,
@@ -828,6 +909,10 @@ export class ProjectsService {
     const [row] = await this.db
       .select(this.projectResponseSelection())
       .from(projects)
+      .leftJoin(
+        workspaceOrganizations,
+        eq(workspaceOrganizations.id, projects.organizationId),
+      )
       .where(
         and(eq(projects.id, projectId), eq(projects.workspaceId, workspaceId)),
       )
@@ -881,32 +966,12 @@ export class ProjectsService {
     projectId: string,
     archivedAt: Date,
   ): Promise<void> {
-    const endedAt = sql<Date>`CASE
-      WHEN ${archivedAt}::timestamptz > ${timeEntries.startedAt}
-        THEN ${archivedAt}::timestamptz
-      ELSE ${timeEntries.startedAt} + interval '1 second'
-    END`;
-
-    await db
-      .update(timeEntries)
-      .set({
-        durationSeconds: sql<number>`GREATEST(
-          1,
-          FLOOR(EXTRACT(EPOCH FROM (${endedAt} - ${timeEntries.startedAt})))::integer
-        )`,
-        endedAt,
-        updatedAt: endedAt,
-      })
-      .from(tasks)
-      .where(
-        and(
-          eq(timeEntries.workspaceId, workspaceId),
-          eq(timeEntries.taskId, tasks.id),
-          eq(tasks.workspaceId, workspaceId),
-          eq(tasks.projectId, projectId),
-          isNull(timeEntries.endedAt),
-        ),
-      );
+    await stopRunningEntriesForProjectIds(
+      db,
+      workspaceId,
+      [projectId],
+      archivedAt,
+    );
   }
 
   private visibleNonAdminProjectCondition(userId: string): SQL {
@@ -956,6 +1021,13 @@ export class ProjectsService {
     return {
       id: projects.id,
       workspaceId: projects.workspaceId,
+      organizationId: projects.organizationId,
+      organization: {
+        id: workspaceOrganizations.id,
+        classification: workspaceOrganizations.classification,
+        displayNameOverride: workspaceOrganizations.displayNameOverride,
+        normalizedLogin: workspaceOrganizations.normalizedLogin,
+      },
       name: projects.name,
       description: projects.description,
       color: projects.color,
@@ -1011,6 +1083,7 @@ export class ProjectsService {
     members = this.parseProjectMembers(row.members),
     canManageTasks = false,
   ): ProjectResponse {
+    const organization = toProjectOrganizationSummary(row.organization);
     return {
       id: row.id,
       workspaceId: row.workspaceId,
@@ -1027,6 +1100,7 @@ export class ProjectsService {
       capabilities: { canManageTasks },
       totalSeconds: Math.trunc(toNumber(row.totalSeconds)),
       members,
+      ...(organization ? { organization } : {}),
       isActive: row.isActive,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -1152,6 +1226,28 @@ export class ProjectsService {
 function toNumber(value: number | string | null | undefined): number {
   if (value === undefined || value === null) return 0;
   return typeof value === 'number' ? value : Number(value);
+}
+
+/**
+ * Display name resolution per the workspace-organization design: display
+ * override, then normalized login, then a stable labeled fallback.
+ */
+function toProjectOrganizationSummary(
+  entity: ProjectResponseRow['organization'],
+): ProjectOrganizationSummary | undefined {
+  const id = entity?.id;
+  const classification = entity?.classification;
+  if (!id || !classification) {
+    return undefined;
+  }
+  return {
+    id,
+    displayName:
+      entity?.displayNameOverride ??
+      entity?.normalizedLogin ??
+      `Organization ${id}`,
+    classification,
+  };
 }
 
 function toIsoDateString(

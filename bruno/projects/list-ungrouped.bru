@@ -1,0 +1,25 @@
+meta {
+  name: List ungrouped projects
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/projects
+  body: none
+  auth: bearer
+}
+
+params:query {
+  organizationId: none
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+docs {
+  The reserved sentinel `none` lists only projects with no organization - the
+  "Ungrouped" preset on the admin projects page. Omitting the param lists
+  everything with no filtering.
+}

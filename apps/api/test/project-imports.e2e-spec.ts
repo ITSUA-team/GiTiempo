@@ -15,9 +15,11 @@ import {
   projects,
   users,
   workspaceGitHubOrganizations,
+  workspaceOrganizations,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 const ORGANIZATION = 'gitiempo-import-test';
 const UNVERIFIABLE_OWNER = 'not-approved-org';
@@ -137,7 +139,16 @@ describe('Project imports (e2e)', () => {
     await db
       .delete(workspaceGitHubOrganizations)
       .where(eq(workspaceGitHubOrganizations.normalizedLogin, ORGANIZATION));
-    await db.insert(workspaceGitHubOrganizations).values({
+    // Drop any entity left by a previous fixture pass before re-seeding.
+    await db
+      .delete(workspaceOrganizations)
+      .where(
+        and(
+          eq(workspaceOrganizations.workspaceId, workspaceId),
+          sql`lower(${workspaceOrganizations.normalizedLogin}) = ${ORGANIZATION}`,
+        ),
+      );
+    await seedAllowedGitHubOrganization(db, {
       workspaceId,
       organizationLogin: ORGANIZATION,
       normalizedLogin: ORGANIZATION,

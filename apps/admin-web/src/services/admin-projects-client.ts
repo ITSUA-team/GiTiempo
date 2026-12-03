@@ -8,6 +8,7 @@ import {
 	importGitHubRepositoriesSchema,
 	projectGitHubRepositoryListResponseSchema,
 	managementProjectSummaryResponseSchema,
+	organizationIdQuerySchema,
 	projectListResponseSchema,
 	projectBillableDefaultBackfillResponseSchema,
 	projectResponseSchema,
@@ -24,6 +25,7 @@ import {
 	type ImportGitHubRepositoriesResponse,
 	type ProjectGitHubRepositoryListResponse,
 	type ManagementProjectSummaryResponse,
+	type OrganizationIdQuery,
 	type ProjectBillableDefaultBackfillResponse,
 	type ProjectListResponse,
 	type ProjectResponse,
@@ -41,6 +43,18 @@ import { getAuthenticatedAppApiClient } from '@/services/api-client';
 
 interface AdminProjectsClientOptions {
 	apiClient: Pick<AuthenticatedApiClient, 'requestJson' | 'requestNoContent'>;
+}
+
+export interface AdminProjectsListQuery {
+	organizationId?: OrganizationIdQuery;
+}
+
+function organizationIdQueryString(
+	query?: AdminProjectsListQuery,
+): string {
+	const parsed = organizationIdQuerySchema.parse(query?.organizationId);
+
+	return parsed ? `?organizationId=${parsed}` : '';
 }
 
 export interface AdminProjectsClient {
@@ -63,7 +77,9 @@ export interface AdminProjectsClient {
 	createProject(
 		input: CreateProjectInput,
 	): Promise<ProjectResponse>;
-	getManagementSummary(): Promise<ManagementProjectSummaryResponse>;
+	getManagementSummary(
+		query?: AdminProjectsListQuery,
+	): Promise<ManagementProjectSummaryResponse>;
 	listProjectTasks(
 		projectId: string,
 		query?: Partial<TaskListQuery>,
@@ -72,7 +88,9 @@ export interface AdminProjectsClient {
 		projectId: string,
 		query?: Partial<TimeEntryListQuery>,
 	): Promise<TimeEntryListResponse>;
-	listProjects(): Promise<ProjectListResponse>;
+	listProjects(
+		query?: AdminProjectsListQuery,
+	): Promise<ProjectListResponse>;
 	removeAssignment(
 		projectId: string,
 		userId: string,
@@ -141,16 +159,16 @@ export function createAdminProjectsClient({
 			});
 		},
 
-		getManagementSummary() {
+		getManagementSummary(query) {
 			return apiClient.requestJson({
-				path: '/projects/management-summary',
+				path: `/projects/management-summary${organizationIdQueryString(query)}`,
 				responseSchema: managementProjectSummaryResponseSchema,
 			});
 		},
 
-		listProjects() {
+		listProjects(query) {
 			return apiClient.requestJson({
-				path: '/projects',
+				path: `/projects${organizationIdQueryString(query)}`,
 				responseSchema: projectListResponseSchema,
 			});
 		},
@@ -231,8 +249,8 @@ export const adminProjectsClient: AdminProjectsClient = {
 	listImportedGitHubRepositories() {
 		return createDefaultAdminProjectsClient().listImportedGitHubRepositories();
 	},
-	getManagementSummary() {
-		return createDefaultAdminProjectsClient().getManagementSummary();
+	getManagementSummary(query?: AdminProjectsListQuery) {
+		return createDefaultAdminProjectsClient().getManagementSummary(query);
 	},
 	listProjectTasks(projectId, query) {
 		return createDefaultAdminProjectsClient().listProjectTasks(
@@ -246,8 +264,8 @@ export const adminProjectsClient: AdminProjectsClient = {
 			query,
 		);
 	},
-	listProjects() {
-		return createDefaultAdminProjectsClient().listProjects();
+	listProjects(query?: AdminProjectsListQuery) {
+		return createDefaultAdminProjectsClient().listProjects(query);
 	},
 	removeAssignment(projectId, userId) {
 		return createDefaultAdminProjectsClient().removeAssignment(

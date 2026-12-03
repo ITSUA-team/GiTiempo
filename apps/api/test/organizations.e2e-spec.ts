@@ -1,0 +1,995 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq, inArray } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { DRIZZLE } from '../src/db/db.constants';
+import type { DrizzleDB } from '../src/db/db.types';
+import {
+  invoices,
+  projectAssignments,
+  projectExternalRefs,
+  projects,
+  tasks,
+  timeEntries,
+  users,
+  workspaceGitHubInstallations,
+  workspaceGitHubOrganizations,
+  workspaceMembers,
+  workspaceOrganizations,
+  workspaces,
+} from '../src/db/schema';
+import { bearer, login } from './helpers/auth';
+
+interface OrganizationSummaryPayload {
+  id: string;
+  displayName: string;
+  canonicalLogin: string | null;
+  classification: 'allowed' | 'external' | 'manual';
+  isArchived: boolean;
+  projectCount: number;
+  activeProjectCount: number;
+  avatarUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface OrganizationsListPayload {
+  data: OrganizationSummaryPayload[];
+}
+
+describe('Organizations lifecycle (e2e)', () => {
+  let app: INestApplication;
+  let db: DrizzleDB;
+  let adminToken: string;
+  let memberToken: string;
+  let adminUserId: string;
+  let memberUserId: string;
+  let workspaceId: string;
+
+  let allowedOrgId: string;
+  let externalOrgId: string;
+  let manualOrgId: string;
+  let archivedOrgId: string;
+  let policyId: string;
+  let installationId: string;
+
+  let cascadeOrgId: string;
+  let cascadeProjectId: string;
+  let cascadeTaskId: string;
+  let runningEntryId: string;
+
+  beforeAll(async () => {
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleFixture.createNestApplication();
+    await app.init();
+    db = app.get<DrizzleDB>(DRIZZLE);
+
+    const suffix = randomUUID();
+    const adminUid = `orgs-admin-${suffix}`;
+    const adminEmail = `${adminUid}@example.com`;
+    const memberUid = `orgs-member-${suffix}`;
+    const memberEmail = `${memberUid}@example.com`;
+
+    const [workspace] = await db
+      .insert(workspaces)
+      .values({ name: `Org Lifecycle ${suffix}` })
+      .returning();
+    if (!workspace) throw new Error('Failed to create test workspace');
+    workspaceId = workspace.id;
+
+    const [adminUser] = await db
+      .insert(users)
+      .values({
+        firebaseUid: adminUid,
+        email: adminEmail,
+        displayName: 'Org Admin',
+        avatarUrl: null,
+      })
+      .returning();
+    if (!adminUser) throw new Error('Failed to create test admin');
+    adminUserId = adminUser.id;
+
+    const [memberUser] = await db
+      .insert(users)
+      .values({
+        firebaseUid: memberUid,
+        email: memberEmail,
+        displayName: 'Org Member',
+        avatarUrl: null,
+      })
+      .returning();
+    if (!memberUser) throw new Error('Failed to create test member');
+    memberUserId = memberUser.id;
+
+    await db.insert(workspaceMembers).values([
+      { workspaceId, userId: adminUserId, role: 'admin' },
+      { workspaceId, userId: memberUserId, role: 'member' },
+    ]);
+
+    adminToken = (await login(app, `test:${adminUid}:${adminEmail}:Org Admin`))
+      .accessToken;
+    memberToken = (
+      await login(app, `test:${memberUid}:${memberEmail}:Org Member`)
+    ).accessToken;
+
+    const insertedOrgs = await db
+      .insert(workspaceOrganizations)
+      .values([
+        {
+          workspaceId,
+          classification: 'allowed' as const,
+          normalizedLogin: 'acme-corp',
+          displayNameOverride: null,
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        },
+        {
+          workspaceId,
+          classification: 'external' as const,
+          normalizedLogin: 'beta-labs',
+          displayNameOverride: 'Beta Laboratories',
+          createdAt: new Date('2026-02-01T00:00:00.000Z'),
+          updatedAt: new Date('2026-02-01T00:00:00.000Z'),
+        },
+        {
+          workspaceId,
+          classification: 'manual' as const,
+          normalizedLogin: null,
+          displayNameOverride: 'Gamma Manual',
+          createdAt: new Date('2026-03-01T00:00:00.000Z'),
+          updatedAt: new Date('2026-03-01T00:00:00.000Z'),
+        },
+        {
+          workspaceId,
+          classification: 'manual' as const,
+          normalizedLogin: null,
+          displayNameOverride: 'Delta Archived',
+          isArchived: true,
+          createdAt: new Date('2026-04-01T00:00:00.000Z'),
+          updatedAt: new Date('2026-04-01T00:00:00.000Z'),
+        },
+      ])
+      .returning();
+    allowedOrgId = insertedOrgs[0]!.id;
+    externalOrgId = insertedOrgs[1]!.id;
+    manualOrgId = insertedOrgs[2]!.id;
+    archivedOrgId = insertedOrgs[3]!.id;
+
+    const [policy] = await db
+      .insert(workspaceGitHubOrganizations)
+      .values({
+        workspaceId,
+        organizationLogin: 'Acme Corp',
+        normalizedLogin: 'acme-corp',
+        organizationId: allowedOrgId,
+        createdByUserId: adminUserId,
+      })
+      .returning();
+    if (!policy) throw new Error('Failed to create test policy row');
+    policyId = policy.id;
+
+    const [installation] = await db
+      .insert(workspaceGitHubInstallations)
+      .values({
+        workspaceId,
+        organizationId: '98765432',
+        organizationLogin: 'Acme Corp',
+        normalizedOrganizationLogin: 'acme-corp',
+        installationId: '55100001',
+        appId: '990001',
+        status: 'verified',
+        verifiedAt: new Date('2026-01-02T00:00:00.000Z'),
+        verifiedByUserId: adminUserId,
+      })
+      .returning();
+    if (!installation) throw new Error('Failed to create test installation');
+    installationId = installation.id;
+
+    await db.insert(projects).values([
+      {
+        workspaceId,
+        organizationId: allowedOrgId,
+        name: `Acme Platform ${suffix}`,
+        isActive: true,
+      },
+      {
+        workspaceId,
+        organizationId: allowedOrgId,
+        name: `Acme Client ${suffix}`,
+        isActive: true,
+      },
+      {
+        workspaceId,
+        organizationId: allowedOrgId,
+        name: `Acme Legacy ${suffix}`,
+        isActive: false,
+      },
+      {
+        workspaceId,
+        organizationId: externalOrgId,
+        name: `Beta Portal ${suffix}`,
+        isActive: true,
+      },
+      {
+        workspaceId,
+        organizationId: manualOrgId,
+        name: `Gamma Setup ${suffix}`,
+        isActive: true,
+      },
+      {
+        workspaceId,
+        organizationId: manualOrgId,
+        name: `Gamma Rollout ${suffix}`,
+        isActive: true,
+      },
+      {
+        workspaceId,
+        organizationId: archivedOrgId,
+        name: `Delta Archive ${suffix}`,
+        isActive: false,
+      },
+    ]);
+  });
+
+  afterAll(async () => {
+    await cleanupWorkspace();
+    await app.close();
+  });
+
+  async function cleanupWorkspace(): Promise<void> {
+    const orgProjects = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.workspaceId, workspaceId));
+    const projectIds = orgProjects.map((row) => row.id);
+
+    const orgTasks = projectIds.length
+      ? await db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(inArray(tasks.projectId, projectIds))
+      : [];
+    const taskIds = orgTasks.map((row) => row.id);
+
+    if (taskIds.length > 0) {
+      await db.delete(timeEntries).where(inArray(timeEntries.taskId, taskIds));
+    }
+    if (projectIds.length > 0) {
+      await db
+        .delete(projectExternalRefs)
+        .where(inArray(projectExternalRefs.projectId, projectIds));
+      await db
+        .delete(projectAssignments)
+        .where(inArray(projectAssignments.projectId, projectIds));
+      await db.delete(projects).where(inArray(projects.id, projectIds));
+    }
+    await db
+      .delete(timeEntries)
+      .where(eq(timeEntries.workspaceId, workspaceId));
+    await db.delete(invoices).where(eq(invoices.workspaceId, workspaceId));
+    await db
+      .delete(workspaceGitHubInstallations)
+      .where(eq(workspaceGitHubInstallations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceGitHubOrganizations)
+      .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspaceId));
+    await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    await db
+      .delete(users)
+      .where(inArray(users.id, [adminUserId, memberUserId]));
+  }
+
+  async function listOrganizations(
+    token: string,
+    query = '',
+  ): Promise<{
+    status: number;
+    body: OrganizationsListPayload;
+  }> {
+    const res = await request(app.getHttpServer())
+      .get(`/organizations${query}`)
+      .set('Authorization', bearer(token));
+    return { status: res.status, body: res.body as OrganizationsListPayload };
+  }
+
+  async function orgRow(orgId: string) {
+    const [row] = await db
+      .select()
+      .from(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.id, orgId))
+      .limit(1);
+    return row ?? null;
+  }
+
+  describe('GET /organizations', () => {
+    it('lists every workspace organization with resolved display names and counts', async () => {
+      const { status, body } = await listOrganizations(adminToken);
+
+      expect(status).toBe(200);
+      const names = body.data.map((org) => org.displayName);
+      expect(names).toContain('acme-corp');
+      expect(names).toContain('Beta Laboratories');
+      expect(names).toContain('Gamma Manual');
+      expect(names).toContain('Delta Archived');
+
+      const acme = body.data.find((org) => org.id === allowedOrgId)!;
+      expect(acme).toMatchObject({
+        canonicalLogin: 'acme-corp',
+        classification: 'allowed',
+        isArchived: false,
+        projectCount: 3,
+        activeProjectCount: 2,
+        avatarUrl: null,
+      });
+      const beta = body.data.find((org) => org.id === externalOrgId)!;
+      expect(beta).toMatchObject({
+        displayName: 'Beta Laboratories',
+        canonicalLogin: 'beta-labs',
+        classification: 'external',
+        projectCount: 1,
+        activeProjectCount: 1,
+      });
+      const gamma = body.data.find((org) => org.id === manualOrgId)!;
+      expect(gamma).toMatchObject({
+        displayName: 'Gamma Manual',
+        canonicalLogin: null,
+        classification: 'manual',
+        projectCount: 2,
+        activeProjectCount: 2,
+      });
+      const delta = body.data.find((org) => org.id === archivedOrgId)!;
+      expect(delta).toMatchObject({
+        isArchived: true,
+        classification: 'manual',
+        projectCount: 1,
+        activeProjectCount: 0,
+      });
+    });
+
+    it('sorts alphabetically by resolved name by default', async () => {
+      const { status, body } = await listOrganizations(adminToken);
+
+      expect(status).toBe(200);
+      const ordered = body.data.map((org) => org.displayName.toLowerCase());
+      const sorted = [...ordered].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      expect(ordered).toEqual(sorted);
+    });
+
+    it('searches partial names across logins and display names', async () => {
+      const { status, body } = await listOrganizations(
+        adminToken,
+        '?search=acme',
+      );
+
+      expect(status).toBe(200);
+      expect(body.data.map((org) => org.displayName)).toEqual(['acme-corp']);
+
+      const betaHit = await listOrganizations(
+        adminToken,
+        '?search=laboratories',
+      );
+      expect(betaHit.body.data.map((org) => org.displayName)).toEqual([
+        'Beta Laboratories',
+      ]);
+    });
+
+    it('does not treat the search term as a LIKE pattern', async () => {
+      const { status, body } = await listOrganizations(adminToken, '?search=%');
+
+      expect(status).toBe(200);
+      expect(body.data).toEqual([]);
+    });
+
+    it('filters by classification', async () => {
+      const allowed = await listOrganizations(
+        adminToken,
+        '?classification=allowed',
+      );
+      expect(allowed.body.data.map((org) => org.id)).toEqual([allowedOrgId]);
+
+      const external = await listOrganizations(
+        adminToken,
+        '?classification=external',
+      );
+      expect(external.body.data.map((org) => org.id)).toEqual([externalOrgId]);
+
+      const manual = await listOrganizations(
+        adminToken,
+        '?classification=manual',
+      );
+      const manualIds = manual.body.data.map((org) => org.id).sort();
+      expect(manualIds).toEqual([manualOrgId, archivedOrgId].sort());
+    });
+
+    it('filters by archived state when includeArchived is false', async () => {
+      const { status, body } = await listOrganizations(
+        adminToken,
+        '?includeArchived=false',
+      );
+
+      expect(status).toBe(200);
+      const ids = body.data.map((org) => org.id);
+      expect(ids).toContain(manualOrgId);
+      expect(ids).not.toContain(archivedOrgId);
+    });
+
+    it('filters to archived organizations with the archived flag', async () => {
+      const { status, body } = await listOrganizations(
+        adminToken,
+        '?archived=true',
+      );
+
+      expect(status).toBe(200);
+      expect(body.data.map((org) => org.id)).toEqual([archivedOrgId]);
+    });
+
+    it('sorts by project count descending with a deterministic tie-break', async () => {
+      const { status, body } = await listOrganizations(
+        adminToken,
+        '?sort=projectCount',
+      );
+
+      expect(status).toBe(200);
+      expect(body.data.map((org) => org.displayName)).toEqual([
+        'acme-corp',
+        'Gamma Manual',
+        'Beta Laboratories',
+        'Delta Archived',
+      ]);
+    });
+
+    it('sorts by creation date descending', async () => {
+      const { status, body } = await listOrganizations(
+        adminToken,
+        '?sort=createdAt',
+      );
+
+      expect(status).toBe(200);
+      expect(body.data.map((org) => org.displayName)).toEqual([
+        'Delta Archived',
+        'Gamma Manual',
+        'Beta Laboratories',
+        'acme-corp',
+      ]);
+    });
+
+    it('rejects non-admin requests with 403', async () => {
+      const { status, body } = await listOrganizations(memberToken);
+
+      expect(status).toBe(403);
+      expect(body.data).toBeUndefined();
+    });
+
+    it('rejects an invalid sort key with 400', async () => {
+      const { status } = await listOrganizations(adminToken, '?sort=login');
+      expect(status).toBe(400);
+    });
+  });
+
+  describe('POST /organizations', () => {
+    it('creates a manual organization without GitHub linkage', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: ' Manual Co ' });
+
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({
+        displayName: 'Manual Co',
+        canonicalLogin: null,
+        classification: 'manual',
+        isArchived: false,
+        projectCount: 0,
+        activeProjectCount: 0,
+        avatarUrl: null,
+      });
+
+      const row = await orgRow(res.body.id);
+      expect(row).not.toBeNull();
+      expect(row).toMatchObject({
+        classification: 'manual',
+        normalizedLogin: null,
+        displayNameOverride: 'Manual Co',
+        createdByUserId: adminUserId,
+      });
+    });
+
+    it('rejects duplicates against logins and display names case-insensitively', async () => {
+      const dupLogin = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: 'ACME-CORP' });
+      expect(dupLogin.status).toBe(409);
+
+      const dupDisplayName = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: 'gamma manual' });
+      expect(dupDisplayName.status).toBe(409);
+
+      const remaining = await db
+        .select()
+        .from(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.workspaceId, workspaceId));
+      expect(remaining).toHaveLength(5);
+    });
+
+    it('rejects invalid names with 400', async () => {
+      const empty = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: '' });
+      expect(empty.status).toBe(400);
+
+      const blank = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: '   ' });
+      expect(blank.status).toBe(400);
+
+      const missing = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({});
+      expect(missing.status).toBe(400);
+
+      const unknown = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: 'Manual', organizationLogin: 'leaked' });
+      expect(unknown.status).toBe(400);
+    });
+
+    it('rejects non-admin creation with 403', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/organizations')
+        .set('Authorization', bearer(memberToken))
+        .send({ displayName: 'Member Org' });
+
+      expect(res.status).toBe(403);
+      const rows = await db
+        .select()
+        .from(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.workspaceId, workspaceId));
+      expect(rows).toHaveLength(5);
+    });
+  });
+
+  describe('PATCH /organizations/:id', () => {
+    it('renames an external organization keeping the canonical login', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/organizations/${externalOrgId}`)
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: 'Beta Renamed' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        id: externalOrgId,
+        displayName: 'Beta Renamed',
+        canonicalLogin: 'beta-labs',
+        classification: 'external',
+        projectCount: 1,
+        activeProjectCount: 1,
+      });
+
+      const row = await orgRow(externalOrgId);
+      expect(row).toMatchObject({
+        normalizedLogin: 'beta-labs',
+        displayNameOverride: 'Beta Renamed',
+      });
+
+      const listed = await listOrganizations(adminToken, '?search=renamed');
+      expect(listed.body.data.map((org) => org.displayName)).toEqual([
+        'Beta Renamed',
+      ]);
+    });
+
+    it('renames an allowed organization without touching the policy login', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/organizations/${allowedOrgId}`)
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: 'Acme Renamed' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        id: allowedOrgId,
+        displayName: 'Acme Renamed',
+        canonicalLogin: 'acme-corp',
+        classification: 'allowed',
+      });
+
+      const row = await orgRow(allowedOrgId);
+      expect(row).toMatchObject({
+        normalizedLogin: 'acme-corp',
+        displayNameOverride: 'Acme Renamed',
+      });
+
+      const [policy] = await db
+        .select()
+        .from(workspaceGitHubOrganizations)
+        .where(eq(workspaceGitHubOrganizations.id, policyId))
+        .limit(1);
+      expect(policy).toMatchObject({
+        organizationLogin: 'Acme Corp',
+        normalizedLogin: 'acme-corp',
+      });
+    });
+
+    it('rejects an unknown organization with 404', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/organizations/${randomUUID()}`)
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: 'Ghost' });
+
+      expect(res.status).toBe(404);
+    });
+
+    it('rejects a blank display name with 400', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/organizations/${externalOrgId}`)
+        .set('Authorization', bearer(adminToken))
+        .send({ displayName: '   ' });
+
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects non-admin renames with 403', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/organizations/${externalOrgId}`)
+        .set('Authorization', bearer(memberToken))
+        .send({ displayName: 'Hacked' });
+
+      expect(res.status).toBe(403);
+      const row = await orgRow(externalOrgId);
+      expect(row).toMatchObject({ displayNameOverride: 'Beta Renamed' });
+    });
+  });
+
+  describe('POST /organizations/:id/archive', () => {
+    beforeAll(async () => {
+      const [cascadeOrg] = await db
+        .insert(workspaceOrganizations)
+        .values({
+          workspaceId,
+          classification: 'manual',
+          displayNameOverride: 'Cascade Org',
+        })
+        .returning();
+      if (!cascadeOrg) throw new Error('Failed to create cascade org');
+      cascadeOrgId = cascadeOrg.id;
+
+      const [cascadeProject] = await db
+        .insert(projects)
+        .values({
+          workspaceId,
+          organizationId: cascadeOrgId,
+          name: `Cascade Project ${randomUUID()}`,
+          isActive: true,
+        })
+        .returning();
+      if (!cascadeProject) throw new Error('Failed to create cascade project');
+      cascadeProjectId = cascadeProject.id;
+
+      const [cascadeTask] = await db
+        .insert(tasks)
+        .values({
+          workspaceId,
+          projectId: cascadeProjectId,
+          title: `Cascade Task ${randomUUID()}`,
+          isActive: true,
+        })
+        .returning();
+      if (!cascadeTask) throw new Error('Failed to create cascade task');
+      cascadeTaskId = cascadeTask.id;
+
+      const [entry] = await db
+        .insert(timeEntries)
+        .values({
+          workspaceId,
+          taskId: cascadeTaskId,
+          userId: memberUserId,
+          startedAt: new Date(Date.now() - 10_000),
+          endedAt: null,
+          durationSeconds: null,
+          source: 'web',
+        })
+        .returning();
+      if (!entry) throw new Error('Failed to create running entry');
+      runningEntryId = entry.id;
+    });
+
+    it('cascades the archive and stops the running timer', async () => {
+      const before = new Date();
+      const res = await request(app.getHttpServer())
+        .post(`/organizations/${cascadeOrgId}/archive`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        organization: {
+          id: cascadeOrgId,
+          isArchived: true,
+          projectCount: 1,
+          activeProjectCount: 0,
+        },
+        affectedProjects: 1,
+        affectedTasks: 1,
+        stoppedRunningEntries: 1,
+      });
+
+      const org = await orgRow(cascadeOrgId);
+      expect(org).toMatchObject({ isArchived: true });
+
+      const [project] = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, cascadeProjectId))
+        .limit(1);
+      expect(project).toMatchObject({ isActive: false });
+
+      const [task] = await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, cascadeTaskId))
+        .limit(1);
+      expect(task).toMatchObject({ isActive: false });
+
+      const [entry] = await db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.id, runningEntryId))
+        .limit(1);
+      expect(entry).not.toBeNull();
+      expect(entry!.endedAt).not.toBeNull();
+      expect(entry!.durationSeconds).not.toBeNull();
+      expect(entry!.durationSeconds!).toBeGreaterThanOrEqual(1);
+      expect(entry!.endedAt!.getTime()).toBeGreaterThan(
+        entry!.startedAt.getTime(),
+      );
+      expect(entry!.endedAt!.getTime()).toBeLessThanOrEqual(
+        new Date(before.getTime() + 5_000).getTime(),
+      );
+    });
+
+    it('re-archiving an already archived organization is a no-op', async () => {
+      const [entryBefore] = await db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.id, runningEntryId))
+        .limit(1);
+
+      const res = await request(app.getHttpServer())
+        .post(`/organizations/${cascadeOrgId}/archive`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        organization: expect.objectContaining({ isArchived: true }),
+        affectedProjects: 0,
+        affectedTasks: 0,
+        stoppedRunningEntries: 0,
+      });
+
+      const [entryAfter] = await db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.id, runningEntryId))
+        .limit(1);
+      expect(entryAfter!.endedAt!.getTime()).toBe(
+        entryBefore!.endedAt!.getTime(),
+      );
+      expect(entryAfter!.durationSeconds).toBe(entryBefore!.durationSeconds);
+    });
+
+    it('archives an organization without projects without side effects', async () => {
+      const [emptyOrg] = await db
+        .insert(workspaceOrganizations)
+        .values({
+          workspaceId,
+          classification: 'manual',
+          displayNameOverride: 'Empty Cascade',
+        })
+        .returning();
+      if (!emptyOrg) throw new Error('Failed to create empty org');
+
+      const res = await request(app.getHttpServer())
+        .post(`/organizations/${emptyOrg.id}/archive`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        organization: expect.objectContaining({
+          id: emptyOrg.id,
+          isArchived: true,
+        }),
+        affectedProjects: 0,
+        affectedTasks: 0,
+        stoppedRunningEntries: 0,
+      });
+    });
+
+    it('rejects an unknown organization with 404', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`/organizations/${randomUUID()}/archive`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(404);
+    });
+
+    it('rejects non-admin archival with 403', async () => {
+      const res = await request(app.getHttpServer())
+        .post(`/organizations/${allowedOrgId}/archive`)
+        .set('Authorization', bearer(memberToken));
+
+      expect(res.status).toBe(403);
+      const org = await orgRow(allowedOrgId);
+      expect(org).toMatchObject({ isArchived: false });
+    });
+  });
+
+  describe('DELETE /organizations/:id', () => {
+    it('refuses deletion while the organization is still active', async () => {
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${manualOrgId}`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(409);
+      const org = await orgRow(manualOrgId);
+      expect(org).not.toBeNull();
+    });
+
+    it('refuses deletion when a project is linked to an invoice', async () => {
+      const [invoiceOrg] = await db
+        .insert(workspaceOrganizations)
+        .values({
+          workspaceId,
+          classification: 'manual',
+          displayNameOverride: 'Invoiced Org',
+          isArchived: true,
+        })
+        .returning();
+      if (!invoiceOrg) throw new Error('Failed to create invoiced org');
+
+      const [project] = await db
+        .insert(projects)
+        .values({
+          workspaceId,
+          organizationId: invoiceOrg.id,
+          name: `Invoiced Project ${randomUUID()}`,
+          isActive: false,
+        })
+        .returning();
+      if (!project) throw new Error('Failed to create invoiced project');
+
+      const [invoice] = await db
+        .insert(invoices)
+        .values({
+          workspaceId,
+          projectId: project.id,
+          title: 'Invoiced Org Invoice',
+          hourlyRate: 10,
+          currency: 'USD',
+          dateFrom: '2026-01-01',
+          dateTo: '2026-01-31',
+          createdBy: adminUserId,
+        })
+        .returning();
+      if (!invoice) throw new Error('Failed to create invoice');
+
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${invoiceOrg.id}`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(409);
+
+      const [invoiceStillThere] = await db
+        .select()
+        .from(invoices)
+        .where(eq(invoices.id, invoice.id))
+        .limit(1);
+      expect(invoiceStillThere).not.toBeNull();
+      expect(invoiceStillThere!.projectId).toBe(project.id);
+
+      await db.delete(invoices).where(eq(invoices.id, invoice.id));
+      await db.delete(projects).where(eq(projects.id, project.id));
+      await db
+        .delete(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.id, invoiceOrg.id));
+    });
+
+    it('deletes an archived organization with all dependent data', async () => {
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${cascadeOrgId}`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        deletedProjects: 1,
+        deletedTasks: 1,
+        deletedTimeEntries: 1,
+      });
+
+      expect(await orgRow(cascadeOrgId)).toBeNull();
+      const [project] = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, cascadeProjectId))
+        .limit(1);
+      expect(project).toBeUndefined();
+      const [task] = await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, cascadeTaskId))
+        .limit(1);
+      expect(task).toBeUndefined();
+      const [entry] = await db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.id, runningEntryId))
+        .limit(1);
+      expect(entry).toBeUndefined();
+    });
+
+    it('deletes the archived allowed organization with its policy row and installation', async () => {
+      const archiveRes = await request(app.getHttpServer())
+        .post(`/organizations/${allowedOrgId}/archive`)
+        .set('Authorization', bearer(adminToken));
+      expect(archiveRes.status).toBe(200);
+
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${allowedOrgId}`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        deletedProjects: 3,
+        deletedTasks: 0,
+        deletedTimeEntries: 0,
+      });
+
+      expect(await orgRow(allowedOrgId)).toBeNull();
+      const [policyRow] = await db
+        .select()
+        .from(workspaceGitHubOrganizations)
+        .where(eq(workspaceGitHubOrganizations.id, policyId))
+        .limit(1);
+      expect(policyRow).toBeUndefined();
+      const [installationRow] = await db
+        .select()
+        .from(workspaceGitHubInstallations)
+        .where(eq(workspaceGitHubInstallations.id, installationId))
+        .limit(1);
+      expect(installationRow).toBeUndefined();
+    });
+
+    it('rejects an unknown organization with 404', async () => {
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${randomUUID()}`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(404);
+    });
+
+    it('rejects non-admin deletion with 403', async () => {
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${externalOrgId}`)
+        .set('Authorization', bearer(memberToken));
+
+      expect(res.status).toBe(403);
+      const org = await orgRow(externalOrgId);
+      expect(org).not.toBeNull();
+    });
+  });
+});

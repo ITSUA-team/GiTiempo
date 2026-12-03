@@ -171,6 +171,7 @@ export function useProjectsTableState({ members, projects }: UseProjectsTableSta
       id: project.id,
       isActive: project.isActive,
       isExternal: project.trackingMode === 'external-reference',
+      memberLabels: getProjectMemberLabels(project),
       name: project.name,
       nameClass: 'text-brand',
       project,

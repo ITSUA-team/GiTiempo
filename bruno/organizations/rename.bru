@@ -1,0 +1,37 @@
+meta {
+  name: Rename organization
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/organizations/{{organizationId}}
+  body: json
+  auth: bearer
+}
+
+body:json {
+  {
+    "displayName": "Renamed via Bruno"
+  }
+}
+
+tests {
+  test("status is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("displayName was updated", function() {
+    expect(res.body.displayName).to.equal("Renamed via Bruno");
+  });
+}
+
+docs {
+  Updates only the display name override; the canonical GitHub login stays
+  immutable for policy matching and duplicate prevention. 404 for an unknown
+  id, 400 for an invalid or duplicate display name.
+
+  Replace `{{organizationId}}` with any org id from **List workspace
+  organizations**, or run **Create manual organization** first, which stores
+  it for you.
+}
