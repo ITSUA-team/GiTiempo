@@ -1,10 +1,12 @@
 import {
   ConflictException,
   ForbiddenException,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../../auth/types/auth-user';
+import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 import { tasks } from '../../tasks/schemas/tasks.schema';
 import { timeEntries } from '../../time-entries/schemas/time-entries.schema';
 import { projectAssignments } from '../schemas/project-assignments.schema';
@@ -30,6 +32,7 @@ const adminUser: AuthUser = {
 const projectRow = {
   id: 'project-1',
   workspaceId: 'workspace-1',
+  organizationId: null,
   name: 'Project',
   description: 'Project description',
   color: null,
@@ -82,7 +85,10 @@ type ProjectBackfillTestHarness = {
 function selectRows(rows: unknown[]) {
   const limit = vi.fn().mockResolvedValue(rows);
   const where = vi.fn().mockReturnValue({ limit });
-  const from = vi.fn().mockReturnValue({ where });
+  const from = vi.fn().mockReturnValue({
+    where,
+    leftJoin: vi.fn().mockReturnValue({ where }),
+  });
   return { from };
 }
 
@@ -305,6 +311,95 @@ describe('ProjectsService', () => {
     await service.updateProject(adminUser, 'project-1', { color: '#ffffff' });
 
     expect(nameLookup).not.toHaveBeenCalled();
+  });
+
+  function selectLimitedRows(rows: unknown[]) {
+    const limit = vi.fn().mockResolvedValue(rows);
+    const where = vi.fn().mockReturnValue({ limit });
+    return { where };
+  }
+
+  it('creates a project linked to a workspace organization', async () => {
+    const assignmentValues = vi.fn();
+    const insertValues = vi.fn().mockReturnValue({
+      returning: vi.fn().mockResolvedValue([projectRow]),
+    });
+    const tx = {
+      execute: vi.fn(),
+      insert: vi.fn((table) => {
+        if (table === projects) {
+          return { values: insertValues };
+        }
+        if (table === projectAssignments) {
+          return { values: assignmentValues };
+        }
+        throw new Error('Unexpected insert table');
+      }),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? selectLimitedRows([{ id: 'org-1' }])
+            : selectLimitedRows([]),
+      })),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+    Object.defineProperty(service, 'findProjectResponseInWorkspace', {
+      value: vi.fn().mockResolvedValue({
+        ...projectResponseRow,
+        organizationId: 'org-1',
+        organization: {
+          id: 'org-1',
+          classification: 'manual',
+          displayNameOverride: 'Org Alpha',
+          normalizedLogin: null,
+        },
+      }),
+    });
+
+    const result = await service.createProject(adminUser, {
+      name: 'Project',
+      organizationId: 'org-1',
+    });
+
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'org-1' }),
+    );
+    expect(assignmentValues).not.toHaveBeenCalled();
+    expect(result.organization).toEqual({
+      id: 'org-1',
+      displayName: 'Org Alpha',
+      classification: 'manual',
+    });
+  });
+
+  it('rejects a project creation naming an unknown or cross-workspace organization', async () => {
+    const tx = {
+      execute: vi.fn(),
+      insert: vi.fn(),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? selectLimitedRows([])
+            : selectRows([{ name: 'Taken' }]),
+      })),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+
+    await expect(
+      service.createProject(adminUser, {
+        name: 'Project',
+        organizationId: 'org-other-workspace',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(tx.insert).not.toHaveBeenCalled();
   });
 
   it('auto-assigns a PM to a project created by that PM', async () => {

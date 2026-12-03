@@ -1,28 +1,43 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
+import Select from 'primevue/select';
+import Tag from 'primevue/tag';
 import type * as VueRouter from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WorkspaceSettingsResponse } from '@gitiempo/shared';
+import type {
+  OrganizationSummary,
+  WorkspaceSettingsResponse,
+} from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
 import { createTestQueryPlugin } from '@/test/query-client';
 import { useAuthStore } from '@/stores/auth';
 
 const testMocks = vi.hoisted(() => ({
+  archiveOrganization: vi.fn(),
   assignMember: vi.fn(),
   backfillProjectBillableDefault: vi.fn(),
+  convertToAllowed: vi.fn(),
+  createOrganization: vi.fn(),
+  deleteOrganization: vi.fn(),
   errorToast: vi.fn(),
+  getGitHubConnectionStatus: vi.fn(),
   getManagementSummary: vi.fn(),
   getWorkspaceSettings: vi.fn(),
+  listMembers: vi.fn(),
+  listOrganizations: vi.fn(),
   listProjectTasks: vi.fn(),
   listProjectTimeEntries: vi.fn(),
-  listMembers: vi.fn(),
   listProjects: vi.fn(),
+  navigateToExternalHref: vi.fn(),
   removeAssignment: vi.fn(),
+  renameOrganization: vi.fn(),
   requireConfirmation: vi.fn(),
+  routeQuery: {} as Record<string, unknown>,
   routerPush: vi.fn(),
   successToast: vi.fn(),
+  unlinkFromAllowList: vi.fn(),
   updateProject: vi.fn(),
 }));
 
@@ -32,6 +47,7 @@ vi.mock('vue-router', async (importOriginal) => {
   return {
     ...actual,
     useRouter: () => ({ push: testMocks.routerPush }),
+    useRoute: () => ({ query: testMocks.routeQuery }),
   };
 });
 
@@ -41,8 +57,21 @@ vi.mock('@/services/admin-members-client', () => ({
   },
 }));
 
+vi.mock('@/services/admin-organizations-client', () => ({
+  adminOrganizationsClient: {
+    archiveOrganization: testMocks.archiveOrganization,
+    convertToAllowed: testMocks.convertToAllowed,
+    createOrganization: testMocks.createOrganization,
+    deleteOrganization: testMocks.deleteOrganization,
+    listOrganizations: testMocks.listOrganizations,
+    renameOrganization: testMocks.renameOrganization,
+    unlinkFromAllowList: testMocks.unlinkFromAllowList,
+  },
+}));
+
 vi.mock('@/services/admin-settings-client', () => ({
   getAdminSettingsClient: () => ({
+    getGitHubConnectionStatus: testMocks.getGitHubConnectionStatus,
     getWorkspaceSettings: testMocks.getWorkspaceSettings,
   }),
 }));
@@ -60,6 +89,10 @@ vi.mock('@/services/admin-projects-client', () => ({
   },
 }));
 
+vi.mock('@/services/external-navigation', () => ({
+  navigateToExternalHref: testMocks.navigateToExternalHref,
+}));
+
 vi.mock('@/composables/feedback/useConfirmation', () => ({
   useConfirmation: () => ({
     requireConfirmation: testMocks.requireConfirmation,
@@ -74,6 +107,11 @@ vi.mock('@/composables/feedback/useToasts', () => ({
 }));
 
 import ProjectsView from './ProjectsView.vue';
+
+const ALLOWED_ORG_ID = '11111111-1111-4111-8111-111111111111';
+const EXTERNAL_ORG_ID = '22222222-2222-4222-8222-222222222222';
+const MANUAL_ORG_ID = '33333333-3333-4333-8333-333333333333';
+const ARCHIVED_ORG_ID = '44444444-4444-4444-8444-444444444444';
 
 function createDeferred<T>() {
   const deferred = {} as { promise: Promise<T>; resolve: (..._args: [T]) => void };
@@ -90,6 +128,7 @@ function createProject(
     defaultBillableForTasks?: boolean;
     isActive?: boolean;
     name?: string;
+    organization?: { classification: string; displayName: string; id: string } | null;
     timeRoundingStepMinutes?: number | null;
   } = {},
 ) {
@@ -104,6 +143,9 @@ function createProject(
     isActive,
     members: [],
     name: options.name ?? (isActive ? 'Project Orion' : 'Legacy Project'),
+    ...(options.organization === undefined
+      ? {}
+      : { organization: options.organization }),
     source: 'manual',
     timeRoundingStepMinutes: options.timeRoundingStepMinutes ?? null,
     totalSeconds: 0,
@@ -112,6 +154,75 @@ function createProject(
     workspaceId: '33333333-3333-4333-8333-333333333333',
   };
 }
+
+function createOrganizationSummary(
+  overrides: Partial<OrganizationSummary> = {},
+): OrganizationSummary {
+  return {
+    id: ALLOWED_ORG_ID,
+    avatarUrl: null,
+    canonicalLogin: 'acme-corp',
+    classification: 'allowed',
+    createdAt: '2026-05-01T10:00:00.000Z',
+    displayName: 'Acme Corp',
+    isArchived: false,
+    projectCount: 3,
+    activeProjectCount: 3,
+    updatedAt: '2026-05-01T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function createOrganizationsFixture(): OrganizationSummary[] {
+  return [
+    createOrganizationSummary(),
+    createOrganizationSummary({
+      id: EXTERNAL_ORG_ID,
+      canonicalLogin: 'northwind-labs',
+      classification: 'external',
+      displayName: 'Northwind Labs',
+      projectCount: 5,
+      activeProjectCount: 4,
+    }),
+    createOrganizationSummary({
+      id: MANUAL_ORG_ID,
+      canonicalLogin: null,
+      classification: 'manual',
+      displayName: 'Field Crews',
+      projectCount: 0,
+      activeProjectCount: 0,
+    }),
+    createOrganizationSummary({
+      id: ARCHIVED_ORG_ID,
+      canonicalLogin: 'legacy-holding',
+      classification: 'allowed',
+      displayName: 'Legacy Holding',
+      isArchived: true,
+      projectCount: 0,
+      activeProjectCount: 0,
+    }),
+  ];
+}
+
+const connectedGitHubStatus = {
+  account: {
+    avatarUrl: null,
+    connectedAt: '2026-06-18T00:00:00.000Z',
+    githubUserId: 'github-user-1',
+    login: 'octocat',
+    updatedAt: '2026-06-18T00:00:00.000Z',
+  },
+  capabilities: {
+    organizationDiscovery: 'ready',
+    personalData: 'ready',
+  },
+  disconnect: 'allowed',
+  oauth: {
+    missingScopes: [],
+    status: 'authorized',
+  },
+  status: 'connected',
+} as const;
 
 function createWorkspaceSettingsFixture(
   overrides: Partial<WorkspaceSettingsResponse> = {},
@@ -128,6 +239,28 @@ function createWorkspaceSettingsFixture(
     ...overrides,
   };
 }
+
+function mockMatchMedia(matches = false): void {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      addEventListener: vi.fn(),
+      addListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      matches,
+      media: query,
+      onchange: null,
+      removeEventListener: vi.fn(),
+      removeListener: vi.fn(),
+    })),
+  });
+}
+
+const tooltipDirective = {
+  mounted(el: HTMLElement, binding: { value: unknown }): void {
+    el.setAttribute('data-tooltip', String(binding.value));
+  },
+};
 
 const ProjectsTableStub = {
   name: 'ProjectsTable',
@@ -147,9 +280,12 @@ const ProjectsTableStub = {
     memberFilterOptions: { type: Array, required: true },
     rows: { type: Array, required: true },
     sourceFilterOptions: { type: Array, required: true },
+    title: { type: String, required: true },
     visibilityFilterOptions: { type: Array, required: true },
   },
   template: `<div data-testid="projects-table">
+    <h2 data-testid="projects-panel-title">{{ title }}</h2>
+    <slot name="badge" />
     {{ rows.length }} rows | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }}
     <button
       v-if="rows[0]"
@@ -181,11 +317,11 @@ const ProjectEditFormStub = {
       Edit {{ project.name }} with {{ allMembers.length }} members | saving={{ saving }} | rounding={{ workspaceRoundingStepMinutes }}
       <button
         data-testid="project-edit-save"
-        @click="$emit('save', { defaultBillableForTasks: project.defaultBillableForTasks, timeRoundingStepMinutes: null, visibility: 'private', memberIds: ['user-3'] })"
+        @click="$emit('save', { name: project.name, defaultBillableForTasks: project.defaultBillableForTasks, timeRoundingStepMinutes: null, visibility: 'private', memberIds: ['user-3'] })"
       />
       <button
         data-testid="project-edit-save-default-change"
-        @click="$emit('save', { defaultBillableForTasks: !project.defaultBillableForTasks, timeRoundingStepMinutes: project.timeRoundingStepMinutes ?? null, visibility: project.visibility, memberIds: [] })"
+        @click="$emit('save', { name: project.name, defaultBillableForTasks: !project.defaultBillableForTasks, timeRoundingStepMinutes: project.timeRoundingStepMinutes ?? null, visibility: project.visibility, memberIds: [] })"
       />
       <button
         v-if="project.isActive"
@@ -235,11 +371,83 @@ const SkeletonStub = {
   template: '<div data-testid="skeleton" />',
 };
 
+function organizationDialogStub(
+  name: string,
+  testId: string,
+  submitEvent: string,
+  submitPayload?: Record<string, unknown>,
+) {
+  const submitPayloadSource = submitPayload === undefined
+    ? ''
+    : JSON.stringify(submitPayload).replace(/"/g, "'");
+  const submitEmit = submitPayloadSource
+    ? `$emit('${submitEvent}', ${submitPayloadSource})`
+    : `$emit('${submitEvent}')`;
+
+  return {
+    name,
+    emits: ['close', submitEvent],
+    props: {
+      busy: { type: Boolean, default: false },
+      error: { type: String, default: '' },
+      githubConnected: { type: Boolean, default: true },
+      impact: { type: Object, default: null },
+      isOpen: { type: Boolean, required: true },
+      organization: { type: Object, default: null },
+    },
+    template: `
+      <div v-if="isOpen" data-testid="${testId}">
+        ${name} busy={{ busy }} error={{ error }}
+        <button data-testid="${testId}-submit" @click="${submitEmit}" />
+        <button data-testid="${testId}-close" @click="$emit('close')" />
+      </div>
+    `,
+  };
+}
+
+const OrganizationCreateDialogStub = organizationDialogStub(
+  'OrganizationCreateDialog',
+  'organization-create-dialog',
+  'create',
+  { displayName: 'Manual QA Team' },
+);
+const OrganizationRenameDialogStub = organizationDialogStub(
+  'OrganizationRenameDialog',
+  'organization-rename-dialog',
+  'rename',
+  { displayName: 'Renamed Org' },
+);
+const OrganizationArchiveConfirmStub = organizationDialogStub(
+  'OrganizationArchiveConfirm',
+  'organization-archive-confirm',
+  'archive',
+);
+const OrganizationDeleteConfirmStub = organizationDialogStub(
+  'OrganizationDeleteConfirm',
+  'organization-delete-confirm',
+  'delete',
+);
+const OrganizationConvertDialogStub = organizationDialogStub(
+  'OrganizationConvertDialog',
+  'organization-convert-dialog',
+  'convertToAllowed',
+);
+const OrganizationUnlinkConfirmStub = organizationDialogStub(
+  'OrganizationUnlinkConfirm',
+  'organization-unlink-confirm',
+  'unlink',
+);
+
 function workspaceToken(workspaceId: string, nonce = 0): string {
   return `header.${btoa(JSON.stringify({ sub: "admin", role: "admin", workspaceId, nonce }))}.signature`;
 }
 
-function mountProjectsView(token = workspaceToken('A')) {
+function mountProjectsView(
+  token = workspaceToken('A'),
+  options: { mobile?: boolean } = {},
+) {
+  mockMatchMedia(options.mobile ?? false);
+
   const pinia = createPinia();
   setActivePinia(pinia);
 
@@ -248,6 +456,9 @@ function mountProjectsView(token = workspaceToken('A')) {
 
   return mount(ProjectsView, {
     global: {
+      directives: {
+        tooltip: tooltipDirective,
+      },
       plugins: [
         pinia,
         [PrimeVue, giTiempoPrimeVueOptions],
@@ -255,6 +466,12 @@ function mountProjectsView(token = workspaceToken('A')) {
       ],
       stubs: {
         BillableDefaultBackfillDialog: BillableDefaultBackfillDialogStub,
+        OrganizationArchiveConfirm: OrganizationArchiveConfirmStub,
+        OrganizationConvertDialog: OrganizationConvertDialogStub,
+        OrganizationCreateDialog: OrganizationCreateDialogStub,
+        OrganizationDeleteConfirm: OrganizationDeleteConfirmStub,
+        OrganizationRenameDialog: OrganizationRenameDialogStub,
+        OrganizationUnlinkConfirm: OrganizationUnlinkConfirmStub,
         ProjectEditForm: ProjectEditFormStub,
         ProjectsTable: ProjectsTableStub,
         Skeleton: SkeletonStub,
@@ -263,33 +480,68 @@ function mountProjectsView(token = workspaceToken('A')) {
   });
 }
 
+function scopeProjectDataByOrganization(
+  organizationProjects: unknown[],
+  workspaceProjects: unknown[],
+): void {
+  testMocks.listProjects.mockImplementation((query?: {
+    organizationId?: string;
+  }) =>
+    Promise.resolve(query?.organizationId ? organizationProjects : workspaceProjects),
+  );
+  testMocks.getManagementSummary.mockImplementation((query?: {
+    organizationId?: string;
+  }) =>
+    Promise.resolve(
+      query?.organizationId
+        ? { activeProjects: 3, privateProjects: 1, publicProjects: 2 }
+        : { activeProjects: 12, privateProjects: 8, publicProjects: 4 },
+    ),
+  );
+}
+
 describe('ProjectsView', () => {
   beforeEach(() => {
+    testMocks.archiveOrganization.mockReset();
     testMocks.assignMember.mockReset();
     testMocks.backfillProjectBillableDefault.mockReset();
+    testMocks.convertToAllowed.mockReset();
+    testMocks.createOrganization.mockReset();
+    testMocks.deleteOrganization.mockReset();
     testMocks.errorToast.mockReset();
+    testMocks.getGitHubConnectionStatus.mockReset();
     testMocks.getManagementSummary.mockReset();
     testMocks.getWorkspaceSettings.mockReset();
+    testMocks.listMembers.mockReset();
+    testMocks.listOrganizations.mockReset();
     testMocks.listProjectTasks.mockReset();
     testMocks.listProjectTimeEntries.mockReset();
-    testMocks.listMembers.mockReset();
     testMocks.listProjects.mockReset();
+    testMocks.navigateToExternalHref.mockReset();
     testMocks.removeAssignment.mockReset();
+    testMocks.renameOrganization.mockReset();
     testMocks.requireConfirmation.mockReset();
+    testMocks.routeQuery = {};
     testMocks.routerPush.mockReset();
     testMocks.successToast.mockReset();
+    testMocks.unlinkFromAllowList.mockReset();
     testMocks.updateProject.mockReset();
 
     testMocks.getWorkspaceSettings.mockResolvedValue(
       createWorkspaceSettingsFixture(),
     );
-
+    testMocks.getGitHubConnectionStatus.mockResolvedValue(
+      connectedGitHubStatus,
+    );
     testMocks.getManagementSummary.mockResolvedValue({
       activeProjects: 0,
       privateProjects: 0,
       publicProjects: 0,
     });
     testMocks.listMembers.mockResolvedValue([]);
+    testMocks.listOrganizations.mockResolvedValue({
+      data: createOrganizationsFixture(),
+    });
     testMocks.listProjects.mockResolvedValue([]);
     testMocks.listProjectTasks.mockResolvedValue([]);
     testMocks.listProjectTimeEntries.mockResolvedValue({
@@ -297,11 +549,46 @@ describe('ProjectsView', () => {
       meta: { limit: 1, page: 1, total: 0, totalPages: 0 },
     });
     testMocks.assignMember.mockResolvedValue(undefined);
+    testMocks.archiveOrganization.mockResolvedValue({
+      affectedProjects: 1,
+      affectedTasks: 2,
+      organization: { ...createOrganizationsFixture()[1], isArchived: true },
+      stoppedRunningEntries: 0,
+    });
     testMocks.backfillProjectBillableDefault.mockResolvedValue({
       tasksUpdated: 0,
       timeEntriesUpdated: 0,
     });
+    testMocks.convertToAllowed.mockResolvedValue({
+      installationSetup: null,
+      organization: {
+        ...createOrganizationsFixture()[1],
+        classification: 'allowed',
+      },
+    });
+    testMocks.createOrganization.mockResolvedValue(
+      createOrganizationSummary({
+        canonicalLogin: null,
+        classification: 'manual',
+        displayName: 'Manual QA Team',
+        id: MANUAL_ORG_ID,
+        projectCount: 0,
+        activeProjectCount: 0,
+      }),
+    );
+    testMocks.deleteOrganization.mockResolvedValue({
+      deletedProjects: 0,
+      deletedTasks: 0,
+      deletedTimeEntries: 0,
+    });
     testMocks.removeAssignment.mockResolvedValue(undefined);
+    testMocks.renameOrganization.mockResolvedValue(
+      createOrganizationSummary({ displayName: 'Renamed Org' }),
+    );
+    testMocks.unlinkFromAllowList.mockResolvedValue({
+      ...createOrganizationsFixture()[0],
+      classification: 'external',
+    });
     testMocks.updateProject.mockImplementation(
       (projectId: string, input: Partial<ReturnType<typeof createProject>> = {}) =>
         Promise.resolve({
@@ -310,6 +597,498 @@ describe('ProjectsView', () => {
           ...input,
         }),
     );
+  });
+
+  it('mounts on the All projects selection with workspace-wide preset counts', async () => {
+    const organizationProject = createProject({
+      name: 'Org Project',
+      organization: {
+        classification: 'allowed',
+        displayName: 'Acme Corp',
+        id: ALLOWED_ORG_ID,
+      },
+    });
+    const ungroupedProject = createProject({ name: 'Standalone Project' });
+    scopeProjectDataByOrganization([organizationProject], [
+      organizationProject,
+      ungroupedProject,
+    ]);
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
+      'All projects',
+    );
+    expect(
+      wrapper.get('[data-testid="projects-panel"]').findAllComponents(Tag),
+    ).toHaveLength(0);
+    expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('12');
+    expect(
+      wrapper.get('[data-testid="organization-preset-all"]').text(),
+    ).toContain('2');
+    expect(
+      wrapper.get('[data-testid="organization-preset-ungrouped"]').text(),
+    ).toContain('1');
+    expect(testMocks.listProjects).toHaveBeenCalledWith({
+      organizationId: undefined,
+    });
+    expect(testMocks.getManagementSummary).toHaveBeenCalledWith({
+      organizationId: undefined,
+    });
+  });
+
+  it('swaps the right panel to the selected organization and keeps filters applied', async () => {
+    const organizationProject = createProject({
+      name: 'Project Orion',
+      organization: {
+        classification: 'allowed',
+        displayName: 'Acme Corp',
+        id: ALLOWED_ORG_ID,
+      },
+    });
+    scopeProjectDataByOrganization([organizationProject], [organizationProject]);
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+    expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
+      'search=orion',
+    );
+
+    await wrapper
+      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    // The selection change must trigger exactly one projects fetch: the
+    // organizations composable selection watcher refreshes via the
+    // `refreshProjects` callback. `useAdminProjectsData` no longer watches
+    // the same ref.
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
+      'Acme Corp',
+    );
+    const panelTags = wrapper
+      .get('[data-testid="projects-panel"]')
+      .findAllComponents(Tag);
+    expect(panelTags).toHaveLength(1);
+    expect(panelTags[0].props('value')).toBe('Allowed');
+    expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('3');
+    expect(wrapper.get('[data-testid="projects-stats"]').text()).not.toContain(
+      '12',
+    );
+    expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
+      '1 rows',
+    );
+    expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
+      'search=orion',
+    );
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    expect(testMocks.getManagementSummary).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+  });
+
+  it('renders the mobile organization dropdown branch and switches selection from it', async () => {
+    scopeProjectDataByOrganization([createProject()], [
+      createProject(),
+      createProject(),
+    ]);
+
+    const wrapper = mountProjectsView(workspaceToken('A'), { mobile: true });
+    await flushPromises();
+
+    const mobileSelect = wrapper.find('[data-testid="organizations-mobile-select"]');
+    expect(mobileSelect.exists()).toBe(true);
+    expect(
+      wrapper.find('[data-testid="organization-preset-all"]').exists(),
+    ).toBe(false);
+    expect(mobileSelect.text()).toContain('All projects · 2 projects');
+    expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(false);
+
+    const select = wrapper
+      .findAllComponents(Select)
+      .find(
+        (component) =>
+          component.attributes('data-testid') === 'organizations-mobile-select',
+      );
+    if (!select) throw new Error('mobile organization select not found');
+    await select.vm.$emit('update:modelValue', 'ungrouped');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
+      'Ungrouped',
+    );
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: 'none',
+    });
+  });
+
+  it('keeps the desktop organization list branch on desktop', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="organization-preset-all"]').exists(),
+    ).toBe(true);
+    expect(
+      wrapper.find('[data-testid="organizations-mobile-select"]').exists(),
+    ).toBe(false);
+    expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(true);
+  });
+
+  it('opens the create dialog from New Organization and submits through the composable', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="organizations-create"]').trigger('click');
+    expect(
+      wrapper.find('[data-testid="organization-create-dialog"]').exists(),
+    ).toBe(true);
+
+    await wrapper
+      .get('[data-testid="organization-create-dialog-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.createOrganization).toHaveBeenCalledWith({
+      displayName: 'Manual QA Team',
+    });
+    expect(
+      wrapper.find('[data-testid="organization-create-dialog"]').exists(),
+    ).toBe(false);
+  });
+
+  it('opens the rename dialog from the organization row and submits through the composable', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    const dialog = wrapper.get('[data-testid="organization-rename-dialog"]');
+    await dialog
+      .get('[data-testid="organization-rename-dialog-close"]')
+      .trigger('click');
+    expect(
+      wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
+    ).toBe(false);
+
+    await wrapper
+      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await wrapper
+      .get('[data-testid="organization-rename-dialog-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.renameOrganization).toHaveBeenCalledWith(ALLOWED_ORG_ID, {
+      displayName: 'Renamed Org',
+    });
+    expect(
+      wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
+    ).toBe(false);
+    expect(testMocks.listOrganizations).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the archive confirmation with the organization impact and submits it', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-action-archive-${EXTERNAL_ORG_ID}"]`)
+      .trigger('click');
+    const dialog = wrapper.getComponent({
+      name: 'OrganizationArchiveConfirm',
+    });
+    expect(dialog.props('organization')?.displayName).toBe('Northwind Labs');
+    expect(dialog.props('impact')).toEqual({ projects: 5 });
+
+    await dialog
+      .get('[data-testid="organization-archive-confirm-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.archiveOrganization).toHaveBeenCalledWith(EXTERNAL_ORG_ID);
+    expect(
+      wrapper.find('[data-testid="organization-archive-confirm"]').exists(),
+    ).toBe(false);
+  });
+
+  it('opens the delete confirmation from an archived organization and submits it', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    const archivedSelect = wrapper
+      .findAllComponents(Select)
+      .find(
+        (component) =>
+          component.attributes('data-testid') === 'organizations-archived-select',
+      );
+    if (!archivedSelect) throw new Error('archived select not found');
+    await archivedSelect.vm.$emit('update:modelValue', 'archived');
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-action-delete-${ARCHIVED_ORG_ID}"]`)
+      .trigger('click');
+    expect(
+      wrapper.find('[data-testid="organization-delete-confirm"]').exists(),
+    ).toBe(true);
+
+    await wrapper
+      .get('[data-testid="organization-delete-confirm-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.deleteOrganization).toHaveBeenCalledWith(ARCHIVED_ORG_ID);
+    expect(
+      wrapper.find('[data-testid="organization-delete-confirm"]').exists(),
+    ).toBe(false);
+  });
+
+  it('opens the convert dialog from the organization row and submits it', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-option-${EXTERNAL_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .get(
+        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
+      )
+      .trigger('click');
+    expect(
+      wrapper.find('[data-testid="organization-convert-dialog"]').exists(),
+    ).toBe(true);
+
+    await wrapper
+      .get('[data-testid="organization-convert-dialog-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.convertToAllowed).toHaveBeenCalledWith(EXTERNAL_ORG_ID);
+    expect(
+      wrapper.find('[data-testid="organization-convert-dialog"]').exists(),
+    ).toBe(false);
+    expect(testMocks.navigateToExternalHref).not.toHaveBeenCalled();
+  });
+
+  it('walks the installation setup flow when conversion returns setup data', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    testMocks.convertToAllowed.mockResolvedValueOnce({
+      installationSetup: {
+        installationUrl: 'https://github.com/apps/example/installations/new',
+        expiresAt: '2026-05-01T10:30:00.000Z',
+        state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+      },
+      organization: {
+        ...createOrganizationsFixture()[1],
+        classification: 'allowed',
+      },
+    });
+
+    await wrapper
+      .get(`[data-testid="organization-option-${EXTERNAL_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .get(
+        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
+      )
+      .trigger('click');
+    await wrapper
+      .get('[data-testid="organization-convert-dialog-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.navigateToExternalHref).toHaveBeenCalledWith(
+      'https://github.com/apps/example/installations/new',
+    );
+    expect(
+      wrapper.find('[data-testid="organization-convert-dialog"]').exists(),
+    ).toBe(false);
+  });
+
+  it('opens the unlink confirmation from the organization row and submits it', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .get(`[data-testid="organization-action-unlink-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    expect(
+      wrapper.find('[data-testid="organization-unlink-confirm"]').exists(),
+    ).toBe(true);
+
+    await wrapper
+      .get('[data-testid="organization-unlink-confirm-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.unlinkFromAllowList).toHaveBeenCalledWith(ALLOWED_ORG_ID);
+    expect(
+      wrapper.find('[data-testid="organization-unlink-confirm"]').exists(),
+    ).toBe(false);
+  });
+
+  it('keeps the rename dialog open with an inline error when the mutation fails', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    testMocks.renameOrganization.mockRejectedValueOnce(
+      new Error('Name already exists'),
+    );
+
+    await wrapper
+      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await wrapper
+      .get('[data-testid="organization-rename-dialog-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    const dialog = wrapper.get('[data-testid="organization-rename-dialog"]');
+    expect(dialog.text()).toContain('Name already exists');
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'Name already exists',
+      expect.objectContaining({
+        logContext: { action: 'rename-organization', feature: 'organizations' },
+      }),
+    );
+  });
+
+  it('keeps the archive confirmation open with an inline error when archiving fails', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    testMocks.archiveOrganization.mockRejectedValueOnce(
+      new Error('Organization cannot be archived'),
+    );
+
+    await wrapper
+      .get(`[data-testid="organization-action-archive-${EXTERNAL_ORG_ID}"]`)
+      .trigger('click');
+    await wrapper
+      .get('[data-testid="organization-archive-confirm-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    const dialog = wrapper.get('[data-testid="organization-archive-confirm"]');
+    expect(dialog.text()).toContain('Organization cannot be archived');
+    expect(testMocks.listOrganizations).toHaveBeenCalledTimes(1);
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'Organization cannot be archived',
+      expect.objectContaining({
+        logContext: {
+          action: 'archive-organization',
+          feature: 'organizations',
+        },
+      }),
+    );
+  });
+
+  it('navigates to the add-project page with the selected organization as create-time association', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-add-project',
+    });
+
+    await wrapper
+      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-add-project',
+      query: { organizationId: ALLOWED_ORG_ID },
+    });
+
+    await wrapper
+      .get('[data-testid="organization-preset-ungrouped"]')
+      .trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-add-project',
+    });
+  });
+
+  it('selects the queried organization and fetches its projects on mount', async () => {
+    testMocks.routeQuery = { organizationId: ALLOWED_ORG_ID };
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('Acme Corp');
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    expect(testMocks.getManagementSummary).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    wrapper.unmount();
+  });
+
+  it('ignores the organization query in the URL after the workspace switches', async () => {
+    testMocks.routeQuery = { organizationId: ALLOWED_ORG_ID };
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('Acme Corp');
+
+    useAuthStore().accessToken = workspaceToken('B');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('All projects');
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: undefined,
+    });
+    wrapper.unmount();
+  });
+
+  it('resets the selection and open dialogs when the workspace switches', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    expect(
+      wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
+    ).toBe(true);
+
+    useAuthStore().accessToken = workspaceToken('B');
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
+    ).toBe(false);
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
+      'All projects',
+    );
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: undefined,
+    });
+    expect(testMocks.listOrganizations).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
   });
 
   it('renders request errors with a retry action', async () => {
@@ -324,7 +1103,7 @@ describe('ProjectsView', () => {
     expect(wrapper.text()).toContain('Failed to load projects');
     expect(wrapper.text()).toContain('No scope');
 
-    await wrapper.get('button').trigger('click');
+    await wrapper.get('[data-testid="projects-panel"] button').trigger('click');
     await flushPromises();
 
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
@@ -384,7 +1163,7 @@ describe('ProjectsView', () => {
 
     expect(wrapper.findAll('[data-testid="skeleton"]')).toHaveLength(0);
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
-      '1 rows | 1 member filters | loading=false | search= | empty=No projects match the current filters.',
+      '1 rows | 1 member filters | loading=false | search= | empty=No matching projects',
     );
   });
 
@@ -630,15 +1409,6 @@ describe('ProjectsView', () => {
     );
   });
 
-  it('navigates to the add-project page from the table header action', async () => {
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
-
-    expect(testMocks.routerPush).toHaveBeenCalledWith({ name: 'admin-add-project' });
-  });
-
   it('confirms project archive, stays quiet, and refreshes projects', async () => {
     const project = createProject();
 
@@ -843,6 +1613,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: true,
       timeRoundingStepMinutes: null,
       visibility: 'private',
@@ -937,6 +1708,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1007,6 +1779,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1043,6 +1816,7 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
+      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',

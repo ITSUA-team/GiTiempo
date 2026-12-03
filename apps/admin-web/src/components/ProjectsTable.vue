@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ChevronDownIcon, FolderPlusIcon } from '@heroicons/vue/24/outline';
+import { ArchiveBoxIcon, ArchiveBoxXMarkIcon, ChevronDownIcon, FolderPlusIcon, PencilIcon } from '@heroicons/vue/24/outline';
 import type { ProjectResponse } from '@gitiempo/shared';
 import { giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
 import {
@@ -56,6 +56,7 @@ const props = defineProps<{
   memberFilterOptions: ProjectsTableFilterOption[];
   rows: ProjectsTableRow[];
   sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
+  title: string;
   visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
 }>();
 
@@ -73,8 +74,10 @@ function handleProjectQueryComplete(event: AutoCompleteCompleteEvent): void {
 }
 
 const emit = defineEmits<{
+  'archive-project': [project: ProjectResponse];
   'edit-project': [project: ProjectResponse];
   'new-project': [];
+  'unarchive-project': [project: ProjectResponse];
   'update:expandedRows': [expandedRows: ProjectsTableExpandedRows | undefined];
   'update:filters': [filters: ProjectsTableFilterUpdate];
 }>();
@@ -121,7 +124,10 @@ const columns = Object.values(projectsTableColumns);
 
 <template>
   <div class="mb-4">
-    <SectionHeader title="Projects Table">
+    <SectionHeader :title="title">
+      <template #badge>
+        <slot name="badge" />
+      </template>
       <template #actions>
         <div class="flex w-full items-center gap-3 sm:w-auto">
           <IconField class="w-full sm:w-[260px]">
@@ -244,7 +250,7 @@ const columns = Object.values(projectsTableColumns);
 
   <div
     v-if="isMobileViewport"
-    class="flex flex-col gap-3"
+    class="grid min-w-0 gap-3"
   >
     <template v-if="loading && rows.length === 0">
       <MobileRecordCard
@@ -299,81 +305,66 @@ const columns = Object.values(projectsTableColumns);
         :key="row.id"
         data-testid="project-mobile-card"
       >
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h3>
-              <Button
-                type="button"
-                variant="link"
-                :aria-expanded="Boolean(expandedRows[row.id])"
-                :aria-label="`Edit project ${row.name}`"
-                :data-testid="`project-mobile-name-${row.id}`"
-                :pt="{
-                  root: {
-                    class: [
-                      'group flex w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[15px] font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                      row.nameClass,
-                    ],
-                  },
-                }"
-                @click="emit('edit-project', row.project)"
+        <div class="flex min-w-0 flex-col gap-2">
+          <h3>
+            <Button
+              type="button"
+              variant="link"
+              :aria-expanded="Boolean(expandedRows[row.id])"
+              :aria-label="`Edit project ${row.name}`"
+              :data-testid="`project-mobile-name-${row.id}`"
+              :pt="{
+                root: {
+                  class: [
+                    'group flex w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[15px] font-medium shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                    row.nameClass,
+                  ],
+                },
+              }"
+              @click="emit('edit-project', row.project)"
+            >
+              <span class="truncate">{{ row.name }}</span>
+              <span
+                aria-hidden="true"
+                class="flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-200"
+                :class="expandedRows[row.id] ? 'bg-accent-tint' : 'bg-app-bg group-hover:bg-accent-tint'"
               >
-                <span class="truncate">{{ row.name }}</span>
-                <span
-                  aria-hidden="true"
-                  class="flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-200"
-                  :class="expandedRows[row.id] ? 'bg-accent-tint' : 'bg-app-bg group-hover:bg-accent-tint'"
-                >
-                  <ChevronDownIcon
-                    class="size-[11px] stroke-[2.5] transition-all duration-200"
-                    :class="expandedRows[row.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
-                  />
-                </span>
-              </Button>
-            </h3>
-            <p class="text-text-muted text-[13px]">
-              {{ row.sourceLabel }}
-            </p>
-            <Tag
-              v-if="row.isExternal"
-              value="External"
-              :pt="{
-                root: 'mt-1 inline-flex items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
-                label: 'text-text-muted',
-              }"
-            />
-          </div>
-
-          <template v-if="row.isActive">
-            <Tag
-              v-if="row.visibility === 'public'"
-              value="Public"
-              :pt="{
-                root: 'inline-flex shrink-0 items-center rounded-[6px] bg-accent-tint px-2 py-1 text-[12px] font-semibold leading-none text-brand',
-              }"
-            />
-            <Tag
-              v-else
-              value="Private"
-              :pt="{
-                root: 'inline-flex shrink-0 items-center rounded-[6px] bg-status-warn-bg px-2 py-1 text-[12px] font-semibold leading-none text-status-warn-text',
-              }"
-            />
-          </template>
+                <ChevronDownIcon
+                  class="size-[11px] stroke-[2.5] transition-all duration-200"
+                  :class="expandedRows[row.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
+                />
+              </span>
+            </Button>
+          </h3>
           <Tag
-            v-else
-            :value="row.visibilityLabel"
+            v-if="row.isExternal"
+            value="External"
             :pt="{
-              root: 'inline-flex shrink-0 items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
+              root: 'inline-flex items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
               label: 'text-text-muted',
             }"
           />
+          <div
+            v-if="row.memberLabels.length > 0"
+            class="flex flex-wrap gap-1"
+          >
+            <Tag
+              v-for="(memberLabel, index) in row.memberLabels"
+              :key="`${memberLabel}-${index}`"
+              :value="memberLabel"
+              :pt="{
+                root: 'inline-flex max-w-full items-center rounded-[6px] bg-app-bg px-2 py-1 text-[12px] font-medium leading-none',
+                label: 'text-text-dark break-words',
+              }"
+            />
+          </div>
         </div>
 
         <MobileRecordMetadataList
           :items="[
-            { label: 'Assigned members', value: row.assignedMembersLabel },
             { label: 'Hours', value: row.hoursLabel },
+            { label: 'Source', value: row.sourceLabel },
+            { label: 'Visibility', value: row.visibilityLabel },
           ]"
         />
 
@@ -381,6 +372,66 @@ const columns = Object.values(projectsTableColumns);
           name="row-expansion"
           :row="row"
         />
+
+        <template #actions>
+          <Button
+            v-tooltip.bottom="'Edit project'"
+            type="button"
+            text
+            rounded
+            size="small"
+            :aria-label="`Edit project ${row.name}`"
+            :data-testid="`project-mobile-edit-${row.id}`"
+            :pt="{ root: 'size-8 p-0' }"
+            @click="emit('edit-project', row.project)"
+          >
+            <template #icon>
+              <PencilIcon
+                class="size-5"
+                aria-hidden="true"
+              />
+            </template>
+          </Button>
+          <Button
+            v-if="row.isActive"
+            v-tooltip.bottom="'Archive project'"
+            type="button"
+            text
+            rounded
+            severity="danger"
+            size="small"
+            :aria-label="`Archive project ${row.name}`"
+            :data-testid="`project-mobile-archive-${row.id}`"
+            :pt="{ root: 'size-8 p-0' }"
+            @click="emit('archive-project', row.project)"
+          >
+            <template #icon>
+              <ArchiveBoxIcon
+                class="size-5"
+                aria-hidden="true"
+              />
+            </template>
+          </Button>
+          <Button
+            v-else
+            v-tooltip.bottom="'Unarchive project'"
+            type="button"
+            text
+            rounded
+            size="small"
+            :aria-label="`Unarchive project ${row.name}`"
+            :data-testid="`project-mobile-unarchive-${row.id}`"
+            :pt="{ root: 'size-8 p-0' }"
+            @click="emit('unarchive-project', row.project)"
+          >
+            <template #icon>
+              <ArchiveBoxXMarkIcon
+                class="size-5"
+                aria-hidden="true"
+              />
+            </template>
+          </Button>
+        </template>
       </MobileRecordCard>
     </template>
 

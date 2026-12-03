@@ -23,6 +23,10 @@ import {
   POSTGRES_UNIQUE_VIOLATION,
 } from '../../db/postgres-errors';
 import {
+  workspaceOrganizations,
+  type OrganizationClassification,
+} from '../../organizations/schemas/workspace-organizations.schema';
+import {
   projectExternalRefRowSelection,
   projectExternalRefs,
 } from '../../projects/schemas/project-external-refs.schema';
@@ -83,7 +87,7 @@ function createGitHubOrganizationRetryableFailure(
   });
 }
 
-function getExceptionCode(error: unknown): string | null {
+export function getExceptionCode(error: unknown): string | null {
   if (!(error instanceof HttpException)) {
     return null;
   }
@@ -146,19 +150,25 @@ export class WorkspaceGitHubOrganizationsService {
       return this.toResponse(existing);
     }
 
-    const organizationLogin = await this.validateVisibleOrganization(
-      user,
-      input,
-    );
+    const { login: organizationLogin, avatarUrl } =
+      await this.validateVisibleOrganization(user, input);
 
     try {
       const row = await this.db.transaction(async (tx) => {
+        const organizationId = await this.resolveAllowedOrganizationEntity(
+          tx,
+          user.workspaceId,
+          normalizedLogin,
+          organizationLogin,
+          avatarUrl,
+        );
         const [createdRow] = await tx
           .insert(workspaceGitHubOrganizations)
           .values({
             workspaceId: user.workspaceId,
             organizationLogin,
             normalizedLogin,
+            organizationId,
             createdByUserId: user.sub,
           })
           .returning();
@@ -197,14 +207,81 @@ export class WorkspaceGitHubOrganizationsService {
   }
 
   async remove(workspaceId: string, organizationId: string): Promise<void> {
-    await this.db
-      .delete(workspaceGitHubOrganizations)
-      .where(
-        and(
-          eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
-          eq(workspaceGitHubOrganizations.id, organizationId),
-        ),
-      );
+    await this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({
+          id: workspaceGitHubOrganizations.id,
+          entityOrganizationId: workspaceGitHubOrganizations.organizationId,
+        })
+        .from(workspaceGitHubOrganizations)
+        .where(
+          and(
+            eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+            eq(workspaceGitHubOrganizations.id, organizationId),
+          ),
+        )
+        .limit(1);
+      if (!row) {
+        return;
+      }
+
+      if (row.entityOrganizationId) {
+        // Holding the entity lock serializes the demotion with add() and the
+        // convert/unlink flows: whichever policy row wins out, the stored
+        // classification can never claim 'allowed' without a linked policy row.
+        await tx
+          .select({ id: workspaceOrganizations.id })
+          .from(workspaceOrganizations)
+          .where(eq(workspaceOrganizations.id, row.entityOrganizationId))
+          .for('update')
+          .limit(1);
+
+        // Delete by the entity link, not just this row: a concurrent add()
+        // under the same entity lock could have committed a fresh policy row
+        // between the lookup above and the entity lock being granted.
+        await tx
+          .delete(workspaceGitHubOrganizations)
+          .where(
+            and(
+              eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+              eq(
+                workspaceGitHubOrganizations.organizationId,
+                row.entityOrganizationId,
+              ),
+            ),
+          );
+
+        await tx
+          .update(workspaceOrganizations)
+          .set({ classification: 'external', updatedAt: new Date() })
+          .where(eq(workspaceOrganizations.id, row.entityOrganizationId));
+
+        return;
+      }
+
+      await tx
+        .delete(workspaceGitHubOrganizations)
+        .where(
+          and(
+            eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+            eq(workspaceGitHubOrganizations.id, row.id),
+          ),
+        );
+    });
+  }
+
+  /**
+   * Resolves the canonical login and owner avatar of a GitHub organization the
+   * promoting admin's connected account can access, running the allow-list
+   * OAuth membership validation. Shared by the allow-list add flow and the
+   * external → allowed conversion endpoint. The avatar comes from the same
+   * validation responses, so conversion never incurs an extra GitHub call.
+   */
+  async validateOrganizationVisible(
+    user: AuthUser,
+    organizationLogin: string,
+  ): Promise<{ login: string; avatarUrl: string | null }> {
+    return this.validateVisibleOrganization(user, { organizationLogin });
   }
 
   async listAllowedOrganizationLogins(workspaceId: string): Promise<string[]> {
@@ -260,6 +337,99 @@ export class WorkspaceGitHubOrganizationsService {
         'GitHub organization is not allowed in this workspace',
       );
     }
+  }
+
+  /**
+   * Resolves the organization entity for a policy row: find-or-create by
+   * case-insensitive login inside the policy transaction, flipping an
+   * existing entity to 'allowed'. Existing entities only adopt the validated
+   * avatar when their own is null, so repeated adds never overwrite it with
+   * a degraded provider value. The entity lock serializes the flip with
+   * remove()/unlink which demote that same classification.
+   */
+  private async resolveAllowedOrganizationEntity(
+    db: QueryExecutor,
+    workspaceId: string,
+    normalizedLogin: string,
+    organizationLogin: string,
+    avatarUrl: string | null,
+  ): Promise<string> {
+    const entityCondition = and(
+      eq(workspaceOrganizations.workspaceId, workspaceId),
+      sql`lower(${workspaceOrganizations.normalizedLogin}) = ${normalizedLogin}`,
+    );
+    const selectEntityId = db
+      .select({
+        id: workspaceOrganizations.id,
+        classification: workspaceOrganizations.classification,
+        avatarUrl: workspaceOrganizations.avatarUrl,
+      })
+      .from(workspaceOrganizations)
+      .where(entityCondition)
+      .for('update')
+      .limit(1);
+
+    const [existing] = await selectEntityId;
+    if (existing) {
+      await this.classifyEntityAllowed(db, existing, avatarUrl);
+      return existing.id;
+    }
+
+    const [created] = await db
+      .insert(workspaceOrganizations)
+      .values({
+        workspaceId,
+        classification: 'allowed',
+        normalizedLogin: organizationLogin,
+        avatarUrl,
+      })
+      // The unique index guarding this insert is keyed on
+      // lower(normalized_login), an expression a column-list conflict target
+      // cannot reference — so any conflict (a concurrent insert of the same
+      // login under any casing) funnels into the recovery path below.
+      .onConflictDoNothing()
+      .returning({ id: workspaceOrganizations.id });
+    if (created) {
+      return created.id;
+    }
+
+    const [winner] = await selectEntityId;
+    if (!winner) {
+      throw new ConflictException(
+        'GitHub organization entity could not be resolved for this workspace',
+      );
+    }
+    await this.classifyEntityAllowed(db, winner, avatarUrl);
+    return winner.id;
+  }
+
+  private async classifyEntityAllowed(
+    db: QueryExecutor,
+    entity: {
+      id: string;
+      classification: OrganizationClassification;
+      avatarUrl: string | null;
+    },
+    avatarUrl: string | null,
+  ): Promise<void> {
+    if (entity.classification === 'allowed') {
+      if (entity.avatarUrl === null && avatarUrl !== null) {
+        await db
+          .update(workspaceOrganizations)
+          .set({ avatarUrl })
+          .where(eq(workspaceOrganizations.id, entity.id));
+      }
+      return;
+    }
+
+    await db
+      .update(workspaceOrganizations)
+      .set({
+        classification: 'allowed',
+        updatedAt: new Date(),
+        avatarUrl: avatarUrl ?? entity.avatarUrl,
+      })
+      .where(eq(workspaceOrganizations.id, entity.id));
   }
 
   private async findByNormalizedLogin(
@@ -449,7 +619,7 @@ export class WorkspaceGitHubOrganizationsService {
   private async validateVisibleOrganization(
     user: AuthUser,
     input: AddWorkspaceGitHubOrganizationInput,
-  ): Promise<string> {
+  ): Promise<{ login: string; avatarUrl: string | null }> {
     const status = await this.accounts.status(user.sub);
     if (status.status !== 'connected') {
       throw createGitHubOrganizationBadRequest(
@@ -484,7 +654,7 @@ export class WorkspaceGitHubOrganizationsService {
     );
 
     if (matchedOwner) {
-      return matchedOwner.login;
+      return { login: matchedOwner.login, avatarUrl: matchedOwner.avatarUrl };
     }
 
     let membership;
@@ -503,7 +673,7 @@ export class WorkspaceGitHubOrganizationsService {
       membership.state === 'active' &&
       normalizeGitHubLogin(membership.login) === normalizedLogin
     ) {
-      return membership.login;
+      return { login: membership.login, avatarUrl: membership.avatarUrl };
     }
 
     let memberships;
@@ -526,7 +696,10 @@ export class WorkspaceGitHubOrganizationsService {
       );
     }
 
-    return matchedMembership.login;
+    return {
+      login: matchedMembership.login,
+      avatarUrl: matchedMembership.avatarUrl,
+    };
   }
 
   private async invalidateRejectedOAuth(

@@ -27,6 +27,7 @@ import {
   rewriteGitHubIssueOwner,
 } from '../../github/github-repo-key';
 import { WorkspaceGitHubOrganizationsService } from '../../github/services/workspace-github-organizations.service';
+import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 import { taskExternalRefs } from '../schemas/task-external-refs.schema';
 import { taskRowSelection, tasks } from '../schemas/tasks.schema';
 
@@ -433,12 +434,94 @@ export class GithubTaskMaterializationService {
       : null;
   }
 
+  /**
+   * Resolves the repository owner to a persisted organization entity, creating
+   * an external one in the same transaction when the owner has never been
+   * tracked. The lookup is case-insensitive so concurrent starts using
+   * different owner casing collapse onto one entity. An archived owner is
+   * skipped (the resolved id is null) so newly materialized projects stay
+   * organization-less instead of silently attaching to an inactive entity.
+   */
+  private async resolveOwnerOrganizationId(
+    executor: QueryExecutor,
+    workspaceId: string,
+    githubRepo: string,
+  ): Promise<string | null> {
+    const parts = parseGitHubRepoKey(githubRepo);
+    if (!parts) {
+      return null;
+    }
+
+    const canonicalOwner =
+      await this.organizations.resolveCanonicalOrganizationLogin(
+        workspaceId,
+        parts.owner,
+      );
+    const owner = canonicalOwner ?? parts.owner;
+    const normalizedLogin = normalizeGitHubLogin(owner);
+
+    const entityCondition = and(
+      eq(workspaceOrganizations.workspaceId, workspaceId),
+      sql`lower(${workspaceOrganizations.normalizedLogin}) = ${normalizedLogin}`,
+    );
+
+    const [existing] = await executor
+      .select({
+        id: workspaceOrganizations.id,
+        isArchived: workspaceOrganizations.isArchived,
+      })
+      .from(workspaceOrganizations)
+      .where(entityCondition)
+      .limit(1);
+    if (existing) {
+      return existing.isArchived ? null : existing.id;
+    }
+
+    const [created] = await executor
+      .insert(workspaceOrganizations)
+      .values({
+        workspaceId,
+        classification: 'external',
+        normalizedLogin: owner,
+      })
+      // The unique index guarding this insert is keyed on
+      // lower(normalized_login), an expression a column-list conflict target
+      // cannot reference — so any conflict (a concurrent insert of the same
+      // owner under any casing) funnels into the recovery path below.
+      .onConflictDoNothing()
+      .returning({ id: workspaceOrganizations.id });
+    if (created) {
+      return created.id;
+    }
+
+    const [winner] = await executor
+      .select({
+        id: workspaceOrganizations.id,
+        isArchived: workspaceOrganizations.isArchived,
+      })
+      .from(workspaceOrganizations)
+      .where(entityCondition)
+      .limit(1);
+    if (!winner) {
+      throw DomainError.internal(
+        'github_owner_organization_persist_failed',
+        'Failed to persist external reference owner',
+      );
+    }
+    return winner.isArchived ? null : winner.id;
+  }
+
   private async createExternalProjectForRepo(
     executor: QueryExecutor,
     workspaceId: string,
     githubRepo: string,
   ): Promise<ProjectRow> {
     const name = await resolveAvailableProjectName(
+      executor,
+      workspaceId,
+      githubRepo,
+    );
+    const organizationId = await this.resolveOwnerOrganizationId(
       executor,
       workspaceId,
       githubRepo,
@@ -451,6 +534,7 @@ export class GithubTaskMaterializationService {
         color: null,
         visibility: 'private',
         trackingMode: 'external-reference',
+        organizationId,
       })
       .returning();
     if (!project) {

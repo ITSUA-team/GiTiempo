@@ -75,9 +75,14 @@ withDefaults(
     class="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between"
   >
     <div class="flex min-w-0 flex-col gap-1.5">
-      <h2 class="text-text-dark text-lg font-semibold">
-        {{ title }}
-      </h2>
+      <div
+        :class="$slots.badge ? 'flex min-w-0 items-center gap-2' : undefined"
+      >
+        <h2 class="text-text-dark text-lg font-semibold wrap-break-word">
+          {{ title }}
+        </h2>
+        <slot name="badge" />
+      </div>
       <p
         v-if="description"
         class="text-text-muted text-[13px]"
@@ -93,9 +98,14 @@ withDefaults(
     v-else
     class="flex flex-col gap-1.5"
   >
-    <h2 class="text-text-dark text-lg font-semibold">
-      {{ title }}
-    </h2>
+    <div
+      :class="$slots.badge ? 'flex min-w-0 items-center gap-2' : undefined"
+    >
+      <h2 class="text-text-dark text-lg font-semibold wrap-break-word">
+        {{ title }}
+      </h2>
+      <slot name="badge" />
+    </div>
     <p
       v-if="description"
       class="text-text-muted text-[13px]"

@@ -1,10 +1,20 @@
-import { ref, type ComputedRef, type Ref } from 'vue';
+import {
+  ref,
+  toValue,
+  type ComputedRef,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue';
 import type {
   ManagementProjectSummaryResponse,
   ProjectListResponse,
   WorkspaceMemberListResponse,
 } from '@gitiempo/shared';
 
+import {
+  organizationIdParamForSelection,
+  type OrganizationSelection,
+} from '@/composables/organizations/useAdminOrganizationsData';
 import {
   adminMembersClient,
   type AdminMembersClient,
@@ -23,6 +33,14 @@ interface LoadProjectsDataOptions {
 
 interface UseAdminProjectsDataOptions {
   accessToken: Ref<string | null> | ComputedRef<string | null>;
+  /**
+   * Selected organization context: `null` (All projects), `'ungrouped'`
+   * (unassociated projects), or an organization uuid. Sampled at fetch time;
+   * the caller owns fetching when the selection changes. In ProjectsView the
+   * organizations composable's selection watcher drives this via the
+   * `refreshProjects` callback, keeping a single refresh path.
+   */
+  organizationId?: MaybeRefOrGetter<OrganizationSelection>;
   membersClient?: Pick<AdminMembersClient, 'listMembers'>;
   onError?: (message: string, error: unknown, action: string) => void;
   projectsClient?: Pick<
@@ -40,13 +58,16 @@ function createEmptySummary(): ManagementProjectSummaryResponse {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'An unexpected error occurred';
+  return error instanceof Error
+    ? error.message
+    : 'An unexpected error occurred';
 }
 
 export function useAdminProjectsData({
   accessToken,
   membersClient = adminMembersClient,
   onError,
+  organizationId,
   projectsClient = adminProjectsClient,
 }: UseAdminProjectsDataOptions) {
   const projects = ref<ProjectListResponse>([]);
@@ -78,6 +99,9 @@ export function useAdminProjectsData({
     }
 
     const currentRequest = ++requestId;
+    const organizationIdQuery = organizationIdParamForSelection(
+      toValue(organizationId) ?? null,
+    );
     loading.value = true;
     if (setError) {
       loadError.value = null;
@@ -85,8 +109,10 @@ export function useAdminProjectsData({
 
     try {
       const [projectsData, summaryData, membersData] = await Promise.all([
-        projectsClient.listProjects(),
-        projectsClient.getManagementSummary(),
+        projectsClient.listProjects({ organizationId: organizationIdQuery }),
+        projectsClient.getManagementSummary({
+          organizationId: organizationIdQuery,
+        }),
         membersClient.listMembers(),
       ]);
 
