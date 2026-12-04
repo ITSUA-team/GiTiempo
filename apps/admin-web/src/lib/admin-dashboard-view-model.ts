@@ -14,14 +14,14 @@ import {
   formatRelativeTime as formatSharedRelativeTime,
   formatTrimmedHoursMinutesDuration,
 } from '@gitiempo/web-shared/time';
+import {
+  ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS,
+  type AdminDashboardActivityType,
+} from '@/constants/admin-dashboard';
+import { getMemberDisplayName } from '@/lib/member-management';
 
 export { formatSharedRelativeTime as formatRelativeTime };
-
-export type AdminDashboardActivityType =
-  | 'invite'
-  | 'member'
-  | 'project'
-  | 'time';
+export type { AdminDashboardActivityType };
 
 export interface AdminDashboardStatCard {
   description: string;
@@ -33,11 +33,21 @@ export interface AdminDashboardActivityRow {
   activity: string;
   id: string;
   occurredAt: string;
+  projectId?: string;
+  projectName?: string;
   timeLabel: string;
   timestamp: number;
   type: AdminDashboardActivityType;
   typeLabel: string;
+  userDisplayName?: string;
+  userEmail?: string;
+  userId?: string;
 }
+
+export type AdminDashboardActivityIdentity = Pick<
+  AdminDashboardActivityRow,
+  'projectId' | 'projectName' | 'userId' | 'userDisplayName' | 'userEmail'
+>;
 
 interface ProjectScopedDashboardDataInput {
   projectSummary: ManagementProjectSummaryResponse;
@@ -59,13 +69,6 @@ const roleLabels: Record<WorkspaceRole, string> = {
   pm: 'PM',
 };
 
-const activityTypeLabels: Record<AdminDashboardActivityType, string> = {
-  invite: 'Invite',
-  member: 'Member',
-  project: 'Project',
-  time: 'Time',
-};
-
 function parseTimestamp(value: string | null): number | null {
   if (!value) {
     return null;
@@ -73,10 +76,6 @@ function parseTimestamp(value: string | null): number | null {
 
   const timestamp = new Date(value).getTime();
   return Number.isNaN(timestamp) ? null : timestamp;
-}
-
-function getMemberDisplayName(member: WorkspaceMemberResponse): string {
-  return member.displayName?.trim() || member.email;
 }
 
 function getInviteDescription(invite: WorkspaceInviteResponse): string {
@@ -117,15 +116,51 @@ function getReportActivityText(row: TimeReportRow): string {
   return `${duration} tracked on ${getReportActivityProjectLabel(row)}`;
 }
 
+function getMemberIdentity(
+  member: WorkspaceMemberResponse,
+): AdminDashboardActivityIdentity {
+  return {
+    userDisplayName: member.displayName ?? undefined,
+    userEmail: member.email,
+    userId: member.userId,
+  };
+}
+
+function getInviteIdentity(
+  invite: WorkspaceInviteResponse,
+): AdminDashboardActivityIdentity {
+  return { userEmail: invite.email };
+}
+
+function getProjectIdentity(
+  project: ProjectResponse,
+): AdminDashboardActivityIdentity {
+  return { projectId: project.id, projectName: project.name };
+}
+
+function getReportRowIdentity(
+  row: TimeReportRow,
+): AdminDashboardActivityIdentity {
+  return {
+    projectId: row.project?.id,
+    projectName: row.project?.name,
+    userDisplayName: row.user?.displayName ?? undefined,
+    userEmail: row.user?.email,
+    userId: row.user?.id,
+  };
+}
+
 function createActivityRow({
   activity,
   id,
+  identity = {},
   now,
   occurredAt,
   type,
 }: {
   activity: string;
   id: string;
+  identity?: AdminDashboardActivityIdentity;
   now: Date;
   occurredAt: string | null;
   type: AdminDashboardActivityType;
@@ -139,11 +174,12 @@ function createActivityRow({
   return {
     activity,
     id,
+    ...identity,
     occurredAt,
     timeLabel: formatSharedRelativeTime(occurredAt, now),
     timestamp,
     type,
-    typeLabel: activityTypeLabels[type],
+    typeLabel: ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS[type],
   };
 }
 
@@ -282,6 +318,7 @@ export function deriveDashboardActivityRows(
       createActivityRow({
         activity: `${getMemberDisplayName(member)} was active in the workspace`,
         id: `member:${member.id}:last-active`,
+        identity: getMemberIdentity(member),
         now,
         occurredAt: member.lastActiveAt,
         type: 'member',
@@ -291,6 +328,7 @@ export function deriveDashboardActivityRows(
       createActivityRow({
         activity: getInviteDescription(invite),
         id: `invite:${invite.id}:created`,
+        identity: getInviteIdentity(invite),
         now,
         occurredAt: invite.createdAt,
         type: 'invite',
@@ -300,6 +338,7 @@ export function deriveDashboardActivityRows(
       createActivityRow({
         activity: getProjectDescription(project),
         id: `project:${project.id}:updated`,
+        identity: getProjectIdentity(project),
         now,
         occurredAt: project.updatedAt,
         type: 'project',
@@ -309,6 +348,7 @@ export function deriveDashboardActivityRows(
       createActivityRow({
         activity: getReportActivityText(row),
         id: `time:${getReportActivityProjectLabel(row)}:${row.lastStartedAt ?? 'none'}`,
+        identity: getReportRowIdentity(row),
         now,
         occurredAt: row.lastStartedAt,
         type: 'time',
