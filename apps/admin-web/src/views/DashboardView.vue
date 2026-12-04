@@ -52,7 +52,7 @@ const {
   showAllActivity,
   toggleActivityRows,
 } = useAdminDashboardActivity({
-  filteredActivityRows: filteredRows,
+  filteredRows,
 });
 const showUserFilter = computed(() => dashboard.members?.value !== undefined);
 const { isInitialLoading, loadError, loading, refresh, stats } = dashboard;

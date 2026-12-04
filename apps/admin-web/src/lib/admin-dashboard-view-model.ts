@@ -14,14 +14,14 @@ import {
   formatRelativeTime as formatSharedRelativeTime,
   formatTrimmedHoursMinutesDuration,
 } from '@gitiempo/web-shared/time';
+import {
+  ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS,
+  type AdminDashboardActivityType,
+} from '@/constants/admin-dashboard';
+import { getMemberDisplayName } from '@/lib/member-management';
 
 export { formatSharedRelativeTime as formatRelativeTime };
-
-export type AdminDashboardActivityType =
-  | 'invite'
-  | 'member'
-  | 'project'
-  | 'time';
+export type { AdminDashboardActivityType };
 
 export interface AdminDashboardStatCard {
   description: string;
@@ -69,13 +69,6 @@ const roleLabels: Record<WorkspaceRole, string> = {
   pm: 'PM',
 };
 
-const activityTypeLabels: Record<AdminDashboardActivityType, string> = {
-  invite: 'Invite',
-  member: 'Member',
-  project: 'Project',
-  time: 'Time',
-};
-
 function parseTimestamp(value: string | null): number | null {
   if (!value) {
     return null;
@@ -83,10 +76,6 @@ function parseTimestamp(value: string | null): number | null {
 
   const timestamp = new Date(value).getTime();
   return Number.isNaN(timestamp) ? null : timestamp;
-}
-
-function getMemberDisplayName(member: WorkspaceMemberResponse): string {
-  return member.displayName?.trim() || member.email;
 }
 
 function getInviteDescription(invite: WorkspaceInviteResponse): string {
@@ -190,7 +179,7 @@ function createActivityRow({
     timeLabel: formatSharedRelativeTime(occurredAt, now),
     timestamp,
     type,
-    typeLabel: activityTypeLabels[type],
+    typeLabel: ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS[type],
   };
 }
 

@@ -78,9 +78,15 @@ The Recent Activity feed MUST provide project and user filters populated from al
 #### Scenario: User filter narrows rows by associated user
 
 - **WHEN** the admin selects a user in the user filter
-- **THEN** the feed displays only rows associated with that user, including member-activity rows, invite rows for that user, and time-entry rows for that user
-- **AND** rows not associated with any user are excluded when a user filter is active
+- **THEN** the feed displays only rows associated with that user, including member-activity rows and invite rows for that user
+- **AND** rows not associated with any user are excluded when a user filter is active, including all time-entry rows, because the dashboard report groups time data by project so time rows carry no user identity
 - **AND** the filter can be cleared to show all rows regardless of user association
+
+#### Scenario: Workspace switch resets stale user and project selections
+
+- **WHEN** workspace data changes and the refreshed filter options no longer contain the selected user or project (for example after switching to a workspace where member data is not loaded)
+- **THEN** the stale selection is reset to its default so no removed user or project keeps filtering the feed
+- **AND** a selected user or project that is still present in the refreshed options is preserved
 
 #### Scenario: User filter is hidden for PM role
 
@@ -141,14 +147,14 @@ The Recent Activity feed MUST display the current filter state and provide a cle
 - **THEN** the Clear filters action is not rendered
 - **AND** when any filter is non-default or sort is changed, the Clear filters action is rendered
 
-### Requirement: Admin Dashboard Recent Activity Filters Are Responsive
+### Requirement: Admin Dashboard Recent Activity Filters Are Responsive (Mobile)
 
 The Recent Activity filter controls MUST adapt to mobile viewports (below 640px) so that all controls remain usable without horizontal scrolling, overlapping, or truncation. The mobile layout MUST follow the established admin-web mobile filter pattern: always-visible labeled stacked controls with two-column grid pairs for narrow selectors.
 
 #### Scenario: Mobile viewport stacks filters with labels
 
 - **WHEN** the dashboard renders on a viewport narrower than 640px
-- **THEN** the filter bar switches from a single horizontal row to a vertical stack of labeled controls
+- **THEN** the filter bar switches from the desktop horizontal filter row to a vertical stack of labeled controls
 - **AND** each filter control has a visible text label above it (e.g. "Search", "Type", "Date range", "Project", "User", "Sort")
 - **AND** the text search input takes the full available width
 - **AND** the type filter (MultiSelect) takes the full available width so selected chips do not overflow or truncate
@@ -161,11 +167,16 @@ The Recent Activity filter controls MUST adapt to mobile viewports (below 640px)
 - **AND** the project and user selectors render side by side in a two-column grid below the date and sort pair
 - **AND** when the user filter is hidden for PM role, the project filter takes the full available width on its row
 
-#### Scenario: Desktop viewport renders filters in a single horizontal row
+### Requirement: Admin Dashboard Recent Activity Filters Wrap On Desktop
+
+On viewports 640px and wider, the filter controls MUST render in a horizontal row that wraps onto additional lines within the card when the available width is insufficient, keeping the search input usable without horizontal scrolling or overflow.
+
+#### Scenario: Desktop viewport renders filters in a wrapping horizontal row
 
 - **WHEN** the dashboard renders on a viewport 640px or wider
-- **THEN** all filter controls render in a single horizontal row without labels above each control
-- **AND** the text search input fills the remaining horizontal space between the dropdown selectors
+- **THEN** all filter controls render in a horizontal row without labels above each control
+- **AND** when the combined control widths exceed the available card width, the controls wrap onto additional lines within the card instead of overflowing
+- **AND** the text search input fills the remaining horizontal space on its line so it stays at a usable width when the controls wrap
 - **AND** no filter control overflows, overlaps, or requires horizontal scrolling within the card
 
 #### Scenario: Mobile filter controls use touch-friendly sizing

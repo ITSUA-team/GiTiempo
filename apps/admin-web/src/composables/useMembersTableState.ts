@@ -21,6 +21,7 @@ import type {
   MembersTableFilters,
   MembersTableRow,
 } from '@/lib/members-table';
+import { getMemberDisplayName } from '@/lib/member-management';
 
 interface UseMembersTableStateOptions {
   currentUserId: Readonly<Ref<string | null>>;
@@ -71,10 +72,6 @@ function isMemberAssignedToProject(
 
 function formatProjectsAssigned(count: number): string {
   return `${count} project${count === 1 ? '' : 's'}`;
-}
-
-function getMemberDisplayName(member: WorkspaceMemberResponse): string {
-  return member.displayName?.trim() || member.email;
 }
 
 function textIncludes(value: string, search: string): boolean {

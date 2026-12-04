@@ -4,20 +4,20 @@ import { ADMIN_DASHBOARD_ACTIVITY_PREVIEW_LIMIT } from '@/constants/admin-dashbo
 import type { AdminDashboardActivityRow } from '@/lib/admin-dashboard-view-model';
 
 interface UseAdminDashboardActivityOptions {
-  filteredActivityRows: Ref<AdminDashboardActivityRow[]>;
+  filteredRows: Ref<AdminDashboardActivityRow[]>;
   previewLimit?: number;
 }
 
 export function useAdminDashboardActivity({
-  filteredActivityRows,
+  filteredRows,
   previewLimit = ADMIN_DASHBOARD_ACTIVITY_PREVIEW_LIMIT,
 }: UseAdminDashboardActivityOptions) {
   const showAllActivity = ref(false);
-  const hasMoreActivity = computed(() => filteredActivityRows.value.length > previewLimit);
+  const hasMoreActivity = computed(() => filteredRows.value.length > previewLimit);
   const activityRows = computed(() =>
     showAllActivity.value
-      ? filteredActivityRows.value
-      : filteredActivityRows.value.slice(0, previewLimit),
+      ? filteredRows.value
+      : filteredRows.value.slice(0, previewLimit),
   );
 
   function toggleActivityRows(): void {

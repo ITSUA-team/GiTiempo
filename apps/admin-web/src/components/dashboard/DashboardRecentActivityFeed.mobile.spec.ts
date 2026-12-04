@@ -142,6 +142,7 @@ function findButton(wrapper: ReturnType<typeof mount>, text: string) {
 }
 
 interface MobilePt {
+  label?: { class?: string };
   option?: { class?: string };
   root?: { class?: string };
 }
@@ -188,8 +189,37 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
 
     const multiSelectPt = wrapper.findComponent(MultiSelect).props('pt') as MobilePt;
     expect(multiSelectPt.root?.class).toContain('w-full');
-    expect(multiSelectPt.root?.class).toContain('h-[38px]');
+    expect(multiSelectPt.root?.class).toContain('min-h-[38px]');
+    expect(multiSelectPt.root?.class).toContain('overflow-hidden');
+    expect(multiSelectPt.label?.class).toContain('flex-wrap');
     expect(wrapper.findAllComponents(Select)).toHaveLength(4);
+  });
+
+  it('keeps every selected type chip visible and removable at narrow width', () => {
+    const wrapper = mountActivityFeed(
+      createFeedProps({
+        filters: {
+          dateRange: 'any',
+          projectId: null,
+          search: '',
+          sort: 'newest',
+          types: ['invite', 'member', 'project', 'time'],
+          userId: null,
+        },
+        matchingCount: 2,
+      }),
+    );
+
+    const chips = wrapper.findAll('.p-multiselect-chip-item');
+    expect(chips).toHaveLength(4);
+    expect(chips.map((chip) => chip.text())).toEqual([
+      'Invite',
+      'Member',
+      'Project',
+      'Time',
+    ]);
+
+    expect(wrapper.findAll('.p-chip-remove-icon')).toHaveLength(4);
   });
 
   it('hides the user filter for the PM role and gives the project filter a full row', () => {
@@ -203,12 +233,32 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     expect(wrapper.findAll('.grid-cols-2')).toHaveLength(1);
   });
 
+  it('names every filter combobox from its visible label through aria-labelledby', () => {
+    const wrapper = mountActivityFeed();
+
+    const comboboxes = wrapper.findAll('[role="combobox"]');
+    expect(comboboxes).toHaveLength(5);
+
+    const namedByLabels = comboboxes.map((combobox) => {
+      const labelId = combobox.attributes('aria-labelledby');
+      expect(labelId).toBeDefined();
+
+      return wrapper.find(`#${labelId}`).text().trim();
+    });
+
+    expect(namedByLabels).toEqual(['Type', 'Date range', 'Sort', 'Project', 'User']);
+  });
+
   it('renders the result count and clear filters in a horizontal row', async () => {
     const wrapper = mountActivityFeed(createFeedProps({ hasActiveFilters: true }));
 
     const countRow = findCountRow(wrapper);
     expect(countRow?.classes()).toContain('items-center');
-    expect(countRow?.text()).toContain('2 of 2 activities');
+
+    const statusRegion = countRow?.find('[role="status"]');
+    expect(statusRegion?.exists()).toBe(true);
+    expect(statusRegion?.text()).toContain('2 of 2 activities');
+
     expect(countRow?.text()).toContain('Clear filters');
 
     const clearButton = countRow

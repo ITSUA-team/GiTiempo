@@ -16,6 +16,8 @@ export type AdminDashboardActivityDateRangePreset =
 
 export type AdminDashboardActivitySortMode = 'newest' | 'oldest' | 'byType';
 
+export type AdminDashboardActivityType = 'invite' | 'member' | 'project' | 'time';
+
 export const ADMIN_DASHBOARD_ACTIVITY_DATE_RANGE_PRESETS: {
   label: string;
   value: AdminDashboardActivityDateRangePreset;
@@ -35,3 +37,10 @@ export const ADMIN_DASHBOARD_ACTIVITY_SORT_OPTIONS: {
   { label: 'Oldest first', value: 'oldest' },
   { label: 'By type', value: 'byType' },
 ];
+
+export const ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS: Record<AdminDashboardActivityType, string> = {
+  invite: 'Invite',
+  member: 'Member',
+  project: 'Project',
+  time: 'Time',
+};

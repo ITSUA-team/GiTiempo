@@ -67,10 +67,23 @@ const selectPt = computed(() =>
     ? { ...giTiempoFieldWidthSelectPt, ...touchOptionPt }
     : giTiempoFieldWidthSelectPt,
 );
+// Several selected type chips wrap to multiple rows, so the type filter grows
+// past its 38px rest height instead of clipping chips on desktop and mobile.
+const typeMultiSelectPt = {
+  ...managementTableFilterMultiSelectPt,
+  root: {
+    class: 'border-divider bg-surface-primary flex min-h-[38px] w-full items-center overflow-hidden rounded-[6px] border font-sans text-[14px] font-medium text-text-dark shadow-none',
+  },
+  labelContainer: { class: 'flex min-h-[38px] flex-1 items-center' },
+  label: {
+    class: 'flex min-h-[38px] flex-wrap items-center gap-1 px-3 py-1 font-sans text-[14px] font-medium leading-none text-text-dark',
+  },
+};
+
 const multiSelectPt = computed(() =>
   isMobileViewport.value
-    ? { ...managementTableFilterMultiSelectPt, ...touchOptionPt }
-    : managementTableFilterMultiSelectPt,
+    ? { ...typeMultiSelectPt, ...touchOptionPt }
+    : typeMultiSelectPt,
 );
 
 const clearFiltersButtonPt = {
@@ -152,11 +165,13 @@ function getDotClass(type: AdminDashboardActivityType): string {
 
         <div class="flex flex-col gap-1.5">
           <label
+            id="mobile-activity-type-filter-label"
             for="mobile-activity-type-filter"
             class="text-text-muted text-[12px] font-medium"
           >Type</label>
           <MultiSelect
             input-id="mobile-activity-type-filter"
+            aria-labelledby="mobile-activity-type-filter-label"
             :model-value="filters.types"
             :options="typeOptions"
             display="chip"
@@ -172,11 +187,11 @@ function getDotClass(type: AdminDashboardActivityType): string {
         <div class="grid grid-cols-2 gap-3">
           <div class="flex flex-col gap-1.5">
             <label
-              for="mobile-activity-date-filter"
+              id="mobile-activity-date-filter-label"
               class="text-text-muted text-[12px] font-medium"
             >Date range</label>
             <Select
-              id="mobile-activity-date-filter"
+              aria-labelledby="mobile-activity-date-filter-label"
               :model-value="filters.dateRange"
               :options="dateRangeOptions"
               option-label="label"
@@ -190,11 +205,11 @@ function getDotClass(type: AdminDashboardActivityType): string {
 
           <div class="flex flex-col gap-1.5">
             <label
-              for="mobile-activity-sort-filter"
+              id="mobile-activity-sort-filter-label"
               class="text-text-muted text-[12px] font-medium"
             >Sort</label>
             <Select
-              id="mobile-activity-sort-filter"
+              aria-labelledby="mobile-activity-sort-filter-label"
               :model-value="filters.sort"
               :options="sortOptions"
               option-label="label"
@@ -209,11 +224,11 @@ function getDotClass(type: AdminDashboardActivityType): string {
         <div :class="showUserFilter ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-1.5'">
           <div class="flex flex-col gap-1.5">
             <label
-              for="mobile-activity-project-filter"
+              id="mobile-activity-project-filter-label"
               class="text-text-muted text-[12px] font-medium"
             >Project</label>
             <Select
-              id="mobile-activity-project-filter"
+              aria-labelledby="mobile-activity-project-filter-label"
               :model-value="filters.projectId"
               :options="projectOptions"
               option-label="label"
@@ -230,11 +245,11 @@ function getDotClass(type: AdminDashboardActivityType): string {
             class="flex flex-col gap-1.5"
           >
             <label
-              for="mobile-activity-user-filter"
+              id="mobile-activity-user-filter-label"
               class="text-text-muted text-[12px] font-medium"
             >User</label>
             <Select
-              id="mobile-activity-user-filter"
+              aria-labelledby="mobile-activity-user-filter-label"
               :model-value="filters.userId"
               :options="userOptions"
               option-label="label"
@@ -248,7 +263,10 @@ function getDotClass(type: AdminDashboardActivityType): string {
         </div>
 
         <div class="flex items-center justify-between">
-          <p class="text-text-muted text-xs">
+          <p
+            role="status"
+            class="text-text-muted text-xs"
+          >
             {{ matchingCount }} of {{ totalCount }} activities
           </p>
           <Button
@@ -262,8 +280,8 @@ function getDotClass(type: AdminDashboardActivityType): string {
       </div>
 
       <template v-else>
-        <div class="flex items-center gap-2">
-          <div class="w-[150px] min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="w-[150px] shrink-0">
             <MultiSelect
               :model-value="filters.types"
               :options="typeOptions"
@@ -278,7 +296,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </div>
 
-          <div class="w-[150px] min-w-0">
+          <div class="w-[150px] shrink-0">
             <Select
               :model-value="filters.dateRange"
               :options="dateRangeOptions"
@@ -292,7 +310,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </div>
 
-          <div class="w-[150px] min-w-0">
+          <div class="w-[150px] shrink-0">
             <Select
               :model-value="filters.projectId"
               :options="projectOptions"
@@ -308,7 +326,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
 
           <div
             v-if="showUserFilter"
-            class="w-[150px] min-w-0"
+            class="w-[150px] shrink-0"
           >
             <Select
               :model-value="filters.userId"
@@ -323,7 +341,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </div>
 
-          <IconField class="min-w-0 flex-1">
+          <IconField class="min-w-[150px] flex-1">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
               :model-value="filters.search"
@@ -334,7 +352,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </IconField>
 
-          <div class="w-[150px] min-w-0">
+          <div class="w-[150px] shrink-0">
             <Select
               :model-value="filters.sort"
               :options="sortOptions"
@@ -356,7 +374,10 @@ function getDotClass(type: AdminDashboardActivityType): string {
           />
         </div>
 
-        <p class="text-text-muted text-xs">
+        <p
+          role="status"
+          class="text-text-muted text-xs"
+        >
           {{ matchingCount }} of {{ totalCount }} activities
         </p>
       </template>

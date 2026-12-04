@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import type {
   ProjectListResponse,
   ProjectResponse,
@@ -263,15 +263,25 @@ describe('matchesUser', () => {
     timestamp: 3000,
     type: 'invite',
   });
+  const timeRow = createActivityRow({
+    id: 'time-1-row',
+    timestamp: 4000,
+    type: 'time',
+  });
 
   it('includes every row when no user is selected', () => {
     expect(matchesUser(userRow, null, memberEmailByUserId)).toBe(true);
     expect(matchesUser(inviteRow, null, memberEmailByUserId)).toBe(true);
+    expect(matchesUser(timeRow, null, memberEmailByUserId)).toBe(true);
   });
 
   it('includes rows owned by the selected user or sharing the member email', () => {
     expect(matchesUser(userRow, 'user-1', memberEmailByUserId)).toBe(true);
     expect(matchesUser(inviteRow, 'user-2', memberEmailByUserId)).toBe(true);
+  });
+
+  it('excludes rows without user identity such as grouped time rows when a user is selected', () => {
+    expect(matchesUser(timeRow, 'user-1', memberEmailByUserId)).toBe(false);
   });
 
   it('excludes rows of other users or with a different email when a user is selected', () => {
@@ -535,26 +545,31 @@ describe('useAdminDashboardActivityFilters', () => {
     expect(rowIds(state.filteredRows.value)).toEqual(['orion-upper', 'orion-lower', 'billing-other']);
   });
 
-  it('narrows rows by user id and matches invite rows by member email', () => {
+  it('narrows rows by user id, matches invite rows by member email, and excludes time rows', () => {
     const { state } = createFiltersState({
       activityRows: [
         createActivityRow({
           id: 'member-1',
           identity: { userId: 'user-1' },
-          timestamp: 3000,
+          timestamp: 4000,
           type: 'member',
         }),
         createActivityRow({
           id: 'member-2',
           identity: { userId: 'user-2' },
-          timestamp: 2000,
+          timestamp: 3000,
           type: 'member',
         }),
         createActivityRow({
           id: 'invite-1',
           identity: { userEmail: 'pat@example.com' },
-          timestamp: 1000,
+          timestamp: 2000,
           type: 'invite',
+        }),
+        createActivityRow({
+          id: 'time-1',
+          timestamp: 1000,
+          type: 'time',
         }),
       ],
       members: createMembers(),
@@ -567,7 +582,12 @@ describe('useAdminDashboardActivityFilters', () => {
     expect(rowIds(state.filteredRows.value)).toEqual(['member-2', 'invite-1']);
 
     state.updateFilters({ userId: null });
-    expect(rowIds(state.filteredRows.value)).toEqual(['member-1', 'member-2', 'invite-1']);
+    expect(rowIds(state.filteredRows.value)).toEqual([
+      'member-1',
+      'member-2',
+      'invite-1',
+      'time-1',
+    ]);
   });
 
   it('sorts rows by each sort mode', () => {
@@ -685,6 +705,45 @@ describe('useAdminDashboardActivityFilters', () => {
     expect(state.hasActiveFilters.value).toBe(true);
     state.updateFilters({ sort: 'newest' });
     expect(state.hasActiveFilters.value).toBe(false);
+  });
+
+  it('resets the user filter when the selected user leaves the users list on a workspace switch', async () => {
+    const { members, state } = createFiltersState({ members: createMembers() });
+
+    state.updateFilters({ userId: 'user-1' });
+    expect(state.filters.userId).toBe('user-1');
+
+    // Switching to a PM workspace stops loading member data.
+    members.value = undefined;
+
+    await nextTick();
+
+    expect(state.filters.userId).toBe(null);
+
+    state.updateFilters({ userId: 'user-2' });
+    members.value = [createMember('member-2', 'user-2', null, 'pat@example.com')];
+
+    await nextTick();
+
+    expect(state.filters.userId).toBe('user-2');
+  });
+
+  it('resets the project filter when the selected project leaves the refreshed project list', async () => {
+    const { projects, state } = createFiltersState();
+
+    state.updateFilters({ projectId: 'project-1' });
+    projects.value = [createProject('project-3', 'New Workspace Project')];
+
+    await nextTick();
+
+    expect(state.filters.projectId).toBe(null);
+
+    state.updateFilters({ projectId: 'project-2' });
+    projects.value = [createProject('project-2', 'Billing API')];
+
+    await nextTick();
+
+    expect(state.filters.projectId).toBe('project-2');
   });
 
   it('returns empty user options when member data is unavailable', () => {

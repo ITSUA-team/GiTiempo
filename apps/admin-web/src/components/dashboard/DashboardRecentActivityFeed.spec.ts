@@ -285,7 +285,7 @@ function mountFilteredFeed({
         projects: projectRef,
       });
       const activityState = useAdminDashboardActivity({
-        filteredActivityRows: filterState.filteredRows,
+        filteredRows: filterState.filteredRows,
       });
 
       return {
@@ -336,6 +336,11 @@ function findButton(wrapper: ReturnType<typeof mount>, text: string) {
 
 function findSearchInput(wrapper: ReturnType<typeof mount>) {
   return wrapper.find('input[aria-label="Search activity"]');
+}
+
+interface MultiSelectPt {
+  label?: { class?: string };
+  root?: { class?: string };
 }
 
 describe('DashboardRecentActivityFeed', () => {
@@ -399,9 +404,72 @@ describe('DashboardRecentActivityFeed', () => {
 
     const searchField = wrapper.findComponent(IconField);
     expect(searchField.classes()).toContain('flex-1');
-    expect(searchField.classes()).toContain('min-w-0');
+    expect(searchField.classes()).toContain('min-w-[150px]');
 
     expect(wrapper.text()).not.toContain('Clear filters');
+  });
+
+  it('keeps every selected type chip visible and removable on desktop', () => {
+    const wrapper = mountActivityFeed(
+      createFeedProps({
+        filters: {
+          dateRange: 'any',
+          projectId: null,
+          search: '',
+          sort: 'newest',
+          types: ['invite', 'member', 'project', 'time'],
+          userId: null,
+        },
+      }),
+    );
+
+    expect(wrapper.find('[aria-label="Filter activity by type"]').exists()).toBe(true);
+
+    const chips = wrapper.findAll('.p-multiselect-chip-item');
+    expect(chips).toHaveLength(4);
+    expect(chips.map((chip) => chip.text())).toEqual([
+      'Invite',
+      'Member',
+      'Project',
+      'Time',
+    ]);
+
+    expect(wrapper.findAll('.p-chip-remove-icon')).toHaveLength(4);
+
+    const multiSelectPt = wrapper
+      .findComponent(MultiSelect)
+      .props('pt') as MultiSelectPt;
+    expect(multiSelectPt.root?.class).toContain('min-h-[38px]');
+    expect(multiSelectPt.root?.class).toContain('overflow-hidden');
+    expect(multiSelectPt.label?.class).toContain('flex-wrap');
+  });
+
+  it('reserves a usable search width by letting fixed-width filter controls wrap', () => {
+    const wrapper = mountActivityFeed(createFeedProps({ hasActiveFilters: true }));
+
+    const searchField = wrapper.findComponent(IconField);
+    const filterRow = searchField.element.parentElement as HTMLElement;
+
+    expect(filterRow.classList.contains('flex-wrap')).toBe(true);
+
+    const fixedControls = Array.from(filterRow.children).filter((child) =>
+      (child as HTMLElement).classList.contains('w-[150px]'),
+    );
+    expect(fixedControls).toHaveLength(5);
+    expect(
+      fixedControls.every((control) => control.classList.contains('shrink-0')),
+    ).toBe(true);
+
+    expect(filterRow.textContent).toContain('Clear filters');
+  });
+
+  it('exposes the desktop result count as a polite live region', () => {
+    const wrapper = mountActivityFeed();
+
+    const statusRegion = wrapper.find('[role="status"]');
+
+    expect(statusRegion.exists()).toBe(true);
+    expect(statusRegion.text()).toContain('5 of 5 activities');
   });
 
   it('emits filter updates from every control including cleared values', async () => {

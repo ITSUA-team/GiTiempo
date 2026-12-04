@@ -1,22 +1,21 @@
-import { computed, reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import type { Ref } from 'vue';
 import type {
   ProjectListResponse,
   WorkspaceMemberListResponse,
-  WorkspaceMemberResponse,
 } from '@gitiempo/shared';
 import {
   ADMIN_DASHBOARD_ACTIVITY_DATE_RANGE_PRESETS,
   ADMIN_DASHBOARD_ACTIVITY_SORT_OPTIONS,
+  ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS,
 } from '@/constants/admin-dashboard';
 import type {
   AdminDashboardActivityDateRangePreset,
   AdminDashboardActivitySortMode,
-} from '@/constants/admin-dashboard';
-import type {
-  AdminDashboardActivityRow,
   AdminDashboardActivityType,
-} from '@/lib/admin-dashboard-view-model';
+} from '@/constants/admin-dashboard';
+import type { AdminDashboardActivityRow } from '@/lib/admin-dashboard-view-model';
+import { getMemberDisplayName } from '@/lib/member-management';
 
 const DAY_MS = 86_400_000;
 
@@ -51,12 +50,11 @@ interface UseAdminDashboardActivityFiltersOptions {
   projects: Ref<ProjectListResponse>;
 }
 
-const typeOptions: AdminDashboardActivityFilterOption<AdminDashboardActivityType>[] = [
-  { label: 'Invite', value: 'invite' },
-  { label: 'Member', value: 'member' },
-  { label: 'Project', value: 'project' },
-  { label: 'Time', value: 'time' },
-];
+const typeOptions: AdminDashboardActivityFilterOption<AdminDashboardActivityType>[] =
+  Object.entries(ADMIN_DASHBOARD_ACTIVITY_TYPE_LABELS).map(([value, label]) => ({
+    value: value as AdminDashboardActivityType,
+    label,
+  }));
 
 function createDefaultFilters(): AdminDashboardActivityFilters {
   return {
@@ -87,8 +85,14 @@ function getDateRangeStartTimestamp(
   }
 }
 
-function getMemberDisplayName(member: WorkspaceMemberResponse): string {
-  return member.displayName?.trim() || member.email;
+function hasStaleSelection(
+  selectedValue: string | null,
+  options: AdminDashboardActivityFilterOption[],
+): boolean {
+  return (
+    selectedValue !== null &&
+    !options.some((option) => option.value === selectedValue)
+  );
 }
 
 export function matchesType(
@@ -248,6 +252,20 @@ export function useAdminDashboardActivityFilters({
       }))
       .sort((a, b) => a.label.localeCompare(b.label)),
   );
+
+  // Workspace switches replace member/project data; selections pointing at the
+  // previous workspace must not keep filtering the new workspace's feed.
+  watch(projectOptions, (options) => {
+    if (hasStaleSelection(filters.projectId, options)) {
+      filters.projectId = null;
+    }
+  });
+
+  watch(userOptions, (options) => {
+    if (hasStaleSelection(filters.userId, options)) {
+      filters.userId = null;
+    }
+  });
 
   return {
     clearFilters,

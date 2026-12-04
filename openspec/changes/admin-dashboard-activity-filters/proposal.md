@@ -10,7 +10,7 @@ The Admin Dashboard "Recent Activity" card only offers a binary "View all activi
   - **Type filter** (MultiSelect, chips): Invite, Member, Project, Time — filter by activity type
   - **Date range filter** (Select, presets): Any time, Today, Last 7 days, Last 30 days, This month — filter by activity timestamp
   - **Project filter** (Select with clear): filter rows associated with a specific project — populated from already-fetched project list
-  - **User filter** (Select with clear): filter rows associated with a specific user — populated from already-fetched members and time-report users
+  - **User filter** (Select with clear): filter rows associated with a specific user — populated from already-fetched members (time rows are excluded from the user filter because the grouped report carries no per-user identity)
   - **Text search** (InputText): free-text search within activity descriptions
 - Add a **sort control** (Select): Newest first (default), Oldest first, By type (grouped)
 - Enrich the client-side activity row view model with optional structured fields (`projectId`, `projectName`, `userId`, `userDisplayName`, `userEmail`) so project and user filters can match rows without parsing free-text

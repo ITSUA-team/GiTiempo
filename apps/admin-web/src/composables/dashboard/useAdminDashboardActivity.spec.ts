@@ -19,19 +19,19 @@ function createActivityRow(index: number): AdminDashboardActivityRow {
 }
 
 function mountActivity(rows = Array.from({ length: 6 }, (_, index) => createActivityRow(index))) {
-  const filteredActivityRows = shallowRef(rows);
+  const filteredRows = shallowRef(rows);
   let activity!: ReturnType<typeof useAdminDashboardActivity>;
 
   mount(
     defineComponent({
       setup() {
-        activity = useAdminDashboardActivity({ filteredActivityRows });
+        activity = useAdminDashboardActivity({ filteredRows });
         return () => null;
       },
     }),
   );
 
-  return { activity, filteredActivityRows };
+  return { activity, filteredRows };
 }
 
 describe('useAdminDashboardActivity', () => {
@@ -54,10 +54,10 @@ describe('useAdminDashboardActivity', () => {
   });
 
   it('collapses expanded state when rows no longer exceed the preview limit', async () => {
-    const { activity, filteredActivityRows } = mountActivity();
+    const { activity, filteredRows } = mountActivity();
 
     activity.toggleActivityRows();
-    filteredActivityRows.value = filteredActivityRows.value.slice(0, 2);
+    filteredRows.value = filteredRows.value.slice(0, 2);
     await Promise.resolve();
 
     expect(activity.hasMoreActivity.value).toBe(false);

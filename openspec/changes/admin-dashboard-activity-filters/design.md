@@ -44,7 +44,7 @@ See `proposal.md` for motivation. The existing spec (`openspec/specs/admin-dashb
 
 **Decision:** Create a dedicated composable that manages filter state and produces filtered+sorted rows, following the `useMembersTableState` pattern.
 
-**Why:** Keeps filter logic out of the component template, makes it testable in isolation, and matches the established codebase pattern. The composable receives the full `AdminDashboardActivityRow[]` from `useAdminDashboardActivity` and returns `filteredRows`, `filters`, `updateFilters()`, `clearFilters()`, `hasActiveFilters`, `matchingCount`, `totalCount`, and filter option arrays (`typeOptions`, `dateRangeOptions`, `projectOptions`, `userOptions`).
+**Why:** Keeps filter logic out of the component template, makes it testable in isolation, and matches the established codebase pattern. The wiring is data → filters → activity preview: the composable receives the full `AdminDashboardActivityRow[]` plus the project and member option sources from `useAdminDashboardData`, and returns `filteredRows`, `filters`, `updateFilters()`, `clearFilters()`, `hasActiveFilters`, `matchingCount`, `totalCount`, and filter option arrays (`typeOptions`, `dateRangeOptions`, `sortOptions`, `projectOptions`, `userOptions`). Its `filteredRows` output feeds `useAdminDashboardActivity`, which manages the preview/expand toggle over the filtered set (see Decision 5).
 
 **Alternative considered:** Inline filter logic in `DashboardRecentActivityFeed.vue` — would bloat the component and diverge from the established pattern. Rejected.
 
@@ -59,7 +59,7 @@ See `proposal.md` for motivation. The existing spec (`openspec/specs/admin-dashb
 - Sort: PrimeVue `Select`, default "Newest first"
 - Clear filters: PrimeVue text `Button`, only visible when filters active
 
-**Why:** A dashboard card needs to stay compact. A single-row filter bar that wraps on narrow viewports keeps the card usable without converting to a full-page table. This matches the PrimeVue + Tailwind token approach used elsewhere in admin-web.
+**Why:** A dashboard card needs to stay compact. A flex-wrap filter bar that wraps when the combined control widths exceed the card keeps the card usable across tablet and desktop widths without converting to a full-page table. This matches the PrimeVue + Tailwind token approach used elsewhere in admin-web.
 
 **Alternative considered:** Convert to a DataTable with filter columns — the existing spec test explicitly asserts no DataTable/Column/Tag in the feed component, and the approved design uses a feed layout. Rejected.
 
@@ -95,7 +95,7 @@ See `proposal.md` for motivation. The existing spec (`openspec/specs/admin-dashb
 
 **Decision:** Use `useIsMobileViewport()` (from `packages/web-shared/src/viewport.ts`, matches at `max-width: 639px`) to branch between two filter bar layouts in `DashboardRecentActivityFeed.vue`:
 
-**Desktop (≥640px):** Single horizontal row — all controls inline, no per-control labels, search input fills remaining space via `flex-1`. This is the layout already in the .pen desktop frame.
+**Desktop (≥640px):** Horizontal `flex-wrap` row — all controls inline, no per-control labels. Each dropdown keeps a fixed 150px width (`shrink-0`), and the search input uses `flex-1` with a minimum width so it fills its line and stays usable when wrapped. When the combined control widths exceed the card (roughly 640–1100px viewports), controls wrap onto additional even-height 38px rows instead of squeezing the search input. This is the layout already in the .pen desktop frame at full width.
 
 **Mobile (<640px):** Vertical stack of labeled controls following the `MembersTable.vue` mobile pattern:
 1. Search — full-width, label "Search" above
@@ -108,7 +108,7 @@ Labels use `text-text-muted text-[12px] font-medium` matching `MembersTable.vue`
 
 **Why:** This is the established admin-web pattern — `MembersTable.vue`, `ProjectsTable.vue`, and `ReportsTable.vue` all use `useIsMobileViewport()` + labeled stacked `grid gap-3` controls. No drawers, no accordions, no collapse — filters are always visible on mobile. This avoids introducing a new responsive pattern and keeps the dashboard consistent with the rest of admin-web.
 
-**Alternative considered:** CSS-only `flex-wrap` on the desktop filter bar — rejected because (a) it produces uneven wrapping with controls at different heights, (b) it doesn't add labels which are needed on mobile for scannability, (c) the MultiSelect chips can overflow their wrapped row, and (d) it diverges from the established JS branch-swap pattern used everywhere else in admin-web.
+**Alternative considered:** Rigid single desktop row without wrapping — rejected after implementation review because it squeezes the search input toward unusable widths at tablet viewports. `flex-wrap` was adopted on the desktop bar to keep the search input usable at tablet widths; it is safe there because all desktop controls share the same 38px height and each dropdown keeps a fixed 150px width, so wrapped rows stay visually even. The branch-swap mobile layout remains necessary regardless: labels for scannability and full-width chip handling are mobile concerns that desktop wrapping does not address.
 
 **Alternative considered:** Container queries (Invoices pattern) — rejected because the Recent Activity card width is not the right anchor (it depends on the dashboard grid column which is always full-width on mobile and half-width on desktop). Viewport width is the correct signal.
 
@@ -145,6 +145,6 @@ No backend migration. All changes are in `apps/admin-web` client code and docs:
 
 **Rollback:** Revert the admin-web changes. No data or contract changes to undo.
 
-## Open Questions
+## Resolved Questions
 
-- Should the "By type" sort option also render visual type-group separators (sub-headers) in the feed, or just reorder rows silently? The spec says "grouped by activity type" — a subtle divider line between groups would improve scannability. This is a UI detail that can be decided during implementation.
+- Should the "By type" sort option also render visual type-group separators (sub-headers) in the feed, or just reorder rows silently? **Resolved:** reorder-only, no separators. The implementation reorders rows silently and keeps the existing per-row layout (indicator, activity text, relative time) without group sub-headers or divider lines between type groups; "grouped by activity type" is satisfied by the ordering itself.
