@@ -29,6 +29,7 @@ import {
   workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
+import { normalizeGitHubLogin } from '../src/github/github-repo-key';
 import { GithubAccountService } from '../src/github/services/github-account.service';
 import { GithubInstallationTokenProviderService } from '../src/github/services/github-installation-token-provider.service';
 import { bearer, login } from './helpers/auth';
@@ -697,6 +698,9 @@ describe('Organizations RBAC sweep (e2e)', () => {
   describe('External organization appears after the first extension tracking', () => {
     it('lists the freshly materialized owner organization as external without admin setup', async () => {
       const ownerRepo = `${trackingOwner}/${randomUUID().slice(0, 12)}`;
+      // Materialization stores the normalized (lowercase) login, so lookups
+      // and display-name assertions have to use the normalized form too.
+      const normalizedTrackingOwner = normalizeGitHubLogin(trackingOwner);
 
       const started = await http(
         'post',
@@ -717,7 +721,7 @@ describe('Organizations RBAC sweep (e2e)', () => {
         .where(
           and(
             eq(workspaceOrganizations.workspaceId, workspaceId),
-            eq(workspaceOrganizations.normalizedLogin, trackingOwner),
+            eq(workspaceOrganizations.normalizedLogin, normalizedTrackingOwner),
           ),
         )
         .limit(1);
@@ -728,8 +732,8 @@ describe('Organizations RBAC sweep (e2e)', () => {
 
       const { body } = await listOrganizations(adminToken);
       expect(body.data.find((org) => org.id === entityRow!.id)).toMatchObject({
-        displayName: trackingOwner,
-        canonicalLogin: trackingOwner,
+        displayName: normalizedTrackingOwner,
+        canonicalLogin: normalizedTrackingOwner,
         classification: 'external',
         isArchived: false,
         projectCount: 1,

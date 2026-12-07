@@ -282,6 +282,10 @@ describe('Organizations lifecycle (e2e)', () => {
 
     if (taskIds.length > 0) {
       await db.delete(timeEntries).where(inArray(timeEntries.taskId, taskIds));
+      // Tasks must go too: a partially failed delete flow (for instance, the
+      // cascade organization kept after a failed DELETE test) would otherwise
+      // make the projects delete below fail on the tasks project FK.
+      await db.delete(tasks).where(inArray(tasks.id, taskIds));
     }
     if (projectIds.length > 0) {
       await db
@@ -761,12 +765,15 @@ describe('Organizations lifecycle (e2e)', () => {
         throw new Error('Failed to create pre-archived task');
       preArchivedTaskId = preArchivedTask.id;
 
+      // memberUserId already has a running timer on the cascade task and
+      // only one running timer per user is allowed, so this concurrent
+      // running entry has to belong to another user.
       const [preArchivedEntry] = await db
         .insert(timeEntries)
         .values({
           workspaceId,
           taskId: preArchivedTaskId,
-          userId: memberUserId,
+          userId: adminUserId,
           startedAt: new Date(Date.now() - 20_000),
           endedAt: null,
           durationSeconds: null,
