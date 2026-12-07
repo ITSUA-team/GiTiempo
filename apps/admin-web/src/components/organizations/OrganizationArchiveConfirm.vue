@@ -31,7 +31,9 @@ const impactParts = computed(() => {
   // count always renders; "0 tasks" / "0 time entries" would be noise.
   return [
     organizationCountLabel(
-      props.impact?.projects ?? props.organization?.projectCount ?? null,
+      // Falls back to the active count to match the impact semantic (the view
+      // passes `activeProjectCount`), never the total `projectCount`.
+      props.impact?.projects ?? props.organization?.activeProjectCount ?? null,
       'project',
       'projects',
     ),

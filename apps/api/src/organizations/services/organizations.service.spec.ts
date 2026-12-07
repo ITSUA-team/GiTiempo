@@ -982,6 +982,11 @@ describe('OrganizationsService', () => {
         projects,
         workspaceOrganizations,
       ]);
+      const projectSelectWhere = collectSqlText(
+        lastChain(tx, projects, 'select').where.mock.calls[0][0],
+      );
+      expect(projectSelectWhere).toContain('org-1');
+      expect(projectSelectWhere).toContain('workspace-1');
       const entryLockChain = firstChain(tx, timeEntries, 'select');
       expect(entryLockChain.for).toHaveBeenCalledWith('update');
       expect(entryLockChain.orderBy).toHaveBeenCalledWith(timeEntries.id);

@@ -530,6 +530,40 @@ describe('ProjectsService', () => {
     expect(result.isActive).toBe(true);
   });
 
+  it('locks the project row before deciding whether an update reactivates', async () => {
+    const limit = vi.fn().mockResolvedValue([projectRow]);
+    const forUpdate = vi.fn().mockReturnValue({ limit });
+    const where = vi.fn().mockReturnValue({ for: forUpdate });
+    const from = vi.fn().mockReturnValue({ where });
+    const returning = vi.fn().mockResolvedValue([{ ...projectRow }]);
+    const updateWhere = vi.fn().mockReturnValue({ returning });
+    const set = vi.fn().mockReturnValue({ where: updateWhere });
+    const update = vi.fn().mockReturnValue({ set });
+    const tx = {
+      execute: vi.fn(),
+      select: vi.fn().mockReturnValue({ from }),
+      update,
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+    Object.defineProperty(service, 'findProjectResponseInWorkspace', {
+      value: vi.fn().mockResolvedValue(projectResponseRow),
+    });
+
+    const result = await service.updateProject(adminUser, projectRow.id, {
+      isActive: true,
+    });
+
+    expect(forUpdate).toHaveBeenCalledWith('update');
+    expect(set).toHaveBeenCalledWith(
+      expect.objectContaining({ isActive: true }),
+    );
+    expect(result.isActive).toBe(true);
+  });
+
   it('auto-assigns a PM to a project created by that PM', async () => {
     const assignmentValues = vi.fn().mockResolvedValue(undefined);
     const tx = {

@@ -137,6 +137,9 @@ export function useAdminProjectsData({
       // Every failed fetch is retryable inline: a refresh failure must not fall
       // back to silently stale rows, and a failed selection switch must not
       // leave the previous context's rows committed under the new heading.
+      // `members` is intentionally left intact: listMembers() is workspace-
+      // scoped rather than organization-scoped, so a failed org switch cannot
+      // have made it stale.
       loadError.value = message;
       if (selection !== dataOrganizationId.value) {
         projects.value = [];

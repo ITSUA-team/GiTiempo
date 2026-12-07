@@ -35,6 +35,8 @@ function handleVisibleChange(nextVisible: boolean): void {
 // PrimeVue Dialog prefers a footer [autofocus] target when one exists. This
 // proxy receives that initial focus and forwards it to the first footer
 // action (Cancel), matching the shared destructive-confirmation convention.
+// Contract: the first footer action must be the safe (Cancel) action for the
+// focus proxy to work.
 function focusCancelAction(event: FocusEvent): void {
   const footerActions = (event.currentTarget as HTMLElement).parentElement;
 

@@ -140,14 +140,11 @@ export class GithubTaskMaterializationService {
       githubRepo,
     );
 
-    const parts = parseGitHubRepoKey(githubRepo);
-    const organizationId = parts
-      ? await this.resolveOwnerOrganizationId(
-          executor,
-          user.workspaceId,
-          parts.owner,
-        )
-      : null;
+    const organizationId = await this.resolveRepoOwnerOrganizationId(
+      executor,
+      user.workspaceId,
+      githubRepo,
+    );
 
     const project = (
       await executor
@@ -487,7 +484,7 @@ export class GithubTaskMaterializationService {
       .values({
         workspaceId,
         classification: 'external',
-        normalizedLogin: owner,
+        normalizedLogin,
       })
       // The unique index guarding this insert is keyed on
       // lower(normalized_login), an expression a column-list conflict target
@@ -516,6 +513,18 @@ export class GithubTaskMaterializationService {
     return winner.isArchived ? null : winner.id;
   }
 
+  /** Resolves a repo key's owner; keys that do not parse stay organization-less. */
+  async resolveRepoOwnerOrganizationId(
+    executor: QueryExecutor,
+    workspaceId: string,
+    githubRepo: string | null,
+  ): Promise<string | null> {
+    const parts = githubRepo ? parseGitHubRepoKey(githubRepo) : null;
+    return parts
+      ? this.resolveOwnerOrganizationId(executor, workspaceId, parts.owner)
+      : null;
+  }
+
   private async createExternalProjectForRepo(
     executor: QueryExecutor,
     workspaceId: string,
@@ -526,14 +535,11 @@ export class GithubTaskMaterializationService {
       workspaceId,
       githubRepo,
     );
-    const parts = parseGitHubRepoKey(githubRepo);
-    const organizationId = parts
-      ? await this.resolveOwnerOrganizationId(
-          executor,
-          workspaceId,
-          parts.owner,
-        )
-      : null;
+    const organizationId = await this.resolveRepoOwnerOrganizationId(
+      executor,
+      workspaceId,
+      githubRepo,
+    );
     const [project] = await executor
       .insert(projects)
       .values({

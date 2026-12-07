@@ -409,4 +409,64 @@ describe('Project organization association (e2e)', () => {
       .send({ name: `Invalid Org ${randomUUID()}`, organizationId: 'none' });
     expect(res.status).toBe(400);
   });
+
+  it('rejects a project creation naming an archived organization and creates nothing', async () => {
+    const [archivedOrg] = await db
+      .insert(workspaceOrganizations)
+      .values({
+        workspaceId,
+        classification: 'external',
+        normalizedLogin: `archived-org-${randomUUID().slice(0, 8)}`,
+        isArchived: true,
+      })
+      .returning();
+
+    const res = await request(app.getHttpServer())
+      .post('/projects')
+      .set('Authorization', bearer(adminToken))
+      .send({
+        name: `Archived Org Project ${randomUUID()}`,
+        organizationId: archivedOrg!.id,
+      });
+    expect(res.status).toBe(409);
+
+    const created = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.organizationId, archivedOrg!.id));
+    expect(created).toHaveLength(0);
+  });
+
+  it('rejects reactivating a project under an archived organization and keeps it inactive', async () => {
+    const [archivedOrg] = await db
+      .insert(workspaceOrganizations)
+      .values({
+        workspaceId,
+        classification: 'manual',
+        displayNameOverride: 'Archived Reactivation Org',
+        isArchived: true,
+      })
+      .returning();
+    const [archivedProject] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        organizationId: archivedOrg!.id,
+        name: `Archived Org Project ${randomUUID()}`,
+        isActive: false,
+      })
+      .returning();
+
+    const res = await request(app.getHttpServer())
+      .patch(`/projects/${archivedProject!.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ isActive: true });
+    expect(res.status).toBe(409);
+
+    const [row] = await db
+      .select({ isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, archivedProject!.id));
+    expect(row?.isActive).toBe(false);
+  });
 });

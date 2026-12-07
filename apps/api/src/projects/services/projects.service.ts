@@ -416,10 +416,16 @@ export class ProjectsService {
     input: UpdateProjectInput,
   ): Promise<ProjectResponse> {
     const row = await this.db.transaction(async (tx) => {
+      // FOR UPDATE pins the read against a concurrent archiveOrganization: the
+      // archive either commits first (the fresh isActive=false routes into the
+      // reactivation guard below) or waits behind this transaction, so the
+      // unconditional UPDATE below can no longer revive a project while its
+      // organization is being archived.
       const { project, role } = await this.requireProjectForUpdate(
         user,
         projectId,
         tx,
+        true,
       );
       if (role === 'pm' && input.isActive !== undefined) {
         throw new ForbiddenException(
@@ -831,6 +837,7 @@ export class ProjectsService {
     user: AuthUser,
     projectId: string,
     db: Pick<DrizzleDB, 'select'> = this.db,
+    lockProjectRow = false,
   ): Promise<{ project: ProjectRow; role: 'admin' | 'pm' }> {
     const membership = await this.members.requireRole(
       user.sub,
@@ -843,6 +850,7 @@ export class ProjectsService {
           user.workspaceId,
           projectId,
           db,
+          lockProjectRow,
         ),
         role: 'admin',
       };
@@ -858,8 +866,14 @@ export class ProjectsService {
     workspaceId: string,
     projectId: string,
     db: Pick<DrizzleDB, 'select'> = this.db,
+    lockForUpdate = false,
   ): Promise<ProjectRow> {
-    const row = await this.findProjectInWorkspace(workspaceId, projectId, db);
+    const row = await this.findProjectInWorkspace(
+      workspaceId,
+      projectId,
+      db,
+      lockForUpdate,
+    );
     if (!row) throw new NotFoundException('Project not found');
     return row;
   }
@@ -913,14 +927,19 @@ export class ProjectsService {
     workspaceId: string,
     projectId: string,
     db: Pick<DrizzleDB, 'select'>,
+    lockForUpdate = false,
   ): Promise<ProjectRow | null> {
-    const [row] = await db
+    const query = db
       .select(projectRowSelection)
       .from(projects)
       .where(
         and(eq(projects.id, projectId), eq(projects.workspaceId, workspaceId)),
-      )
-      .limit(1);
+      );
+    if (!lockForUpdate) {
+      const [row] = await query.limit(1);
+      return row ?? null;
+    }
+    const [row] = await query.for('update').limit(1);
     return row ?? null;
   }
 

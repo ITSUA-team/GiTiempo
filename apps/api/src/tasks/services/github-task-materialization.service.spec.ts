@@ -339,7 +339,7 @@ describe('GithubTaskMaterializationService', () => {
     expect(orgInsertValues[0]).toMatchObject({
       workspaceId: 'workspace-1',
       classification: 'external',
-      normalizedLogin: 'ITSUA-team',
+      normalizedLogin: 'itsua-team',
     });
   });
 
@@ -628,9 +628,51 @@ describe('GithubTaskMaterializationService', () => {
     expect(orgInsertValues[0]).toMatchObject({
       workspaceId: 'workspace-1',
       classification: 'external',
-      normalizedLogin: 'OctoOrg',
+      normalizedLogin: 'octoorg',
     });
     expect(projectInsertValues[0]).toMatchObject({ organizationId: 'org-1' });
+  });
+
+  it('skips an archived owner entity and leaves the new project organization-less', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [{ id: 'org-1', isArchived: true }],
+        orgInsertResult: [{ id: 'org-1' }],
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    expect(orgInsertValues).toHaveLength(0);
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: null });
   });
 
   it('reuses the owner organization resolved through the connected canonical login', async () => {
@@ -722,7 +764,7 @@ describe('GithubTaskMaterializationService', () => {
     );
 
     expect(orgInsertValues).toHaveLength(1);
-    expect(orgInsertValues[0]).toMatchObject({ normalizedLogin: 'CasE-Org' });
+    expect(orgInsertValues[0]).toMatchObject({ normalizedLogin: 'case-org' });
     expect(projectInsertValues[0]).toMatchObject({
       organizationId: 'org-winner',
     });

@@ -71,6 +71,17 @@ type OrganizationAggregateRow = {
   runningTimeEntryCount: number;
 };
 
+// All projects of the organization (archived included, workspace-scoped) —
+// the same scope the archive cascade applies. Shared by both correlated
+// counts below so their predicates stay structurally identical instead of
+// only comment-claimed.
+const organizationProjectsSubselect = sql`
+  select ${projects.id}
+  from ${projects}
+  where ${projects.organizationId} = ${workspaceOrganizations.id}
+    and ${projects.workspaceId} = ${workspaceOrganizations.workspaceId}
+`;
+
 const organizationAggregateSelection = {
   id: workspaceOrganizations.id,
   classification: workspaceOrganizations.classification,
@@ -83,20 +94,16 @@ const organizationAggregateSelection = {
   projectCount: sql<number>`count(${projects.id})::int`,
   activeProjectCount: sql<number>`count(${projects.id}) filter (where ${projects.isActive})::int`,
   // Correlated counts kept out of the projects join so the existing
-  // count/groupBy/having aggregation over projects stays row-exact. They use
-  // the same predicates as the archive cascade: all projects of the
-  // organization (archived ones included) and only active tasks.
+  // count/groupBy/having aggregation over projects stays row-exact. Both
+  // count through the shared organizationProjectsSubselect above: all
+  // projects of the organization (archived ones included) and only active
+  // tasks / running entries.
   activeTaskCount: sql<number>`(
     select count(*)::int
     from ${tasks}
     where ${tasks.workspaceId} = ${workspaceOrganizations.workspaceId}
       and ${tasks.isActive}
-      and ${tasks.projectId} in (
-        select ${projects.id}
-        from ${projects}
-        where ${projects.organizationId} = ${workspaceOrganizations.id}
-          and ${projects.workspaceId} = ${workspaceOrganizations.workspaceId}
-      )
+      and ${tasks.projectId} in (${organizationProjectsSubselect})
   )`,
   runningTimeEntryCount: sql<number>`(
     select count(*)::int
@@ -108,12 +115,7 @@ const organizationAggregateSelection = {
         from ${tasks}
         where ${tasks.id} = ${timeEntries.taskId}
           and ${tasks.workspaceId} = ${workspaceOrganizations.workspaceId}
-          and ${tasks.projectId} in (
-            select ${projects.id}
-            from ${projects}
-            where ${projects.organizationId} = ${workspaceOrganizations.id}
-              and ${projects.workspaceId} = ${workspaceOrganizations.workspaceId}
-          )
+          and ${tasks.projectId} in (${organizationProjectsSubselect})
       )
   )`,
 };
@@ -467,7 +469,12 @@ export class OrganizationsService {
       const projectRows = await tx
         .select({ id: projects.id })
         .from(projects)
-        .where(eq(projects.organizationId, organization.id));
+        .where(
+          and(
+            eq(projects.organizationId, organization.id),
+            eq(projects.workspaceId, workspaceId),
+          ),
+        );
       const projectIds = projectRows.map((row) => row.id);
 
       let deletedTimeEntries = 0;
@@ -953,17 +960,20 @@ export class OrganizationsService {
       return;
     }
 
-    await tx
-      .delete(workspaceGitHubInstallations)
-      .where(
-        and(
-          eq(workspaceGitHubInstallations.workspaceId, workspaceId),
-          eq(
-            workspaceGitHubInstallations.normalizedOrganizationLogin,
-            normalizeGitHubLogin(organization.normalizedLogin),
-          ),
+    await tx.delete(workspaceGitHubInstallations).where(
+      and(
+        eq(workspaceGitHubInstallations.workspaceId, workspaceId),
+        eq(
+          workspaceGitHubInstallations.normalizedOrganizationLogin,
+          // normalized_login can hold mixed-case values from older inserts,
+          // so the lookup normalizes defensively; the installations column
+          // is always normalized. workspace_github_organizations below
+          // compares SQL-side instead because that table's login column
+          // also predates normalization.
+          normalizeGitHubLogin(organization.normalizedLogin),
         ),
-      );
+      ),
+    );
 
     await tx
       .delete(workspaceGitHubOrganizations)

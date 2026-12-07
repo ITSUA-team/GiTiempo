@@ -58,12 +58,12 @@ const props = withDefaults(
     memberFilterOptions: ProjectsTableFilterOption[];
     page?: number;
     rows: ProjectsTableRow[];
-    rowsPerPage?: number;
+    rowsPerPage: number;
     sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
     title: string;
     visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
   }>(),
-  { page: 1, rowsPerPage: 20 },
+  { page: 1 },
 );
 
 // The full filtered list stays on `rows` (it also drives the name-filter

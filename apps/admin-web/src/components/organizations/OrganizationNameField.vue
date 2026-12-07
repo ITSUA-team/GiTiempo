@@ -14,12 +14,12 @@ const props = withDefaults(
 );
 
 const inputId = useId();
-const errorId = computed(() => `${inputId}-error`);
-const helperId = computed(() => `${inputId}-helper`);
+const errorId = `${inputId}-error`;
+const helperId = `${inputId}-helper`;
 const describedByIds = computed(() => {
   const ids = [
-    props.error ? errorId.value : null,
-    props.helperText ? helperId.value : null,
+    props.error ? errorId : null,
+    props.helperText ? helperId : null,
   ];
 
   return ids.filter(Boolean).join(' ') || undefined;

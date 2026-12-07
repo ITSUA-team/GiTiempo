@@ -129,47 +129,6 @@ interface OrganizationSelectEntry {
 	name: string;
 }
 
-const selectEntries = computed<OrganizationSelectEntry[]>(() => [
-	...presets.value.map((preset) => ({
-		...preset,
-		classification: null,
-		isArchived: false,
-		kind: 'preset' as const,
-	})),
-	...props.organizations.map((organization) => ({
-		classification: organization.classification,
-		count: organization.projectCount,
-		id: organization.id,
-		isArchived: organization.isArchived,
-		kind: 'organization' as const,
-		name: organization.displayName,
-	})),
-]);
-
-const activeEntry = computed<OrganizationSelectEntry>(() => {
-	const selection = props.selectedId;
-	const preset = presets.value.find((entry) => entry.id === selection);
-	if (preset) {
-		return {
-			...preset,
-			classification: null,
-			isArchived: false,
-			kind: 'preset' as const,
-		};
-	}
-
-	// The displayed value is resolved from the unfiltered list (or the parent's
-	// selected summary) so a search term can never swap it for another entry.
-	if (props.selectedOrganization && props.selectedOrganization.id === selection) {
-		return organizationSelectEntry(props.selectedOrganization);
-	}
-
-	return (
-		selectEntries.value.find((entry) => entry.id === selection) ??
-		selectEntries.value[0]!
-	);
-});
-
 function organizationSelectEntry(
 	organization: OrganizationSummary,
 ): OrganizationSelectEntry {
@@ -182,6 +141,33 @@ function organizationSelectEntry(
 		name: organization.displayName,
 	};
 }
+
+const selectEntries = computed<OrganizationSelectEntry[]>(() => [
+	...presets.value.map((preset) => ({
+		...preset,
+		classification: null,
+		isArchived: false,
+		kind: 'preset' as const,
+	})),
+	...props.organizations.map(organizationSelectEntry),
+]);
+
+const activeEntry = computed<OrganizationSelectEntry>(() => {
+	const selection = props.selectedId;
+
+	// The displayed value is resolved from the unfiltered list (or the parent's
+	// selected summary) so a search term can never swap it for another entry.
+	// Preset selections fall through to the leading `selectEntries` entries:
+	// preset ids (`null`/'ungrouped') can never match an organization uuid.
+	if (props.selectedOrganization && props.selectedOrganization.id === selection) {
+		return organizationSelectEntry(props.selectedOrganization);
+	}
+
+	return (
+		selectEntries.value.find((entry) => entry.id === selection) ??
+		selectEntries.value[0]!
+	);
+});
 
 function projectCountLabel(count: number): string {
 	return `${count} ${count === 1 ? 'project' : 'projects'}`;

@@ -74,13 +74,14 @@ describe('OrganizationArchiveConfirm', () => {
     );
   });
 
-  it('restates the cascade warning and the organization project count', async () => {
+  it('restates the cascade warning and the active project count fallback', async () => {
     const wrapper = await mountDialog();
 
     expect(wrapper.text()).toContain(
       'This will archive Acme Corp and all its projects, tasks, and time entries. Running timers will be stopped.',
     );
-    expect(wrapper.text()).toContain('4 projects');
+    expect(wrapper.text()).toContain('3 projects');
+    expect(wrapper.text()).not.toContain('4 projects');
   });
 
   it('shows the caller-supplied impacted counts when available', async () => {

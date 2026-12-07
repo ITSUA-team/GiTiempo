@@ -46,7 +46,7 @@ FROM "workspace_github_organizations" "wgo"
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
 INSERT INTO "workspace_organizations" ("workspace_id", "classification", "normalized_login", "created_at", "updated_at")
-SELECT DISTINCT
+SELECT
   "owner"."workspace_id",
   'external',
   "owner"."owner_login",
@@ -69,7 +69,10 @@ FROM (
     AND "per"."external_type" = 'project'
     AND COALESCE("per"."metadata" ->> 'githubProjectOwner', '') <> ''
 ) "owner"
-WHERE NOT EXISTS (
+-- Seed only well-formed GitHub owner logins: branch data can hold arbitrary
+-- strings, and corrupted values must not become organizations.
+WHERE "owner"."owner_login" ~ '^[a-z0-9][a-z0-9-]*$'
+  AND NOT EXISTS (
   SELECT 1
   FROM "workspace_organizations" "wo"
   WHERE "wo"."workspace_id" = "owner"."workspace_id"

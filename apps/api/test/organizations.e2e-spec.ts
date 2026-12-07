@@ -62,6 +62,9 @@ describe('Organizations lifecycle (e2e)', () => {
   let cascadeProjectId: string;
   let cascadeTaskId: string;
   let runningEntryId: string;
+  let preArchivedProjectId: string;
+  let preArchivedTaskId: string;
+  let preArchivedEntryId: string;
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -728,6 +731,51 @@ describe('Organizations lifecycle (e2e)', () => {
         .returning();
       if (!entry) throw new Error('Failed to create running entry');
       runningEntryId = entry.id;
+
+      // A project that was already archived before the cascade still holds
+      // active work: the org archive has to cover its projects too, not just
+      // the active ones, and stop its timers as well.
+      const [preArchivedProject] = await db
+        .insert(projects)
+        .values({
+          workspaceId,
+          organizationId: cascadeOrgId,
+          name: `Cascade Pre-Archived Project ${randomUUID()}`,
+          isActive: false,
+        })
+        .returning();
+      if (!preArchivedProject)
+        throw new Error('Failed to create pre-archived project');
+      preArchivedProjectId = preArchivedProject.id;
+
+      const [preArchivedTask] = await db
+        .insert(tasks)
+        .values({
+          workspaceId,
+          projectId: preArchivedProjectId,
+          title: `Cascade Pre-Archived Task ${randomUUID()}`,
+          isActive: true,
+        })
+        .returning();
+      if (!preArchivedTask)
+        throw new Error('Failed to create pre-archived task');
+      preArchivedTaskId = preArchivedTask.id;
+
+      const [preArchivedEntry] = await db
+        .insert(timeEntries)
+        .values({
+          workspaceId,
+          taskId: preArchivedTaskId,
+          userId: memberUserId,
+          startedAt: new Date(Date.now() - 20_000),
+          endedAt: null,
+          durationSeconds: null,
+          source: 'web',
+        })
+        .returning();
+      if (!preArchivedEntry)
+        throw new Error('Failed to create pre-archived running entry');
+      preArchivedEntryId = preArchivedEntry.id;
     });
 
     it('cascades the archive and stops the running timer', async () => {
@@ -735,9 +783,11 @@ describe('Organizations lifecycle (e2e)', () => {
       expect(
         before.body.data.find((org) => org.id === cascadeOrgId),
       ).toMatchObject({
+        // The pre-archived project is not counted as active, but its active
+        // task and running timer are still part of the organization.
         activeProjectCount: 1,
-        activeTaskCount: 1,
-        runningTimeEntryCount: 1,
+        activeTaskCount: 2,
+        runningTimeEntryCount: 2,
       });
 
       const archivedAt = new Date();
@@ -750,14 +800,17 @@ describe('Organizations lifecycle (e2e)', () => {
         organization: {
           id: cascadeOrgId,
           isArchived: true,
-          projectCount: 1,
+          projectCount: 2,
           activeProjectCount: 0,
           activeTaskCount: 0,
           runningTimeEntryCount: 0,
         },
+        // Only one project makes an active→archived transition, while the
+        // task and timer archives cover both projects — the pre-archived
+        // project's active task and running entry included.
         affectedProjects: 1,
-        affectedTasks: 1,
-        stoppedRunningEntries: 1,
+        affectedTasks: 2,
+        stoppedRunningEntries: 2,
       });
 
       const org = await orgRow(cascadeOrgId);
@@ -792,6 +845,32 @@ describe('Organizations lifecycle (e2e)', () => {
       expect(entry!.endedAt!.getTime()).toBeLessThanOrEqual(
         new Date(archivedAt.getTime() + 5_000).getTime(),
       );
+
+      // The cascade reaches under the already-archived project: its task is
+      // now inactive and its timer is stopped too.
+      const [preArchivedProjectRow] = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, preArchivedProjectId))
+        .limit(1);
+      expect(preArchivedProjectRow).toMatchObject({ isActive: false });
+
+      const [preArchivedTaskRow] = await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, preArchivedTaskId))
+        .limit(1);
+      expect(preArchivedTaskRow).toMatchObject({ isActive: false });
+
+      const [preArchivedEntryRow] = await db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.id, preArchivedEntryId))
+        .limit(1);
+      expect(preArchivedEntryRow).not.toBeNull();
+      expect(preArchivedEntryRow!.endedAt).not.toBeNull();
+      expect(preArchivedEntryRow!.durationSeconds).not.toBeNull();
+      expect(preArchivedEntryRow!.durationSeconds!).toBeGreaterThanOrEqual(1);
     });
 
     it('re-archiving an already archived organization is a no-op', async () => {
@@ -947,9 +1026,9 @@ describe('Organizations lifecycle (e2e)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
-        deletedProjects: 1,
-        deletedTasks: 1,
-        deletedTimeEntries: 1,
+        deletedProjects: 2,
+        deletedTasks: 2,
+        deletedTimeEntries: 2,
       });
 
       expect(await orgRow(cascadeOrgId)).toBeNull();
@@ -971,6 +1050,24 @@ describe('Organizations lifecycle (e2e)', () => {
         .where(eq(timeEntries.id, runningEntryId))
         .limit(1);
       expect(entry).toBeUndefined();
+      const [preArchivedProjectRow] = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, preArchivedProjectId))
+        .limit(1);
+      expect(preArchivedProjectRow).toBeUndefined();
+      const [preArchivedTaskRow] = await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, preArchivedTaskId))
+        .limit(1);
+      expect(preArchivedTaskRow).toBeUndefined();
+      const [preArchivedEntryRow] = await db
+        .select()
+        .from(timeEntries)
+        .where(eq(timeEntries.id, preArchivedEntryId))
+        .limit(1);
+      expect(preArchivedEntryRow).toBeUndefined();
     });
 
     it('deletes the archived allowed organization with its policy row and installation', async () => {

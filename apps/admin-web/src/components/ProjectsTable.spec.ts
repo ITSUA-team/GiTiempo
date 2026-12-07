@@ -163,7 +163,7 @@ function mountProjectsTable(options: {
       memberFilterOptions,
       page: options.page,
       rows: options.rows ?? createRows(),
-      rowsPerPage: options.rowsPerPage,
+      rowsPerPage: options.rowsPerPage ?? 20,
       sourceFilterOptions,
       title: options.title ?? 'Projects Table',
       visibilityFilterOptions,
