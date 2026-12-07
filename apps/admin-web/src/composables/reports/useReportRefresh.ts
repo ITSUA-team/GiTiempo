@@ -10,9 +10,10 @@ interface UseReportRefreshOptions {
 }
 
 /**
- * Promotes the confirmed date range into the applied fetch filters when the
- * shared DateRangePicker emits. Emissions only happen on Confirm (draft
- * changes never reach the parent) and are deduped by the picker, so each
+ * Promotes the selected date range into the applied fetch filters when the
+ * shared DateRangePicker emits. Emissions happen immediately on selection
+ * (live-apply: preset click, completed calendar selection, typed parse —
+ * Confirm only closes the overlay) and are deduped by the picker, so each
  * emission applies directly and the TanStack Query key change triggers a
  * component-level refetch while previous rows stay visible.
  */

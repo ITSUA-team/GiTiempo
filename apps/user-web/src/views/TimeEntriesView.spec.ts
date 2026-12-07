@@ -438,9 +438,7 @@ async function mountView(
                 ].join("-"))
                 .join(" - ");
             },
-            hasValue(value: Date | (Date | null)[] | null | undefined): boolean {
-              return value instanceof Date || (Array.isArray(value) && value.some(Boolean));
-            },
+
           },
           template: `
             <div>
@@ -471,12 +469,7 @@ async function mountView(
                 type="button"
                 @click="$emit('update:modelValue', new Date(2026, 3, 1, 0, 0, 0, 0))"
               >Select start only</button>
-              <button
-                v-if="(showButtonBar === true || showButtonBar === '') && inputId === 'time-entries-date-range' && hasValue(modelValue)"
-                data-testid="date-range-filter-clear"
-                type="button"
-                @click="$emit('update:modelValue', null)"
-              >Clear</button>
+              <slot name="clearicon" />
               <slot
                 v-if="inputId === 'time-entries-date-range'"
                 name="buttonbar"
@@ -1716,11 +1709,9 @@ describe("TimeEntriesView", () => {
     await flushPromises();
     await wrapper.get('[data-testid="paginator-page-2"]').trigger("click");
     await flushPromises();
-    // The confirmable clear is draft-only, so the picker must reopen first:
-    // the applied range becomes the confirmable snapshot exactly on show.
-    await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
-    await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
-    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
+    // Live clear: the clear affordance emits the empty range immediately, so
+    // no reopen or Confirm is needed before the entries query refreshes.
+    await wrapper.get('[aria-label="Clear date range"]').trigger("click");
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({
@@ -1760,11 +1751,9 @@ describe("TimeEntriesView", () => {
     });
 
     await flushPromises();
-    // Same as the full-range clear: reopen so the applied single day becomes
-    // the snapshot, then confirm the empty draft.
-    await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
-    await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
-    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
+    // Live clear of the flushed single day: the clear affordance emits null
+    // immediately, so no reopen or Confirm is needed.
+    await wrapper.get('[aria-label="Clear date range"]').trigger("click");
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({

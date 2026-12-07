@@ -870,9 +870,10 @@ describe('ReportsTable', () => {
     });
 
     // Owns the date range exactly like ReportsView does and mirrors its
-    // refetch link (useReportRefresh): a picker emission applied through the
-    // Confirm button promotes the range into the fetch filters and triggers
-    // the next rows request.
+    // refetch link (useReportRefresh): a picker emission (live-apply: preset
+    // click or completed selection — Confirm only closes the overlay)
+    // promotes the range into the fetch filters and triggers the next rows
+    // request.
     // eslint-disable-next-line vue/one-component-per-file
     const ReportsTableRangeHost = defineComponent({
       name: 'ReportsTableRangeHost',
@@ -907,7 +908,7 @@ describe('ReportsTable', () => {
       `,
     });
 
-    it('applies a preset range to the report model and triggers the refresh', async () => {
+    it('applies a preset range to the report model immediately and Confirm only closes', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date(2026, 0, 14, 15, 30));
       const wrapper = mount(ReportsTableRangeHost, {
@@ -928,17 +929,19 @@ describe('ReportsTable', () => {
       const expectedRange = computeDateRangePeriod('this-month');
 
       await preset.trigger('click');
+      await nextTick();
       // The class is asserted on a freshly-queried node: applying the preset
-      // re-renders the preset bar. The preset marks the draft active
-      // immediately, but the report model only receives the range through the
-      // Confirm button.
+      // re-renders the preset bar. Live-apply pushes the complete range to
+      // the report model on the preset click itself.
       expect(wrapper.get('[data-testid="date-range-preset-this-month"]').classes()).toContain('text-brand');
-      expect(reportsTable.emitted('update:dateRange')).toBeUndefined();
-      expect(reportsTable.props('dateRange')).toBeNull();
+      expect(reportsTable.emitted('update:dateRange')).toHaveLength(1);
+      expect(reportsTable.props('dateRange')).toEqual(expectedRange);
 
       await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
       await nextTick();
 
+      // Confirm is a close button under live-apply: the model keeps the
+      // already-applied range and no extra emission or refresh happens.
       expect(reportsTable.emitted('update:dateRange')).toHaveLength(1);
       expect(reportsTable.props('dateRange')).toEqual(expectedRange);
       expect(wrapper.get('[data-testid="report-range-refresh-count"]').text()).toBe('1');

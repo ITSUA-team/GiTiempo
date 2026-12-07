@@ -870,7 +870,7 @@ describe('Time Entries', () => {
     wrapper.unmount();
   });
 
-  it('filters the list with quick-period presets and coalesces rapid switches', async () => {
+  it('applies quick-period presets immediately and Confirm only closes the overlay', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 3, 15, 15, 30));
     const { wrapper } = render();
@@ -880,30 +880,34 @@ describe('Time Entries', () => {
     wrapper.getComponent(DatePicker).vm.$emit('show');
     await flushPromises();
 
-    // A preset only sets the draft: Confirm applies it and closes the
-    // overlay, so the second session reopens through the field focus.
+    // Live-apply: the preset emits its complete range immediately; Confirm
+    // applies nothing further and only closes, so the second session reopens
+    // through the field focus.
     await wrapper.get('[data-testid="date-range-preset-last-week"]').trigger('click');
-    await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: new Date(2026, 3, 6).toISOString(), dateTo: new Date(2026, 3, 13).toISOString(),
     }));
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(2);
 
-    // Rapid preset switches never emit early: both drafts coalesce into the
-    // single emission that Confirm applies after the overlay reopens.
     await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
     await flushPromises();
     wrapper.getComponent(DatePicker).vm.$emit('show');
     await flushPromises();
+    // Every preset switch emits live: each selection refetches the list at
+    // page 1 without waiting for Confirm.
     await wrapper.get('[data-testid="date-range-preset-this-month"]').trigger('click');
     await flushPromises();
-    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.list).toHaveBeenCalledTimes(3);
     await wrapper.get('[data-testid="date-range-preset-last-month"]').trigger('click');
     await flushPromises();
-    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.list).toHaveBeenCalledTimes(4);
     await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
     await flushPromises();
-    expect(mocks.list).toHaveBeenCalledTimes(3);
+    // Confirm stays a close-only button after live selections.
+    expect(mocks.list).toHaveBeenCalledTimes(4);
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: new Date(2026, 2, 1).toISOString(), dateTo: new Date(2026, 3, 1).toISOString(),
     }));
