@@ -67,6 +67,8 @@ type OrganizationAggregateRow = {
   updatedAt: Date;
   projectCount: number;
   activeProjectCount: number;
+  activeTaskCount: number;
+  runningTimeEntryCount: number;
 };
 
 const organizationAggregateSelection = {
@@ -80,6 +82,40 @@ const organizationAggregateSelection = {
   updatedAt: workspaceOrganizations.updatedAt,
   projectCount: sql<number>`count(${projects.id})::int`,
   activeProjectCount: sql<number>`count(${projects.id}) filter (where ${projects.isActive})::int`,
+  // Correlated counts kept out of the projects join so the existing
+  // count/groupBy/having aggregation over projects stays row-exact. They use
+  // the same predicates as the archive cascade: all projects of the
+  // organization (archived ones included) and only active tasks.
+  activeTaskCount: sql<number>`(
+    select count(*)::int
+    from ${tasks}
+    where ${tasks.workspaceId} = ${workspaceOrganizations.workspaceId}
+      and ${tasks.isActive}
+      and ${tasks.projectId} in (
+        select ${projects.id}
+        from ${projects}
+        where ${projects.organizationId} = ${workspaceOrganizations.id}
+          and ${projects.workspaceId} = ${workspaceOrganizations.workspaceId}
+      )
+  )`,
+  runningTimeEntryCount: sql<number>`(
+    select count(*)::int
+    from ${timeEntries}
+    where ${timeEntries.workspaceId} = ${workspaceOrganizations.workspaceId}
+      and ${timeEntries.endedAt} is null
+      and exists (
+        select 1
+        from ${tasks}
+        where ${tasks.id} = ${timeEntries.taskId}
+          and ${tasks.workspaceId} = ${workspaceOrganizations.workspaceId}
+          and ${tasks.projectId} in (
+            select ${projects.id}
+            from ${projects}
+            where ${projects.organizationId} = ${workspaceOrganizations.id}
+              and ${projects.workspaceId} = ${workspaceOrganizations.workspaceId}
+          )
+      )
+  )`,
 };
 
 function organizationAggregateQuery(db: DrizzleDB, conditions: SQL) {
@@ -113,6 +149,8 @@ function toOrganizationSummary(
     isArchived: row.isArchived,
     projectCount: row.projectCount,
     activeProjectCount: row.activeProjectCount,
+    activeTaskCount: row.activeTaskCount,
+    runningTimeEntryCount: row.runningTimeEntryCount,
     avatarUrl: row.avatarUrl,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -336,27 +374,18 @@ export class OrganizationsService {
       let affectedTasks = 0;
       let stoppedRunningEntries = 0;
       if (projectIds.length > 0) {
-        // Runs before the projects flip so the active-project set is still
-        // visible to the subquery; only the tasks of active projects are
-        // archived, keeping both counters scoped to the same project set.
+        // Every project of the organization is covered, and the isActive
+        // filter is on tasks — so projects archived earlier still lose their
+        // active tasks, and the counter reports real active→archived
+        // transitions instead of touching already-inactive rows.
         const archivedTasks = await tx
           .update(tasks)
           .set({ isActive: false, updatedAt: now })
           .where(
             and(
               eq(tasks.workspaceId, workspaceId),
-              inArray(
-                tasks.projectId,
-                tx
-                  .select({ id: projects.id })
-                  .from(projects)
-                  .where(
-                    and(
-                      eq(projects.organizationId, organization.id),
-                      eq(projects.isActive, true),
-                    ),
-                  ),
-              ),
+              inArray(tasks.projectId, projectIds),
+              eq(tasks.isActive, true),
             ),
           );
         affectedTasks = archivedTasks.rowCount ?? 0;
@@ -446,6 +475,7 @@ export class OrganizationsService {
       let deletedProjects = 0;
 
       if (projectIds.length > 0) {
+        await this.lockEntriesForDeletion(tx, workspaceId, projectIds);
         await this.refuseWhenInvoiced(tx, workspaceId, projectIds);
 
         const removedEntries = await tx.delete(timeEntries).where(
@@ -832,6 +862,39 @@ export class OrganizationsService {
     }
   }
 
+  private async lockEntriesForDeletion(
+    tx: DbTransaction,
+    workspaceId: string,
+    projectIds: string[],
+  ): Promise<void> {
+    // Same lock shape as createInvoice (entries FOR UPDATE ordered by entry
+    // id): a racing invoice either attaches its entries before the cascade
+    // locks them — caught by the recheck below — or waits until this
+    // deletion has committed and can no longer touch the deleted rows.
+    await tx
+      .select({ id: timeEntries.id })
+      .from(timeEntries)
+      .where(
+        and(
+          eq(timeEntries.workspaceId, workspaceId),
+          inArray(
+            timeEntries.taskId,
+            tx
+              .select({ id: tasks.id })
+              .from(tasks)
+              .where(
+                and(
+                  eq(tasks.workspaceId, workspaceId),
+                  inArray(tasks.projectId, projectIds),
+                ),
+              ),
+          ),
+        ),
+      )
+      .orderBy(timeEntries.id)
+      .for('update');
+  }
+
   private async refuseWhenInvoiced(
     tx: DbTransaction,
     workspaceId: string,
@@ -897,7 +960,7 @@ export class OrganizationsService {
           eq(workspaceGitHubInstallations.workspaceId, workspaceId),
           eq(
             workspaceGitHubInstallations.normalizedOrganizationLogin,
-            organization.normalizedLogin,
+            normalizeGitHubLogin(organization.normalizedLogin),
           ),
         ),
       );

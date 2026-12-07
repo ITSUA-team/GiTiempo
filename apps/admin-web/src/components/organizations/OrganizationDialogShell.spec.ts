@@ -17,7 +17,7 @@ function mountClosedShell(overrides: Partial<ShellProps> = {}) {
     },
     global: {
       plugins: [[PrimeVue, giTiempoPrimeVueOptions]],
-      stubs: { Teleport: true },
+      stubs: { Teleport: true, transition: false },
     },
     slots: {
       default: { template: `<div data-testid="shell-body">Body content</div>` },
@@ -85,5 +85,67 @@ describe('OrganizationDialogShell', () => {
 
     expect(wrapper.find('.p-dialog-close-button').exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it('focuses the first footer action when the dialog opens', async () => {
+    const wrapper = mount(OrganizationDialogShell, {
+      props: {
+        errorTitle: 'Could not process this request.',
+        header: 'Stub dialog',
+        isOpen: false,
+      },
+      attachTo: document.body,
+      global: {
+        plugins: [[PrimeVue, giTiempoPrimeVueOptions]],
+        stubs: { Teleport: true, transition: false },
+      },
+      slots: {
+        default: { template: `<div data-testid="shell-body">Body content</div>` },
+        'footer-actions': {
+          template: `<button data-testid="shell-footer-action">Confirm</button>`,
+        },
+      },
+    });
+
+    try {
+      // PrimeVue Dialog only mounts its content when visibility transitions to
+      // true, and its initial-focus logic runs on the enter transition.
+      void wrapper.setProps({ isOpen: true });
+      await flushPromises();
+
+      await vi.waitFor(() => {
+        expect(document.activeElement).toBe(
+          wrapper.get('[data-testid="shell-footer-action"]').element,
+        );
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps the footer proxy as the initial-focus target when no footer action exists', async () => {
+    const wrapper = mount(OrganizationDialogShell, {
+      props: {
+        errorTitle: 'Could not process this request.',
+        header: 'Stub dialog',
+        isOpen: false,
+      },
+      attachTo: document.body,
+      global: {
+        plugins: [[PrimeVue, giTiempoPrimeVueOptions]],
+        stubs: { Teleport: true, transition: false },
+      },
+    });
+
+    try {
+      void wrapper.setProps({ isOpen: true });
+      await flushPromises();
+
+      await vi.waitFor(() => {
+        expect(document.activeElement?.closest('.p-dialog-footer')).not.toBeNull();
+      });
+    } finally {
+      wrapper.unmount();
+    }
   });
 });

@@ -41,6 +41,8 @@ interface OrganizationSummaryPayload {
   isArchived: boolean;
   projectCount: number;
   activeProjectCount: number;
+  activeTaskCount: number;
+  runningTimeEntryCount: number;
   avatarUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -456,6 +458,8 @@ describe('Organizations RBAC sweep (e2e)', () => {
         isArchived: true,
         projectCount: 0,
         activeProjectCount: 0,
+        activeTaskCount: 0,
+        runningTimeEntryCount: 0,
       });
       expect(payload.affectedProjects).toBe(0);
       expect(payload.affectedTasks).toBe(0);

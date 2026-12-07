@@ -3,7 +3,7 @@
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import type { ProjectListResponse, ProjectResponse } from '@gitiempo/shared';
-import { ManagementTableShell } from '@gitiempo/web-shared';
+import { ListPagination, ManagementTableShell } from '@gitiempo/web-shared';
 import {
   giTiempoPrimeVueOptions,
   giTiempoSelfAppendedAutoCompleteOverlayStyle,
@@ -146,7 +146,9 @@ function mountProjectsTable(options: {
   filters?: ProjectsTableFilters;
   isMobileViewport?: boolean;
   loading?: boolean;
+  page?: number;
   rows?: ProjectsTableRow[];
+  rowsPerPage?: number;
   slots?: Record<string, string>;
   title?: string;
 } = {}) {
@@ -159,7 +161,9 @@ function mountProjectsTable(options: {
       isMobileViewport: options.isMobileViewport ?? false,
       loading: options.loading ?? false,
       memberFilterOptions,
+      page: options.page,
       rows: options.rows ?? createRows(),
+      rowsPerPage: options.rowsPerPage,
       sourceFilterOptions,
       title: options.title ?? 'Projects Table',
       visibilityFilterOptions,
@@ -208,6 +212,55 @@ describe('ProjectsTable', () => {
     await archivedName.trigger('click');
 
     expect(wrapper.emitted('edit-project')).toEqual([[activeProject], [archivedProject]]);
+  });
+
+  it('renders only the requested page slice on desktop and reports the full filtered count', () => {
+    const wrapper = mountProjectsTable({ page: 2, rowsPerPage: 1 });
+
+    const shell = wrapper.getComponent(ManagementTableShell);
+    expect(shell.props('value')).toEqual([createRows()[1]!]);
+    expect(
+      wrapper.find('[data-testid="project-name-project-active"]').exists(),
+    ).toBe(false);
+
+    const pagination = wrapper.getComponent(ListPagination);
+    expect(pagination.props('currentPage')).toBe(2);
+    expect(pagination.props('rowsPerPage')).toBe(1);
+    expect(pagination.props('totalRecords')).toBe(2);
+    expect(pagination.props('alwaysShow')).toBe(true);
+  });
+
+  it('forwards pagination page changes to the parent', async () => {
+    const wrapper = mountProjectsTable({ page: 1, rowsPerPage: 1 });
+
+    const pageButtons = wrapper.findAll('[data-testid="page-button"]');
+    await pageButtons[1]!.trigger('click');
+
+    expect(wrapper.emitted('update:page')).toEqual([[2]]);
+  });
+
+  it('renders only the requested page slice on mobile cards', () => {
+    const wrapper = mountProjectsTable({
+      isMobileViewport: true,
+      page: 2,
+      rowsPerPage: 1,
+    });
+
+    const cards = wrapper.findAll('[data-testid="project-mobile-card"]');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.text()).toContain('Legacy Project');
+
+    const pagination = wrapper.getComponent(ListPagination);
+    expect(pagination.props('totalRecords')).toBe(2);
+    expect(pagination.props('alwaysShow')).toBe(false);
+  });
+
+  it('hides pagination when the filtered list is empty', () => {
+    const wrapper = mountProjectsTable({ rows: [] });
+
+    expect(
+      wrapper.find('[data-testid="projects-table-pagination"]').exists(),
+    ).toBe(false);
   });
 
   it('renders supplied readable duration labels without deriving decimal hours', () => {

@@ -22,6 +22,7 @@ function organizationSummary(
 ): OrganizationSummary {
   return {
     activeProjectCount: 3,
+    activeTaskCount: 0,
     avatarUrl: null,
     canonicalLogin: 'acme-corp',
     classification: 'external',
@@ -30,6 +31,7 @@ function organizationSummary(
     id: '22222222-2222-4222-8222-222222222222',
     isArchived: false,
     projectCount: 4,
+    runningTimeEntryCount: 0,
     updatedAt: '2026-05-01T10:00:00.000Z',
     ...overrides,
   };
@@ -117,6 +119,51 @@ describe('OrganizationConvertDialog', () => {
     expect(submit.attributes('disabled')).toBeDefined();
     await submit.trigger('click');
     expect(wrapper.emitted('convertToAllowed')).toBeUndefined();
+  });
+
+  it('shows the pending status state instead of the Settings link while the check runs', async () => {
+    const wrapper = await mountDialog({
+      githubConnected: false,
+      githubStatusLoading: true,
+    });
+    const submit = dialogButton(wrapper, SUBMIT_TESTID)!;
+
+    expect(wrapper.text()).toContain('Checking your GitHub connection…');
+    expect(
+      wrapper
+        .find('[data-testid="organization-convert-dialog-settings-link"]')
+        .exists(),
+    ).toBe(false);
+    expect(submit.attributes('disabled')).toBeDefined();
+    await submit.trigger('click');
+    expect(wrapper.emitted('convertToAllowed')).toBeUndefined();
+  });
+
+  it('offers a retry after a failed status read instead of the Settings link', async () => {
+    const wrapper = await mountDialog({
+      githubConnected: false,
+      githubStatusError: 'status check failed',
+    });
+
+    expect(
+      wrapper
+        .find('[data-testid="organization-convert-dialog-github-status-error"]')
+        .exists(),
+    ).toBe(true);
+    expect(wrapper.text()).toContain(
+      'Could not verify your GitHub connection: status check failed',
+    );
+    expect(
+      wrapper
+        .find('[data-testid="organization-convert-dialog-settings-link"]')
+        .exists(),
+    ).toBe(false);
+
+    await wrapper
+      .get('[data-testid="organization-convert-dialog-github-status-retry"]')
+      .trigger('click');
+
+    expect(wrapper.emitted('retryGithubStatus')).toHaveLength(1);
   });
 
   it('emits convertToAllowed for connected admins', async () => {

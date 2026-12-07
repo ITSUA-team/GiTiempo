@@ -322,4 +322,105 @@ describe('useAdminProjectsData', () => {
       'load-projects',
     );
   });
+
+  it('commits the organization context together with rows and stats', async () => {
+    const client = createClientMocks();
+    client.listMembers.mockResolvedValue(members);
+    client.listProjects.mockImplementation((query?: {
+      organizationId?: string;
+    }) =>
+      Promise.resolve(query?.organizationId ? organizationProjects : workspaceProjects),
+    );
+    client.getManagementSummary.mockImplementation((query?: {
+      organizationId?: string;
+    }) =>
+      Promise.resolve(
+        query?.organizationId ? organizationSummary : workspaceSummary,
+      ),
+    );
+
+    const organizationId = ref<string | null>(null);
+    const { data } = mountProjectsData({ client, organizationId });
+    startInitialLoad(data);
+    await flushPromises();
+
+    expect(data.dataOrganizationId.value).toBeNull();
+    expect(data.projects.value).toEqual(workspaceProjects);
+
+    organizationId.value = ORGANIZATION_ID;
+    await data.refreshProjects();
+    await flushPromises();
+
+    expect(data.dataOrganizationId.value).toBe(ORGANIZATION_ID);
+    expect(data.projects.value).toEqual(organizationProjects);
+    expect(data.summary.value).toEqual(organizationSummary);
+  });
+
+  it('clears the previous context rows and reports a retryable error when a selection-switch fetch fails', async () => {
+    const onError = vi.fn();
+    const client = createClientMocks();
+    stubSuccessfulDefaults(client);
+    const organizationId = ref<string | null>(null);
+    const { data } = mountProjectsData({ client, onError, organizationId });
+    startInitialLoad(data);
+    await flushPromises();
+
+    organizationId.value = ORGANIZATION_ID;
+    client.listProjects.mockRejectedValueOnce(new Error('org fetch failed'));
+    await data.refreshProjects();
+    await flushPromises();
+
+    expect(data.loadError.value).toBe('org fetch failed');
+    expect(data.loading.value).toBe(false);
+    expect(data.projects.value).toEqual([]);
+    expect(data.summary.value).toEqual({
+      activeProjects: 0,
+      privateProjects: 0,
+      publicProjects: 0,
+    });
+    expect(onError).toHaveBeenCalledWith(
+      'org fetch failed',
+      expect.any(Error),
+      'refresh-projects',
+    );
+  });
+
+  it('keeps committed rows and reports a retryable error when a same-selection refresh fails', async () => {
+    const client = createClientMocks();
+    stubSuccessfulDefaults(client);
+    const { data } = mountProjectsData({
+      client,
+      organizationId: ref(ORGANIZATION_ID),
+    });
+    startInitialLoad(data);
+    await flushPromises();
+    expect(data.projects.value).toEqual(workspaceProjects);
+
+    client.listProjects.mockRejectedValueOnce(new Error('refresh failed'));
+    await data.refreshProjects();
+    await flushPromises();
+
+    expect(data.loadError.value).toBe('refresh failed');
+    expect(data.projects.value).toEqual(workspaceProjects);
+    expect(data.summary.value).toEqual(workspaceSummary);
+    expect(data.dataOrganizationId.value).toBe(ORGANIZATION_ID);
+  });
+
+  it('clears a previously set load error after a successful refresh', async () => {
+    const client = createClientMocks();
+    stubSuccessfulDefaults(client);
+    const { data } = mountProjectsData({ client });
+    startInitialLoad(data);
+    await flushPromises();
+
+    client.listProjects.mockRejectedValueOnce(new Error('refresh failed'));
+    await data.refreshProjects();
+    await flushPromises();
+    expect(data.loadError.value).toBe('refresh failed');
+
+    await data.refreshProjects();
+    await flushPromises();
+    expect(data.loadError.value).toBeNull();
+    expect(data.projects.value).toEqual(workspaceProjects);
+  });
 });

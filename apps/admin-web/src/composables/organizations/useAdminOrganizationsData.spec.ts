@@ -36,6 +36,7 @@ function organizationSummary(
 ): OrganizationSummary {
 	return {
 		activeProjectCount: 1,
+		activeTaskCount: 0,
 		avatarUrl: null,
 		canonicalLogin: null,
 		classification: 'manual',
@@ -43,6 +44,7 @@ function organizationSummary(
 		displayName: `Organization ${overrides.id.slice(0, 4)}`,
 		isArchived: false,
 		projectCount: 2,
+		runningTimeEntryCount: 0,
 		updatedAt: '2026-05-01T10:00:00.000Z',
 		...overrides,
 	};

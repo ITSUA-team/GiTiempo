@@ -45,6 +45,7 @@ const organizationId = '55555555-5555-4555-8555-555555555555';
 
 const organizationSummary = {
 	activeProjectCount: 2,
+	activeTaskCount: 4,
 	avatarUrl: null,
 	canonicalLogin: 'acme-corp',
 	classification: 'external',
@@ -53,6 +54,7 @@ const organizationSummary = {
 	id: organizationId,
 	isArchived: false,
 	projectCount: 5,
+	runningTimeEntryCount: 0,
 	updatedAt: '2026-05-01T10:00:00.000Z',
 };
 

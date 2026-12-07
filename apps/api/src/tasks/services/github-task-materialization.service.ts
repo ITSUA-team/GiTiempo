@@ -140,6 +140,15 @@ export class GithubTaskMaterializationService {
       githubRepo,
     );
 
+    const parts = parseGitHubRepoKey(githubRepo);
+    const organizationId = parts
+      ? await this.resolveOwnerOrganizationId(
+          executor,
+          user.workspaceId,
+          parts.owner,
+        )
+      : null;
+
     const project = (
       await executor
         .insert(projects)
@@ -148,6 +157,7 @@ export class GithubTaskMaterializationService {
           name,
           color: null,
           trackingMode: 'managed',
+          organizationId,
         })
         .returning()
     )[0]!;
@@ -435,29 +445,24 @@ export class GithubTaskMaterializationService {
   }
 
   /**
-   * Resolves the repository owner to a persisted organization entity, creating
-   * an external one in the same transaction when the owner has never been
+   * Resolves a GitHub owner to a persisted organization entity, creating an
+   * external one in the same transaction when the owner has never been
    * tracked. The lookup is case-insensitive so concurrent starts using
    * different owner casing collapse onto one entity. An archived owner is
    * skipped (the resolved id is null) so newly materialized projects stay
    * organization-less instead of silently attaching to an inactive entity.
    */
-  private async resolveOwnerOrganizationId(
+  async resolveOwnerOrganizationId(
     executor: QueryExecutor,
     workspaceId: string,
-    githubRepo: string,
+    ownerLogin: string,
   ): Promise<string | null> {
-    const parts = parseGitHubRepoKey(githubRepo);
-    if (!parts) {
-      return null;
-    }
-
     const canonicalOwner =
       await this.organizations.resolveCanonicalOrganizationLogin(
         workspaceId,
-        parts.owner,
+        ownerLogin,
       );
-    const owner = canonicalOwner ?? parts.owner;
+    const owner = canonicalOwner ?? ownerLogin;
     const normalizedLogin = normalizeGitHubLogin(owner);
 
     const entityCondition = and(
@@ -521,11 +526,14 @@ export class GithubTaskMaterializationService {
       workspaceId,
       githubRepo,
     );
-    const organizationId = await this.resolveOwnerOrganizationId(
-      executor,
-      workspaceId,
-      githubRepo,
-    );
+    const parts = parseGitHubRepoKey(githubRepo);
+    const organizationId = parts
+      ? await this.resolveOwnerOrganizationId(
+          executor,
+          workspaceId,
+          parts.owner,
+        )
+      : null;
     const [project] = await executor
       .insert(projects)
       .values({

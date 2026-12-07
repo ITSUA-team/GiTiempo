@@ -315,8 +315,9 @@ describe('ProjectsService', () => {
 
   function selectLimitedRows(rows: unknown[]) {
     const limit = vi.fn().mockResolvedValue(rows);
-    const where = vi.fn().mockReturnValue({ limit });
-    return { where };
+    const forUpdate = vi.fn().mockReturnValue({ limit });
+    const where = vi.fn().mockReturnValue({ limit, for: forUpdate });
+    return { where, forUpdate };
   }
 
   it('creates a project linked to a workspace organization', async () => {
@@ -324,6 +325,7 @@ describe('ProjectsService', () => {
     const insertValues = vi.fn().mockReturnValue({
       returning: vi.fn().mockResolvedValue([projectRow]),
     });
+    const organizationSelect = selectLimitedRows([{ id: 'org-1' }]);
     const tx = {
       execute: vi.fn(),
       insert: vi.fn((table) => {
@@ -338,7 +340,7 @@ describe('ProjectsService', () => {
       select: vi.fn().mockImplementation(() => ({
         from: (table: unknown) =>
           table === workspaceOrganizations
-            ? selectLimitedRows([{ id: 'org-1' }])
+            ? organizationSelect
             : selectLimitedRows([]),
       })),
     };
@@ -368,6 +370,7 @@ describe('ProjectsService', () => {
     expect(insertValues).toHaveBeenCalledWith(
       expect.objectContaining({ organizationId: 'org-1' }),
     );
+    expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
     expect(assignmentValues).not.toHaveBeenCalled();
     expect(result.organization).toEqual({
       id: 'org-1',
@@ -400,6 +403,131 @@ describe('ProjectsService', () => {
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(tx.insert).not.toHaveBeenCalled();
+  });
+
+  it('rejects creating a project under an archived organization', async () => {
+    const organizationSelect = selectLimitedRows([
+      { id: 'org-1', isArchived: true },
+    ]);
+    const tx = {
+      execute: vi.fn(),
+      insert: vi.fn(),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? organizationSelect
+            : selectLimitedRows([]),
+      })),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+
+    await expect(
+      service.createProject(adminUser, {
+        name: 'Project',
+        organizationId: 'org-1',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
+    expect(tx.insert).not.toHaveBeenCalled();
+  });
+
+  it('refuses reactivating a project whose organization is archived', async () => {
+    const organizationSelect = selectLimitedRows([
+      { id: 'org-1', isArchived: true },
+    ]);
+    const archivedProject = {
+      ...projectRow,
+      organizationId: 'org-1',
+      isActive: false,
+    };
+    const tx = {
+      execute: vi.fn(),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? organizationSelect
+            : { where: vi.fn().mockResolvedValue([]) },
+      })),
+      update: vi.fn(),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+    Object.defineProperty(service, 'requireProjectForUpdate', {
+      value: vi.fn().mockResolvedValue({
+        project: archivedProject,
+        role: 'admin',
+      }),
+    });
+
+    await expect(
+      service.updateProject(adminUser, archivedProject.id, {
+        isActive: true,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
+    expect(tx.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps reactivating a project whose organization is still active', async () => {
+    const organizationSelect = selectLimitedRows([
+      { id: 'org-1', isArchived: false },
+    ]);
+    const archivedProject = {
+      ...projectRow,
+      organizationId: 'org-1',
+      isActive: false,
+    };
+    const revivedProject = { ...archivedProject, isActive: true };
+    const returning = vi.fn().mockResolvedValue([revivedProject]);
+    const where = vi.fn().mockReturnValue({ returning });
+    const set = vi.fn().mockReturnValue({ where });
+    const tx = {
+      execute: vi.fn(),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? organizationSelect
+            : { where: vi.fn().mockResolvedValue([]) },
+      })),
+      update: vi.fn().mockReturnValue({ set }),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+    Object.defineProperty(service, 'requireProjectForUpdate', {
+      value: vi.fn().mockResolvedValue({
+        project: archivedProject,
+        role: 'admin',
+      }),
+    });
+    Object.defineProperty(service, 'findProjectResponseInWorkspace', {
+      value: vi.fn().mockResolvedValue({
+        ...revivedProject,
+        source: 'manual',
+        totalSeconds: 0,
+        members: [],
+      }),
+    });
+
+    const result = await service.updateProject(adminUser, archivedProject.id, {
+      isActive: true,
+    });
+
+    expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
+    expect(organizationSelect.forUpdate).toHaveBeenCalledBefore(tx.execute);
+    expect(set).toHaveBeenCalledWith(
+      expect.objectContaining({ isActive: true }),
+    );
+    expect(result.isActive).toBe(true);
   });
 
   it('auto-assigns a PM to a project created by that PM', async () => {

@@ -138,6 +138,7 @@ if (
 }
 
 const {
+  dataOrganizationId: projectsDataOrganizationId,
   initialLoaded,
   loadError: projectsLoadError,
   loading: projectsLoading,
@@ -155,9 +156,11 @@ const {
 refreshProjectsData = refreshProjects;
 
 watch(
-  [projects, selectedOrgId],
-  ([loadedProjects, selection]) => {
-    if (selection !== null) return;
+  [projects, selectedOrgId, projectsDataOrganizationId],
+  ([loadedProjects, selection, dataOrganizationId]) => {
+    // Counts update only from a committed "All projects" fetch: skipping
+    // in-flight and switched-away selections keeps the preset labels stable.
+    if (selection !== null || dataOrganizationId !== null) return;
     allProjectsCount.value = loadedProjects.length;
     ungroupedProjectCount.value = loadedProjects.filter(
       (project) => !project.organization,
@@ -166,7 +169,12 @@ watch(
   { flush: 'sync' },
 );
 
-const { isConnected: gitHubConnected } = useAdminSettingsGitHubConnection({
+const {
+  isConnected: gitHubConnected,
+  loading: gitHubStatusLoading,
+  requestError: gitHubStatusError,
+  retryLoad: retryGitHubConnectionLoad,
+} = useAdminSettingsGitHubConnection({
   enabled: canAccessProjects,
   onError: notifyOrganizationsError,
   scope,
@@ -206,6 +214,52 @@ const projectTableEmptyDescription = computed(() => {
   }
   return 'No projects have been created yet.';
 });
+
+const PROJECTS_ROWS_PER_PAGE = 20;
+
+// While a selection switch is in flight the committed data still belongs to
+// the previous context, so the panel renders an empty loading state instead
+// of the previous organization's editable rows under the new heading.
+const selectionDataReady = computed(
+  () => projectsDataOrganizationId.value === selectedOrgId.value,
+);
+const panelProjectRows = computed(() =>
+  selectionDataReady.value ? projectTableRows.value : [],
+);
+const panelSummary = computed(() =>
+  selectionDataReady.value
+    ? summary.value
+    : { activeProjects: 0, privateProjects: 0, publicProjects: 0 },
+);
+
+// Filters and selection reset pagination; row-count shrinkage clamps it.
+const projectsCurrentPage = ref(1);
+watch(
+  [selectedOrgId, projectTableFilters],
+  () => {
+    projectsCurrentPage.value = 1;
+  },
+);
+watch(
+  () => panelProjectRows.value.length,
+  (totalRows) => {
+    const totalPages = Math.max(
+      1,
+      Math.ceil(totalRows / PROJECTS_ROWS_PER_PAGE),
+    );
+    if (projectsCurrentPage.value > totalPages) {
+      projectsCurrentPage.value = totalPages;
+    }
+  },
+);
+
+function updateProjectsPage(page: number): void {
+  projectsCurrentPage.value = page;
+}
+
+function retryGitHubConnectionStatus(): void {
+  void retryGitHubConnectionLoad();
+}
 
 const {
   closeProjectBackfillDialog,
@@ -265,7 +319,13 @@ const activeOrganization = computed(() => {
 const archiveImpact = computed<OrganizationArchiveImpact | null>(() => {
   const organization = activeOrganization.value;
 
-  return organization ? { projects: organization.projectCount } : null;
+  return organization
+    ? {
+        projects: organization.activeProjectCount,
+        tasks: organization.activeTaskCount,
+        timeEntries: organization.runningTimeEntryCount,
+      }
+    : null;
 });
 
 const selectedPanelTitle = computed(() => {
@@ -464,6 +524,7 @@ onScopeDispose(() => {
       :organizations="filteredOrganizations"
       :search="organizationSearch"
       :selected-id="selectedOrgId"
+      :selected-organization="selectedOrganization ?? null"
       :sort="organizationSort"
       :ungrouped-count="ungroupedProjectCount"
       @archive="openOrganizationDialog('archive', $event)"
@@ -504,15 +565,15 @@ onScopeDispose(() => {
         >
           <StatCard
             label="Active Projects"
-            :value="summary.activeProjects"
+            :value="panelSummary.activeProjects"
           />
           <StatCard
             label="Private"
-            :value="summary.privateProjects"
+            :value="panelSummary.privateProjects"
           />
           <StatCard
             label="Public"
-            :value="summary.publicProjects"
+            :value="panelSummary.publicProjects"
           />
         </div>
 
@@ -529,7 +590,9 @@ onScopeDispose(() => {
             :is-mobile-viewport="mobile"
             :loading="projectsLoading"
             :member-filter-options="memberFilterOptions"
-            :rows="projectTableRows"
+            :page="projectsCurrentPage"
+            :rows="panelProjectRows"
+            :rows-per-page="PROJECTS_ROWS_PER_PAGE"
             :source-filter-options="sourceFilterOptions"
             :title="selectedPanelTitle"
             :visibility-filter-options="visibilityFilterOptions"
@@ -539,6 +602,7 @@ onScopeDispose(() => {
             @unarchive-project="handleUnarchive"
             @update:expanded-rows="setProjectTableExpandedRows"
             @update:filters="updateProjectTableFilters"
+            @update:page="updateProjectsPage"
           >
             <template #badge>
               <Tag
@@ -616,10 +680,13 @@ onScopeDispose(() => {
       :busy="organizationMutating"
       :error="organizationDialogError"
       :github-connected="gitHubConnected"
+      :github-status-error="gitHubStatusError ?? ''"
+      :github-status-loading="gitHubStatusLoading"
       :is-open="openOrganizationDialogKind === 'convert'"
       :organization="activeOrganization"
       @convert-to-allowed="submitConvertOrganization"
       @close="closeOrganizationDialog"
+      @retry-github-status="retryGitHubConnectionStatus"
     />
     <OrganizationUnlinkConfirm
       :busy="organizationMutating"

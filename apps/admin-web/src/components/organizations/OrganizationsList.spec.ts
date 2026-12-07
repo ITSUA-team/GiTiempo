@@ -5,6 +5,7 @@ import type {
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 import PrimeVue from 'primevue/config';
+import Menu from 'primevue/menu';
 import Select from 'primevue/select';
 import Skeleton from 'primevue/skeleton';
 import Tag from 'primevue/tag';
@@ -46,6 +47,8 @@ function createOrganizations(): OrganizationSummary[] {
 			isArchived: false,
 			projectCount: 8,
 			activeProjectCount: 6,
+			activeTaskCount: 0,
+			runningTimeEntryCount: 0,
 			updatedAt: '2026-01-15T10:00:00.000Z',
 		},
 		{
@@ -58,6 +61,8 @@ function createOrganizations(): OrganizationSummary[] {
 			isArchived: false,
 			projectCount: 5,
 			activeProjectCount: 4,
+			activeTaskCount: 0,
+			runningTimeEntryCount: 0,
 			updatedAt: '2026-02-20T10:00:00.000Z',
 		},
 		{
@@ -70,6 +75,8 @@ function createOrganizations(): OrganizationSummary[] {
 			isArchived: false,
 			projectCount: 2,
 			activeProjectCount: 2,
+			activeTaskCount: 0,
+			runningTimeEntryCount: 0,
 			updatedAt: '2026-03-01T10:00:00.000Z',
 		},
 		{
@@ -82,6 +89,8 @@ function createOrganizations(): OrganizationSummary[] {
 			isArchived: true,
 			projectCount: 0,
 			activeProjectCount: 0,
+			activeTaskCount: 0,
+			runningTimeEntryCount: 0,
 			updatedAt: '2026-03-10T10:00:00.000Z',
 		},
 	];
@@ -96,6 +105,7 @@ interface MountOptions {
 	organizations?: OrganizationSummary[];
 	search?: string;
 	selectedId?: string | null;
+	selectedOrganization?: OrganizationSummary | null;
 	sort?: 'createdAt' | 'name' | 'projectCount';
 	ungroupedCount?: number;
 }
@@ -111,6 +121,7 @@ function mountOrganizationsList(options: MountOptions = {}) {
 			organizations: options.organizations ?? createOrganizations(),
 			search: options.search ?? '',
 			selectedId: options.selectedId ?? null,
+			selectedOrganization: options.selectedOrganization ?? null,
 			sort: options.sort ?? 'name',
 			ungroupedCount: options.ungroupedCount ?? 3,
 		},
@@ -388,7 +399,14 @@ describe('OrganizationsList', () => {
 		);
 		expect(wrapper.find('[aria-pressed]').exists()).toBe(false);
 		expect(wrapper.findAll('[data-testid^="organization-action-"]')).toHaveLength(0);
-		expect(wrapper.findAllComponents(Select)).toHaveLength(1);
+		// Organization Select + the reachable Archived-status filter.
+		expect(wrapper.findAllComponents(Select)).toHaveLength(2);
+		const archivedSelect = findSelect(wrapper, 'organizations-archived-select');
+		expect(archivedSelect).toBeDefined();
+		expect(
+			wrapper.find('[data-testid="organizations-mobile-manage"]').exists(),
+		).toBe(false);
+		expect(wrapper.findComponent(Menu).props('model')).toEqual([]);
 		expect(wrapper.findAllComponents(Skeleton)).toHaveLength(0);
 		expect(wrapper.text()).not.toContain('No organizations yet.');
 		expect(
@@ -420,6 +438,62 @@ describe('OrganizationsList', () => {
 			[EXTERNAL_ID],
 			[null],
 		]);
+	});
+
+	it('updates the archived filter from its mobile select', async () => {
+		mockMatchMedia(true);
+		const wrapper = mountOrganizationsList();
+
+		const archivedSelect = findSelect(wrapper, 'organizations-archived-select');
+		await archivedSelect!.vm.$emit('update:modelValue', 'archived');
+
+		expect(wrapper.emitted('update:archivedFilter')).toEqual([['archived']]);
+	});
+
+	it('opens the mobile Manage menu with actions gated like the desktop rows', async () => {
+		mockMatchMedia(true);
+		const northwind = createOrganizations()[1]!;
+		const wrapper = mountOrganizationsList({
+			selectedId: EXTERNAL_ID,
+			selectedOrganization: northwind,
+		});
+
+		const manageButton = wrapper.get('[data-testid="organizations-mobile-manage"]');
+		expect(manageButton.attributes('aria-label')).toBe('Manage Northwind Labs');
+
+		const menu = wrapper.getComponent(Menu);
+		const items = menu.props('model') as { command?: () => void; label: string }[];
+		expect(items.map((item) => item.label)).toEqual([
+			'Rename',
+			'Archive',
+			'Promote to allowed',
+		]);
+
+		for (const item of items) {
+			item.command?.();
+		}
+
+		expect(wrapper.emitted('rename')).toEqual([[EXTERNAL_ID]]);
+		expect(wrapper.emitted('archive')).toEqual([[EXTERNAL_ID]]);
+		expect(wrapper.emitted('convertToAllowed')).toEqual([[EXTERNAL_ID]]);
+	});
+
+	it('shows the selected organization in the mobile selector while search excludes it from the options', () => {
+		mockMatchMedia(true);
+		const acme = createOrganizations()[0]!;
+		const wrapper = mountOrganizationsList({
+			organizations: [],
+			search: 'no-match',
+			selectedId: ALLOWED_ID,
+			selectedOrganization: acme,
+		});
+
+		const mobileSelect = findSelect(wrapper, 'organizations-mobile-select');
+		expect(mobileSelect!.text()).toContain('Acme Corp · 8 projects');
+		const optionIds = (
+			mobileSelect!.props('options') as { id: string | null }[]
+		).map((option) => option.id);
+		expect(optionIds).toEqual([null, 'ungrouped']);
 	});
 
 	it('keeps the desktop button list and filter selects on desktop', () => {

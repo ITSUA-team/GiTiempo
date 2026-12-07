@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
 
 import OrganizationDialogShell from './OrganizationDialogShell.vue';
+import OrganizationNameField from './OrganizationNameField.vue';
 import { organizationDisplayNameSchema } from './organization-dialog-helpers';
 
 const props = withDefaults(
@@ -70,27 +70,11 @@ function submit(): void {
         Manual organizations need no GitHub connection, allow-list entry, or App
         installation. You can link them to GitHub later.
       </p>
-      <div class="flex flex-col gap-1.5">
-        <label
-          for="organization-create-name"
-          class="text-sm font-medium"
-        >Display name</label>
-        <InputText
-          id="organization-create-name"
-          v-model="displayName"
-          class="h-[38px] w-full"
-          :disabled="busy"
-          :invalid="Boolean(fieldError)"
-          :aria-describedby="fieldError ? 'organization-create-name-error' : undefined"
-        />
-        <small
-          v-if="fieldError"
-          id="organization-create-name-error"
-          class="text-destructive text-xs"
-        >
-          {{ fieldError }}
-        </small>
-      </div>
+      <OrganizationNameField
+        v-model="displayName"
+        :busy="busy"
+        :error="fieldError"
+      />
     </form>
     <template #footer-actions>
       <Button

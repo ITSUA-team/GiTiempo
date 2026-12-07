@@ -203,6 +203,19 @@ function lastChain(
   return bucket[bucket.length - 1]!;
 }
 
+function firstChain(
+  harness: ExecutorHarness,
+  table: unknown,
+  kind: 'select' | 'update' | 'insert' | 'delete' = 'select',
+): AnyChain {
+  const bucket = harness.chains.get(chainKey(table, kind));
+  const chain = bucket?.[0];
+  if (!chain) {
+    throw new Error(`No ${kind} chain recorded for ${tableKey(table)}`);
+  }
+  return chain;
+}
+
 function collectSqlText(node: unknown): string {
   if (typeof node === 'string') return node;
   if (node === null || typeof node !== 'object') {
@@ -245,6 +258,8 @@ type AggregateRow = {
   updatedAt: Date;
   projectCount: number;
   activeProjectCount: number;
+  activeTaskCount: number;
+  runningTimeEntryCount: number;
 };
 
 function aggregateRow(overrides: Partial<AggregateRow> = {}): AggregateRow {
@@ -259,6 +274,8 @@ function aggregateRow(overrides: Partial<AggregateRow> = {}): AggregateRow {
     updatedAt: new Date('2026-01-02T00:00:00.000Z'),
     projectCount: 0,
     activeProjectCount: 0,
+    activeTaskCount: 0,
+    runningTimeEntryCount: 0,
     ...overrides,
   };
 }
@@ -339,6 +356,8 @@ describe('OrganizationsService', () => {
           avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
           projectCount: 3,
           activeProjectCount: 2,
+          activeTaskCount: 11,
+          runningTimeEntryCount: 1,
         }),
         aggregateRow({
           id: 'org-external',
@@ -371,6 +390,8 @@ describe('OrganizationsService', () => {
         isArchived: false,
         projectCount: 3,
         activeProjectCount: 2,
+        activeTaskCount: 11,
+        runningTimeEntryCount: 1,
         avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
       });
       expect(response.data[1]).toMatchObject({
@@ -801,8 +822,6 @@ describe('OrganizationsService', () => {
       });
 
       const updateTables = tx.executor.update.mock.calls.map((call) => call[0]);
-      // Tasks and entries are archived before the projects flip so the
-      // tasks subquery still sees the active project set (design D4).
       expect(updateTables).toEqual([
         tasks,
         timeEntries,
@@ -817,14 +836,21 @@ describe('OrganizationsService', () => {
       expect(taskUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false }),
       );
-      expect(collectSqlText(taskUpdateChain.where.mock.calls[0][0])).toContain(
-        'project_id',
+      const taskWhereText = collectSqlText(
+        taskUpdateChain.where.mock.calls[0][0],
       );
-      const activeProjectSubqueryText = collectSqlText(
-        lastChain(tx, projects, 'select').where.mock.calls[0][0],
-      );
-      expect(activeProjectSubqueryText).toContain('organization_id');
-      expect(activeProjectSubqueryText).toContain('is_active');
+      expect(taskWhereText).toContain('project_id');
+      // The archive reaches every project of the organization and only
+      // active tasks: projects archived earlier also lose their active
+      // tasks, and the counter reflects real transitions. No per-project
+      // subquery is consulted, so the projects select below is the plain
+      // id fetch and never carries an is_active condition.
+      expect(taskWhereText).toContain('is_active');
+      const projectSelectChains = tx.chains.get(chainKey(projects, 'select'))!;
+      expect(projectSelectChains).toHaveLength(1);
+      expect(
+        collectSqlText(projectSelectChains[0]!.where.mock.calls[0][0]),
+      ).not.toContain('is_active');
       const orgUpdateChain = lastChain(tx, workspaceOrganizations, 'update');
       expect(orgUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isArchived: true }),
@@ -906,7 +932,9 @@ describe('OrganizationsService', () => {
           [tasks, [[]]],
           [
             timeEntries,
-            [options.invoicedEntryRow ? [options.invoicedEntryRow] : []],
+            // First plan feeds the FOR UPDATE lock over the deletion scope,
+            // second the invoiced-entry recheck that must run under it.
+            [[], options.invoicedEntryRow ? [options.invoicedEntryRow] : []],
           ],
           [
             invoices,
@@ -954,6 +982,9 @@ describe('OrganizationsService', () => {
         projects,
         workspaceOrganizations,
       ]);
+      const entryLockChain = firstChain(tx, timeEntries, 'select');
+      expect(entryLockChain.for).toHaveBeenCalledWith('update');
+      expect(entryLockChain.orderBy).toHaveBeenCalledWith(timeEntries.id);
     });
 
     it('removes installations and the allow-list policy row for allowed organizations', async () => {
@@ -961,7 +992,9 @@ describe('OrganizationsService', () => {
         orgRow: {
           id: 'org-1',
           classification: 'allowed',
-          normalizedLogin: 'acme-corp',
+          // Canonical mixed-case spelling: installations persist the
+          // normalized login, so the delete key must not keep the case.
+          normalizedLogin: 'Acme-Corp',
           isArchived: true,
         },
       });
@@ -979,6 +1012,12 @@ describe('OrganizationsService', () => {
         workspaceGitHubOrganizations,
         workspaceOrganizations,
       ]);
+      const installationWhereText = collectSqlText(
+        lastChain(tx, workspaceGitHubInstallations, 'delete').where.mock
+          .calls[0][0],
+      );
+      expect(installationWhereText).toContain('acme-corp');
+      expect(installationWhereText).not.toContain('Acme-Corp');
     });
 
     it('refuses deletion while the organization is still active', async () => {
@@ -1532,6 +1571,27 @@ describe('OrganizationsService', () => {
       expect(updateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ classification: 'external' }),
       );
+    });
+
+    it('matches installations of a mixed-case owner by the normalized login', async () => {
+      const { tx, db } = unlinkHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'allowed',
+          normalizedLogin: 'Acme-Corp',
+        },
+      });
+      const service = serviceOf(db.executor);
+
+      await service.unlinkAllowList(adminUser, 'org-1');
+
+      expect(tx.executor.delete).toHaveBeenCalledTimes(2);
+      const installationWhereText = collectSqlText(
+        lastChain(tx, workspaceGitHubInstallations, 'delete').where.mock
+          .calls[0][0],
+      );
+      expect(installationWhereText).toContain('acme-corp');
+      expect(installationWhereText).not.toContain('Acme-Corp');
     });
 
     it('leaves projects, tasks and time entries untouched', async () => {

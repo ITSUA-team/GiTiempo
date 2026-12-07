@@ -27,15 +27,17 @@ const emit = defineEmits<{
 
 const organizationName = computed(() => props.organization?.displayName ?? '');
 const impactParts = computed(() => {
+  // `|| null` (not `??`) skips zero tallies on purpose: only the project
+  // count always renders; "0 tasks" / "0 time entries" would be noise.
   return [
     organizationCountLabel(
       props.impact?.projects ?? props.organization?.projectCount ?? null,
       'project',
       'projects',
     ),
-    organizationCountLabel(props.impact?.tasks ?? null, 'task', 'tasks'),
+    organizationCountLabel(props.impact?.tasks || null, 'task', 'tasks'),
     organizationCountLabel(
-      props.impact?.timeEntries ?? null,
+      props.impact?.timeEntries || null,
       'time entry',
       'time entries',
     ),

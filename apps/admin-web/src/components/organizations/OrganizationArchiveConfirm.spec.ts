@@ -19,6 +19,7 @@ function organizationSummary(
 ): OrganizationSummary {
   return {
     activeProjectCount: 3,
+    activeTaskCount: 0,
     avatarUrl: null,
     canonicalLogin: 'acme-corp',
     classification: 'external',
@@ -27,6 +28,7 @@ function organizationSummary(
     id: '22222222-2222-4222-8222-222222222222',
     isArchived: false,
     projectCount: 4,
+    runningTimeEntryCount: 0,
     updatedAt: '2026-05-01T10:00:00.000Z',
     ...overrides,
   };
@@ -88,6 +90,16 @@ describe('OrganizationArchiveConfirm', () => {
 
     expect(wrapper.text()).toContain('5 projects, 11 tasks, 42 time entries');
     expect(wrapper.text()).not.toContain('4 projects');
+  });
+
+  it('hides zero task and time-entry tallies but keeps the project count', async () => {
+    const wrapper = await mountDialog({
+      impact: { projects: 2, tasks: 0, timeEntries: 0 },
+    });
+
+    expect(wrapper.text()).toContain('2 projects');
+    expect(wrapper.text()).not.toContain('0 tasks');
+    expect(wrapper.text()).not.toContain('0 time entries');
   });
 
   it('emits archive from the destructive action and close from cancel', async () => {

@@ -7,6 +7,7 @@ import {
   EmptyStateBlock,
   EntryActionButton,
   FilterAutoComplete,
+  ListPagination,
   ManagementTableShell,
   MobileRecordCard,
   SectionHeader,
@@ -46,19 +47,33 @@ interface AutoCompleteCompleteEvent {
   query: string;
 }
 
-const props = defineProps<{
-  emptyDescription: string;
-  expandedRows: ProjectsTableExpandedRows;
-  filters: ProjectsTableFilters;
-  hoursFilterOptions: ProjectsTableFilterOption<ProjectHoursFilter>[];
-  isMobileViewport: boolean;
-  loading: boolean;
-  memberFilterOptions: ProjectsTableFilterOption[];
-  rows: ProjectsTableRow[];
-  sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
-  title: string;
-  visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    emptyDescription: string;
+    expandedRows: ProjectsTableExpandedRows;
+    filters: ProjectsTableFilters;
+    hoursFilterOptions: ProjectsTableFilterOption<ProjectHoursFilter>[];
+    isMobileViewport: boolean;
+    loading: boolean;
+    memberFilterOptions: ProjectsTableFilterOption[];
+    page?: number;
+    rows: ProjectsTableRow[];
+    rowsPerPage?: number;
+    sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
+    title: string;
+    visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
+  }>(),
+  { page: 1, rowsPerPage: 20 },
+);
+
+// The full filtered list stays on `rows` (it also drives the name-filter
+// suggestions); both layout branches render only the active page's slice.
+const pageRows = computed(() =>
+  props.rows.slice(
+    (props.page - 1) * props.rowsPerPage,
+    props.page * props.rowsPerPage,
+  ),
+);
 
 const projectQuerySuggestions = ref<string[]>([]);
 
@@ -80,7 +95,12 @@ const emit = defineEmits<{
   'unarchive-project': [project: ProjectResponse];
   'update:expandedRows': [expandedRows: ProjectsTableExpandedRows | undefined];
   'update:filters': [filters: ProjectsTableFilterUpdate];
+  'update:page': [page: number];
 }>();
+
+function updatePage(page: number): void {
+  emit('update:page', page);
+}
 
 function updateFilters(filters: ProjectsTableFilterUpdate): void {
   emit('update:filters', filters);
@@ -301,7 +321,7 @@ const columns = Object.values(projectsTableColumns);
 
     <template v-else-if="rows.length > 0">
       <MobileRecordCard
-        v-for="row in rows"
+        v-for="row in pageRows"
         :key="row.id"
         data-testid="project-mobile-card"
       >
@@ -446,7 +466,7 @@ const columns = Object.values(projectsTableColumns);
     v-else
     :expanded-rows="expandedRows"
     :columns="columns"
-    :value="rows"
+    :value="pageRows"
     :loading="loading"
     :body-row-class="adminTableBodyRowClass"
     data-key="id"
@@ -661,4 +681,14 @@ const columns = Object.values(projectsTableColumns);
       />
     </template>
   </ManagementTableShell>
+
+  <ListPagination
+    v-if="rows.length > 0"
+    :always-show="!isMobileViewport"
+    :current-page="page"
+    data-testid="projects-table-pagination"
+    :rows-per-page="rowsPerPage"
+    :total-records="rows.length"
+    @update:page="updatePage"
+  />
 </template>

@@ -19,6 +19,7 @@ function organizationSummary(
 ): OrganizationSummary {
   return {
     activeProjectCount: 3,
+    activeTaskCount: 0,
     avatarUrl: null,
     canonicalLogin: 'acme-corp',
     classification: 'external',
@@ -27,6 +28,7 @@ function organizationSummary(
     id: '22222222-2222-4222-8222-222222222222',
     isArchived: false,
     projectCount: 4,
+    runningTimeEntryCount: 0,
     updatedAt: '2026-05-01T10:00:00.000Z',
     ...overrides,
   };

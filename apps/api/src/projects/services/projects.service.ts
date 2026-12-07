@@ -438,6 +438,16 @@ export class ProjectsService {
       const isReactivating = input.isActive === true && !project.isActive;
       let nextName = input.name ?? null;
 
+      if (isReactivating) {
+        // Reactivation counts as (re)assignment: a project whose organization
+        // was archived after it was must not come back active under it.
+        await this.requireOrganizationInWorkspace(
+          tx,
+          user.workspaceId,
+          project.organizationId,
+        );
+      }
+
       if (nextName !== null || isReactivating) {
         await lockProjectNamespace(tx, user.workspaceId);
       }
@@ -873,6 +883,9 @@ export class ProjectsService {
     if (organizationId == null) {
       return null;
     }
+    // FOR UPDATE blocks until any concurrent archiveOrganization commits (it
+    // flips isArchived under the same row lock), so the archived check below
+    // can no longer be overtaken by an archive racing the caller's write.
     const [row] = await db
       .select({
         id: workspaceOrganizations.id,
@@ -885,6 +898,7 @@ export class ProjectsService {
           eq(workspaceOrganizations.workspaceId, workspaceId),
         ),
       )
+      .for('update')
       .limit(1);
     if (!row) throw new NotFoundException('Organization not found');
     if (row.isArchived) {

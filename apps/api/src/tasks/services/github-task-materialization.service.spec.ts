@@ -274,17 +274,41 @@ describe('GithubTaskMaterializationService', () => {
         returning: vi.fn().mockResolvedValue([{ projectId: 'project-new' }]),
       }),
     });
+    const orgInsertValues: Array<Record<string, unknown>> = [];
+    const orgValues = vi
+      .fn()
+      .mockImplementation((v: Record<string, unknown>) => {
+        orgInsertValues.push(v);
+        return {
+          onConflictDoNothing: vi.fn().mockReturnValue({
+            returning: vi.fn().mockResolvedValue([{ id: 'org-1' }]),
+          }),
+        };
+      });
     const executor = {
       execute: vi.fn(),
       delete: vi.fn(),
       insert: vi.fn((table) =>
-        table === projects ? { values: projectValues } : { values: refValues },
+        table === projects
+          ? { values: projectValues }
+          : table === workspaceOrganizations
+            ? { values: orgValues }
+            : { values: refValues },
       ),
-      select: vi.fn().mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([{ name: 'ITSUA-team/Kesher' }]),
-        }),
-      }),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? {
+                where: vi.fn().mockReturnValue({
+                  limit: vi.fn().mockResolvedValue([]),
+                }),
+              }
+            : {
+                where: vi
+                  .fn()
+                  .mockResolvedValue([{ name: 'ITSUA-team/Kesher' }]),
+              },
+      })),
     };
     const service = new GithubTaskMaterializationService(
       {} as never,
@@ -307,8 +331,77 @@ describe('GithubTaskMaterializationService', () => {
     );
 
     expect(projectValues).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'ITSUA-team/Kesher (2)' }),
+      expect.objectContaining({
+        name: 'ITSUA-team/Kesher (2)',
+        organizationId: 'org-1',
+      }),
     );
+    expect(orgInsertValues[0]).toMatchObject({
+      workspaceId: 'workspace-1',
+      classification: 'external',
+      normalizedLogin: 'ITSUA-team',
+    });
+  });
+
+  it('attaches the managed project to an existing owner entity without inserting a duplicate', async () => {
+    const projectValues = vi.fn().mockReturnValue({
+      returning: vi.fn().mockResolvedValue([{ id: 'project-new' }]),
+    });
+    const refValues = vi.fn().mockReturnValue({
+      onConflictDoNothing: vi.fn().mockReturnValue({
+        returning: vi.fn().mockResolvedValue([{ projectId: 'project-new' }]),
+      }),
+    });
+    const orgInsert = vi.fn();
+    const executor = {
+      execute: vi.fn(),
+      delete: vi.fn(),
+      insert: vi.fn((table) =>
+        table === projects
+          ? { values: projectValues }
+          : table === workspaceOrganizations
+            ? { values: orgInsert }
+            : { values: refValues },
+      ),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? {
+                where: vi.fn().mockReturnValue({
+                  limit: vi
+                    .fn()
+                    .mockResolvedValue([{ id: 'org-1', isArchived: false }]),
+                }),
+              }
+            : {
+                where: vi.fn().mockResolvedValue([]),
+              },
+      })),
+    };
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      orgsMock('Octo-Org'),
+    );
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+
+    await service.findOrCreateProjectForRepo(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'admin',
+      },
+      'octo-org/Kesher',
+    );
+
+    expect(projectValues).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'org-1' }),
+    );
+    expect(orgInsert).not.toHaveBeenCalled();
   });
 
   it('resolves a repository to one project by a stable order', async () => {

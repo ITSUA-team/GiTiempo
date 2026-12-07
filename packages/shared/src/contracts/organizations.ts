@@ -20,6 +20,13 @@ export const organizationSummarySchema = z.object({
   isArchived: z.boolean(),
   projectCount: z.number().int().min(0),
   activeProjectCount: z.number().int().min(0),
+  // Archive-cascade previews so the confirmation dialog can show the impact
+  // before archiving: activeTaskCount mirrors affectedTasks (active tasks
+  // under every project of the organization, archived projects included) and
+  // runningTimeEntryCount mirrors stoppedRunningEntries (open-ended
+  // time entries, running = ended_at still null).
+  activeTaskCount: z.number().int().min(0),
+  runningTimeEntryCount: z.number().int().min(0),
   avatarUrl: z.string().url().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

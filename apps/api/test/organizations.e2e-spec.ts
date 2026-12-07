@@ -31,6 +31,8 @@ interface OrganizationSummaryPayload {
   isArchived: boolean;
   projectCount: number;
   activeProjectCount: number;
+  activeTaskCount: number;
+  runningTimeEntryCount: number;
   avatarUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -729,7 +731,16 @@ describe('Organizations lifecycle (e2e)', () => {
     });
 
     it('cascades the archive and stops the running timer', async () => {
-      const before = new Date();
+      const before = await listOrganizations(adminToken);
+      expect(
+        before.body.data.find((org) => org.id === cascadeOrgId),
+      ).toMatchObject({
+        activeProjectCount: 1,
+        activeTaskCount: 1,
+        runningTimeEntryCount: 1,
+      });
+
+      const archivedAt = new Date();
       const res = await request(app.getHttpServer())
         .post(`/organizations/${cascadeOrgId}/archive`)
         .set('Authorization', bearer(adminToken));
@@ -741,6 +752,8 @@ describe('Organizations lifecycle (e2e)', () => {
           isArchived: true,
           projectCount: 1,
           activeProjectCount: 0,
+          activeTaskCount: 0,
+          runningTimeEntryCount: 0,
         },
         affectedProjects: 1,
         affectedTasks: 1,
@@ -777,7 +790,7 @@ describe('Organizations lifecycle (e2e)', () => {
         entry!.startedAt.getTime(),
       );
       expect(entry!.endedAt!.getTime()).toBeLessThanOrEqual(
-        new Date(before.getTime() + 5_000).getTime(),
+        new Date(archivedAt.getTime() + 5_000).getTime(),
       );
     });
 

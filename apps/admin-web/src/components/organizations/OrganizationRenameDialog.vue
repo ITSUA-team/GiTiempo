@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
 import type { OrganizationSummary } from '@gitiempo/shared';
 
 import OrganizationDialogShell from './OrganizationDialogShell.vue';
+import OrganizationNameField from './OrganizationNameField.vue';
 import { organizationDisplayNameSchema } from './organization-dialog-helpers';
 
 const props = withDefaults(
@@ -26,6 +26,11 @@ const displayName = ref('');
 const fieldError = ref('');
 
 const canonicalLogin = computed(() => props.organization?.canonicalLogin ?? '');
+const helperText = computed(() =>
+  canonicalLogin.value
+    ? `This changes the display name only. The GitHub login stays ${canonicalLogin.value}.`
+    : '',
+);
 const trimmedName = computed(() => displayName.value.trim());
 const canSave = computed(
   () =>
@@ -74,34 +79,12 @@ function submit(): void {
       class="flex flex-col gap-4 pt-2"
       @submit.prevent="submit"
     >
-      <div class="flex flex-col gap-1.5">
-        <label
-          for="organization-rename-name"
-          class="text-sm font-medium"
-        >Display name</label>
-        <InputText
-          id="organization-rename-name"
-          v-model="displayName"
-          class="h-[38px] w-full"
-          :disabled="busy"
-          :invalid="Boolean(fieldError)"
-          :aria-describedby="fieldError ? 'organization-rename-name-error' : undefined"
-        />
-        <small
-          v-if="fieldError"
-          id="organization-rename-name-error"
-          class="text-destructive text-xs"
-        >
-          {{ fieldError }}
-        </small>
-        <small
-          v-if="canonicalLogin"
-          class="text-text-muted text-xs"
-        >
-          This changes the display name only. The GitHub login stays
-          {{ canonicalLogin }}.
-        </small>
-      </div>
+      <OrganizationNameField
+        v-model="displayName"
+        :busy="busy"
+        :error="fieldError"
+        :helper-text="helperText"
+      />
     </form>
     <template #footer-actions>
       <Button

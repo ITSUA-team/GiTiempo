@@ -40,7 +40,12 @@ function handleUnlink(): void {
     <div class="flex flex-col gap-3">
       <p class="text-text-muted text-sm">
         This will remove {{ organizationName }} from the allowed organizations
-        list. The organization and its projects will remain as external.
+        list. The GitHub App installation and the allow-list policy will be
+        removed, and the organization will become external.
+      </p>
+      <p class="text-text-muted text-xs">
+        Projects keep their current tracking mode. If the organization has no
+        projects with external references, it will be hidden from the list.
       </p>
     </div>
     <template #footer-actions>

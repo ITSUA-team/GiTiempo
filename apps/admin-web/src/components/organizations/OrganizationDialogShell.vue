@@ -30,6 +30,16 @@ const requestError = computed(() => props.error ?? '');
 function handleVisibleChange(nextVisible: boolean): void {
   if (!nextVisible && !props.busy) emit('update:isOpen', false);
 }
+
+// AppDialog places its hidden initial-focus target in the dialog body, but
+// PrimeVue Dialog prefers a footer [autofocus] target when one exists. This
+// proxy receives that initial focus and forwards it to the first footer
+// action (Cancel), matching the shared destructive-confirmation convention.
+function focusCancelAction(event: FocusEvent): void {
+  const footerActions = (event.currentTarget as HTMLElement).parentElement;
+
+  footerActions?.querySelector<HTMLElement>('button')?.focus();
+}
 </script>
 
 <template>
@@ -52,6 +62,12 @@ function handleVisibleChange(nextVisible: boolean): void {
     <slot />
     <template #footer>
       <div class="flex justify-end gap-2">
+        <span
+          autofocus
+          class="sr-only"
+          tabindex="-1"
+          @focus="focusCancelAction"
+        />
         <slot name="footer-actions" />
       </div>
     </template>

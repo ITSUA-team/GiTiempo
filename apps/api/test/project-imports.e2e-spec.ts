@@ -58,6 +58,7 @@ describe('Project imports (e2e)', () => {
   let adminToken: string;
   let workspaceId: string;
   let adminUser: AuthUser;
+  let organizationEntityId: string;
 
   function board(
     overrides: {
@@ -97,6 +98,7 @@ describe('Project imports (e2e)', () => {
       .select({
         defaultBillableForTasks: projects.defaultBillableForTasks,
         name: projects.name,
+        organizationId: projects.organizationId,
         visibility: projects.visibility,
       })
       .from(projects)
@@ -148,12 +150,13 @@ describe('Project imports (e2e)', () => {
           sql`lower(${workspaceOrganizations.normalizedLogin}) = ${ORGANIZATION}`,
         ),
       );
-    await seedAllowedGitHubOrganization(db, {
+    const seeded = await seedAllowedGitHubOrganization(db, {
       workspaceId,
       organizationLogin: ORGANIZATION,
       normalizedLogin: ORGANIZATION,
       createdByUserId: admin.id,
     });
+    organizationEntityId = seeded.entity.id;
 
     adminToken = (await login(app)).accessToken;
   });
@@ -212,6 +215,7 @@ describe('Project imports (e2e)', () => {
     const stored = await readProject(response.body.results[0].projectId);
 
     expect(stored?.name).toBe(`${ORGANIZATION}/Krvn`);
+    expect(stored?.organizationId).toBe(organizationEntityId);
   });
 
   it('refuses a visibility the projects table cannot store', async () => {

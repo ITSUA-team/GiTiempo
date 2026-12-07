@@ -76,6 +76,10 @@ export function useAdminProjectsData({
   const loading = ref(true);
   const loadError = ref<string | null>(null);
   const initialLoaded = ref(false);
+  // Organization context of the currently committed rows/summary. The view
+  // compares it against the live selection so the previous context's editable
+  // rows can never render beneath a new heading while another context loads.
+  const dataOrganizationId = ref<OrganizationSelection>(null);
 
   let requestId = 0;
 
@@ -87,6 +91,7 @@ export function useAdminProjectsData({
     loading.value = true;
     loadError.value = null;
     initialLoaded.value = false;
+    dataOrganizationId.value = null;
   }
 
   async function loadProjectsData({
@@ -98,10 +103,9 @@ export function useAdminProjectsData({
       return;
     }
 
+    const selection = toValue(organizationId) ?? null;
     const currentRequest = ++requestId;
-    const organizationIdQuery = organizationIdParamForSelection(
-      toValue(organizationId) ?? null,
-    );
+    const organizationIdQuery = organizationIdParamForSelection(selection);
     loading.value = true;
     if (setError) {
       loadError.value = null;
@@ -117,17 +121,26 @@ export function useAdminProjectsData({
       ]);
 
       if (currentRequest !== requestId) return;
+      // Rows, stats, and their organization context commit together: a success
+      // for one selection can never be paired with data fetched for another.
       projects.value = sortActiveProjectsFirst(projectsData);
       summary.value = summaryData;
       members.value = membersData;
+      dataOrganizationId.value = selection;
+      loadError.value = null;
       if (setInitialLoaded) {
         initialLoaded.value = true;
       }
     } catch (error) {
       if (currentRequest !== requestId) return;
       const message = getErrorMessage(error);
-      if (setError) {
-        loadError.value = message;
+      // Every failed fetch is retryable inline: a refresh failure must not fall
+      // back to silently stale rows, and a failed selection switch must not
+      // leave the previous context's rows committed under the new heading.
+      loadError.value = message;
+      if (selection !== dataOrganizationId.value) {
+        projects.value = [];
+        summary.value = createEmptySummary();
       }
       onError?.(message, error, errorAction);
     } finally {
@@ -140,6 +153,7 @@ export function useAdminProjectsData({
   }
 
   return {
+    dataOrganizationId,
     reset,
     initialLoaded,
     loadError,

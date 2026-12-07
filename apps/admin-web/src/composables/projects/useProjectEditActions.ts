@@ -1,5 +1,9 @@
 import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from 'vue';
-import { WorkspaceRoles, type ProjectResponse } from '@gitiempo/shared';
+import {
+  WorkspaceRoles,
+  type ProjectResponse,
+  type UpdateProjectInput,
+} from '@gitiempo/shared';
 import type { ProjectEditFormInput } from '@gitiempo/web-shared';
 
 import {
@@ -97,15 +101,22 @@ export function useProjectEditActions({
 
     let savedProject: ProjectResponse | null = null;
 
+    const updateInput: UpdateProjectInput = {
+      defaultBillableForTasks: input.defaultBillableForTasks,
+      timeRoundingStepMinutes: input.timeRoundingStepMinutes,
+      visibility: input.visibility,
+    };
+    // An archived project can share its name with an active project, and the
+    // API rejects such names with a 409 even when the submitted name itself
+    // has not changed, so unchanged names are omitted from the PATCH.
+    if (input.name !== project.name) {
+      updateInput.name = input.name;
+    }
+
     savingProjectEditId.value = project.id;
 
     try {
-      savedProject = await client.updateProject(project.id, {
-        name: input.name,
-        defaultBillableForTasks: input.defaultBillableForTasks,
-        timeRoundingStepMinutes: input.timeRoundingStepMinutes,
-        visibility: input.visibility,
-      });
+      savedProject = await client.updateProject(project.id, updateInput);
       if (!isMutationCurrent()) return;
 
       for (const userId of memberIdsToAdd) {

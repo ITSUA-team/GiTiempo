@@ -168,6 +168,8 @@ function createOrganizationSummary(
     isArchived: false,
     projectCount: 3,
     activeProjectCount: 3,
+    activeTaskCount: 0,
+    runningTimeEntryCount: 0,
     updatedAt: '2026-05-01T10:00:00.000Z',
     ...overrides,
   };
@@ -269,6 +271,7 @@ const ProjectsTableStub = {
     'new-project',
     'update:expandedRows',
     'update:filters',
+    'update:page',
   ],
   props: {
     emptyDescription: { type: String, required: true },
@@ -278,7 +281,9 @@ const ProjectsTableStub = {
     isMobileViewport: { type: Boolean, required: true },
     loading: { type: Boolean, required: true },
     memberFilterOptions: { type: Array, required: true },
+    page: { type: Number, required: true },
     rows: { type: Array, required: true },
+    rowsPerPage: { type: Number, required: true },
     sourceFilterOptions: { type: Array, required: true },
     title: { type: String, required: true },
     visibilityFilterOptions: { type: Array, required: true },
@@ -286,7 +291,7 @@ const ProjectsTableStub = {
   template: `<div data-testid="projects-table">
     <h2 data-testid="projects-panel-title">{{ title }}</h2>
     <slot name="badge" />
-    {{ rows.length }} rows | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }}
+    {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }}
     <button
       v-if="rows[0]"
       data-testid="project-edit-intent"
@@ -386,11 +391,13 @@ function organizationDialogStub(
 
   return {
     name,
-    emits: ['close', submitEvent],
+    emits: ['close', 'retryGithubStatus', submitEvent],
     props: {
       busy: { type: Boolean, default: false },
       error: { type: String, default: '' },
       githubConnected: { type: Boolean, default: true },
+      githubStatusError: { type: String, default: '' },
+      githubStatusLoading: { type: Boolean, default: false },
       impact: { type: Object, default: null },
       isOpen: { type: Boolean, required: true },
       organization: { type: Object, default: null },
@@ -806,7 +813,11 @@ describe('ProjectsView', () => {
       name: 'OrganizationArchiveConfirm',
     });
     expect(dialog.props('organization')?.displayName).toBe('Northwind Labs');
-    expect(dialog.props('impact')).toEqual({ projects: 5 });
+    expect(dialog.props('impact')).toEqual({
+      projects: 4,
+      tasks: 0,
+      timeEntries: 0,
+    });
 
     await dialog
       .get('[data-testid="organization-archive-confirm-submit"]')
@@ -1163,7 +1174,7 @@ describe('ProjectsView', () => {
 
     expect(wrapper.findAll('[data-testid="skeleton"]')).toHaveLength(0);
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
-      '1 rows | 1 member filters | loading=false | search= | empty=No matching projects',
+      '1 rows | page=1 of 20 | 1 member filters | loading=false | search= | empty=No matching projects',
     );
   });
 
@@ -1405,7 +1416,7 @@ describe('ProjectsView', () => {
     await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
 
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
-      '1 rows | 0 member filters | loading=false | search=orion',
+      '1 rows | page=1 of 20 | 0 member filters | loading=false | search=orion',
     );
   });
 
@@ -1613,7 +1624,6 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      name: 'Project Orion',
       defaultBillableForTasks: true,
       timeRoundingStepMinutes: null,
       visibility: 'private',
@@ -1708,7 +1718,6 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1779,7 +1788,6 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1816,7 +1824,6 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      name: 'Project Orion',
       defaultBillableForTasks: false,
       timeRoundingStepMinutes: null,
       visibility: 'public',
@@ -1925,5 +1932,237 @@ describe('ProjectsView', () => {
         logContext: { action: 'load-projects', feature: 'projects' },
       }),
     );
+  });
+
+  it('does not expose the previous organization rows when the next organization fetch fails', async () => {
+    scopeProjectDataByOrganization([createProject()], [
+      createProject(),
+      createProject(),
+    ]);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="projects-table"]').text()).toContain('2 rows');
+
+    testMocks.listProjects.mockRejectedValueOnce(new Error('Org data failed'));
+    await wrapper
+      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Failed to load projects');
+    expect(wrapper.text()).toContain('Org data failed');
+    expect(wrapper.find('[data-testid="projects-table"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(false);
+
+    await wrapper.get('[data-testid="projects-panel"] button').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
+      'Acme Corp',
+    );
+    expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
+      '1 rows',
+    );
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    wrapper.unmount();
+  });
+
+  it('keeps the selected organization in the mobile selector while search excludes it', async () => {
+    scopeProjectDataByOrganization([createProject()], [
+      createProject(),
+      createProject(),
+    ]);
+    const wrapper = mountProjectsView(workspaceToken('A'), { mobile: true });
+    await flushPromises();
+
+    const select = wrapper
+      .findAllComponents(Select)
+      .find(
+        (component) =>
+          component.attributes('data-testid') === 'organizations-mobile-select',
+      );
+    if (!select) throw new Error('mobile organization select not found');
+    await select.vm.$emit('update:modelValue', ALLOWED_ORG_ID);
+    await flushPromises();
+
+    await wrapper
+      .get('input[aria-label="Search organizations"]')
+      .setValue('zzz-no-match');
+    await flushPromises();
+
+    expect(select.text()).toContain('Acme Corp · 3 projects');
+    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
+      'Acme Corp',
+    );
+    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+      organizationId: ALLOWED_ORG_ID,
+    });
+    wrapper.unmount();
+  });
+
+  it('resets project pagination when filters or the organization change', async () => {
+    testMocks.listProjects.mockResolvedValue(
+      Array.from({ length: 25 }, (_, index) =>
+        createProject({ name: `Project ${index}` }),
+      ),
+    );
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    const table = wrapper.findComponent({ name: 'ProjectsTable' });
+    expect(table.props('page')).toBe(1);
+    expect(table.props('rowsPerPage')).toBe(20);
+    expect(table.props('rows')).toHaveLength(25);
+
+    await table.vm.$emit('update:page', 2);
+    await flushPromises();
+    expect(table.props('page')).toBe(2);
+
+    await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+    await flushPromises();
+    expect(table.props('page')).toBe(1);
+
+    await table.vm.$emit('update:page', 2);
+    await flushPromises();
+    expect(table.props('page')).toBe(2);
+
+    await wrapper
+      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    expect(table.props('page')).toBe(1);
+    wrapper.unmount();
+  });
+
+  it('passes the GitHub status pending state into the promote dialog before the connect CTA', async () => {
+    const statusRequest = createDeferred<unknown>();
+    testMocks.getGitHubConnectionStatus.mockReturnValueOnce(statusRequest.promise);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(
+        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
+      )
+      .trigger('click');
+    const dialog = wrapper.getComponent({
+      name: 'OrganizationConvertDialog',
+    });
+    expect(dialog.props('githubConnected')).toBe(false);
+    expect(dialog.props('githubStatusLoading')).toBe(true);
+    expect(dialog.props('githubStatusError')).toBe('');
+
+    statusRequest.resolve({
+      ...connectedGitHubStatus,
+      account: null,
+      status: 'disconnected',
+    });
+    await flushPromises();
+
+    expect(dialog.props('githubStatusLoading')).toBe(false);
+    expect(dialog.props('githubConnected')).toBe(false);
+    expect(dialog.props('githubStatusError')).toBe('');
+    wrapper.unmount();
+  });
+
+  it('exposes a failed GitHub status read as a retryable dialog error', async () => {
+    testMocks.getGitHubConnectionStatus.mockRejectedValue(
+      new Error('status check failed'),
+    );
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(
+        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
+      )
+      .trigger('click');
+    const dialog = wrapper.getComponent({
+      name: 'OrganizationConvertDialog',
+    });
+    expect(dialog.props('githubConnected')).toBe(false);
+    expect(dialog.props('githubStatusError')).toBe('status check failed');
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'status check failed',
+      expect.objectContaining({
+        logContext: {
+          action: 'load-github-connection-status',
+          feature: 'organizations',
+        },
+      }),
+    );
+
+    dialog.vm.$emit('retryGithubStatus');
+    await flushPromises();
+    expect(testMocks.getGitHubConnectionStatus).toHaveBeenCalledTimes(2);
+    expect(dialog.props('githubStatusError')).toBe('status check failed');
+    wrapper.unmount();
+  });
+
+  it('exposes mobile Manage organization actions and the archived filter', async () => {
+    scopeProjectDataByOrganization([createProject()], [
+      createProject(),
+      createProject(),
+    ]);
+    const wrapper = mountProjectsView(workspaceToken('A'), { mobile: true });
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="organizations-mobile-manage"]').exists(),
+    ).toBe(false);
+
+    const mobileSelect = wrapper
+      .findAllComponents(Select)
+      .find(
+        (component) =>
+          component.attributes('data-testid') === 'organizations-mobile-select',
+      );
+    if (!mobileSelect) throw new Error('mobile organization select not found');
+    await mobileSelect.vm.$emit('update:modelValue', ALLOWED_ORG_ID);
+    await flushPromises();
+
+    const manageButton = wrapper.get(
+      '[data-testid="organizations-mobile-manage"]',
+    );
+    expect(manageButton.attributes('aria-label')).toBe('Manage Acme Corp');
+
+    const menu = wrapper.getComponent({ name: 'Menu' });
+    const items = menu.props('model') as {
+      command?: () => void;
+      label: string;
+    }[];
+    expect(items.map((item) => item.label)).toEqual([
+      'Rename',
+      'Archive',
+      'Unlink',
+    ]);
+
+    const archivedSelect = wrapper
+      .findAllComponents(Select)
+      .find(
+        (component) =>
+          component.attributes('data-testid') === 'organizations-archived-select',
+      );
+    if (!archivedSelect) throw new Error('mobile archived select not found');
+    await archivedSelect.vm.$emit('update:modelValue', 'archived');
+    await flushPromises();
+    expect(
+      wrapper.findComponent({ name: 'OrganizationsList' }).props('archivedFilter'),
+    ).toBe('archived');
+
+    items.find((item) => item.label === 'Archive')!.command!();
+    await flushPromises();
+    const dialog = wrapper.getComponent({
+      name: 'OrganizationArchiveConfirm',
+    });
+    await dialog
+      .get('[data-testid="organization-archive-confirm-submit"]')
+      .trigger('click');
+    await flushPromises();
+    expect(testMocks.archiveOrganization).toHaveBeenCalledWith(ALLOWED_ORG_ID);
+    wrapper.unmount();
   });
 });

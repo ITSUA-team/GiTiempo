@@ -2,6 +2,7 @@
 import {
 	ArchiveBoxIcon,
 	ArrowUpCircleIcon,
+	EllipsisHorizontalIcon,
 	FolderIcon,
 	InboxIcon,
 	LinkSlashIcon,
@@ -15,16 +16,22 @@ import type {
 	OrganizationSummary,
 } from '@gitiempo/shared';
 import { giTiempoSelectPt } from '@gitiempo/web-config/theme';
-import { SurfaceCard, useIsMobileViewport } from '@gitiempo/web-shared';
+import {
+	ManagementTableRowAction,
+	SurfaceCard,
+	useIsMobileViewport,
+} from '@gitiempo/web-shared';
 import Avatar from 'primevue/avatar';
 import Button from 'primevue/button';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
+import Menu from 'primevue/menu';
+import type { MenuItem } from 'primevue/menuitem';
 import Select from 'primevue/select';
 import Skeleton from 'primevue/skeleton';
 import Tag from 'primevue/tag';
-import { computed } from 'vue';
+import { computed, ref, type Component } from 'vue';
 
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
 import {
@@ -50,10 +57,13 @@ const props = withDefaults(
 		organizations: OrganizationSummary[];
 		search: string;
 		selectedId: string | null;
+		/** The selected organization from the unfiltered list, so the selector
+		 * keeps showing it while search or filters exclude it from the options. */
+		selectedOrganization?: OrganizationSummary | null;
 		sort: OrganizationListSort;
 		ungroupedCount: number;
 	}>(),
-	{ error: '', loading: false },
+	{ error: '', loading: false, selectedOrganization: null },
 );
 
 const emit = defineEmits<{
@@ -136,11 +146,42 @@ const selectEntries = computed<OrganizationSelectEntry[]>(() => [
 	})),
 ]);
 
-const activeEntry = computed<OrganizationSelectEntry>(
-	() =>
-		selectEntries.value.find((entry) => entry.id === props.selectedId) ??
-		selectEntries.value[0]!,
-);
+const activeEntry = computed<OrganizationSelectEntry>(() => {
+	const selection = props.selectedId;
+	const preset = presets.value.find((entry) => entry.id === selection);
+	if (preset) {
+		return {
+			...preset,
+			classification: null,
+			isArchived: false,
+			kind: 'preset' as const,
+		};
+	}
+
+	// The displayed value is resolved from the unfiltered list (or the parent's
+	// selected summary) so a search term can never swap it for another entry.
+	if (props.selectedOrganization && props.selectedOrganization.id === selection) {
+		return organizationSelectEntry(props.selectedOrganization);
+	}
+
+	return (
+		selectEntries.value.find((entry) => entry.id === selection) ??
+		selectEntries.value[0]!
+	);
+});
+
+function organizationSelectEntry(
+	organization: OrganizationSummary,
+): OrganizationSelectEntry {
+	return {
+		classification: organization.classification,
+		count: organization.projectCount,
+		id: organization.id,
+		isArchived: organization.isArchived,
+		kind: 'organization',
+		name: organization.displayName,
+	};
+}
 
 function projectCountLabel(count: number): string {
 	return `${count} ${count === 1 ? 'project' : 'projects'}`;
@@ -187,6 +228,112 @@ function updateSearch(value: string | undefined): void {
 function updateSort(value: OrganizationListSort): void {
 	emit('update:sort', value);
 }
+
+type OrganizationActionEmit =
+	| 'archive'
+	| 'convertToAllowed'
+	| 'delete'
+	| 'rename'
+	| 'unlink';
+
+interface OrganizationActionModel {
+	ariaLabel: string;
+	emit: OrganizationActionEmit;
+	icon: Component;
+	menuLabel: string;
+	testId: string;
+	tone: 'brand' | 'destructive';
+}
+
+/** Shared availability rules for desktop row actions and the mobile Manage menu. */
+function organizationActions(
+	organization: OrganizationSummary,
+): OrganizationActionModel[] {
+	const name = organization.displayName;
+	const actions: OrganizationActionModel[] = [
+		{
+			ariaLabel: `Rename ${name}`,
+			emit: 'rename',
+			icon: PencilSquareIcon,
+			menuLabel: 'Rename',
+			testId: 'rename',
+			tone: 'brand',
+		},
+	];
+
+	if (!organization.isArchived) {
+		actions.push({
+			ariaLabel: `Archive ${name}`,
+			emit: 'archive',
+			icon: ArchiveBoxIcon,
+			menuLabel: 'Archive',
+			testId: 'archive',
+			tone: 'destructive',
+		});
+	} else {
+		actions.push({
+			ariaLabel: `Delete ${name}`,
+			emit: 'delete',
+			icon: TrashIcon,
+			menuLabel: 'Delete',
+			testId: 'delete',
+			tone: 'destructive',
+		});
+	}
+
+	if (canConvertToAllowed(organization)) {
+		actions.push({
+			ariaLabel: `Convert ${name} to allowed`,
+			emit: 'convertToAllowed',
+			icon: ArrowUpCircleIcon,
+			menuLabel: 'Promote to allowed',
+			testId: 'convert-to-allowed',
+			tone: 'brand',
+		});
+	} else if (canUnlinkFromAllowList(organization)) {
+		actions.push({
+			ariaLabel: `Unlink ${name}`,
+			emit: 'unlink',
+			icon: LinkSlashIcon,
+			menuLabel: 'Unlink',
+			testId: 'unlink',
+			tone: 'destructive',
+		});
+	}
+
+	return actions;
+}
+
+const organizationActionEmitters: Record<
+	OrganizationActionEmit,
+	(organizationId: string) => void
+> = {
+	archive: (organizationId) => emit('archive', organizationId),
+	convertToAllowed: (organizationId) =>
+		emit('convertToAllowed', organizationId),
+	delete: (organizationId) => emit('delete', organizationId),
+	rename: (organizationId) => emit('rename', organizationId),
+	unlink: (organizationId) => emit('unlink', organizationId),
+};
+
+function emitOrganizationAction(
+	action: OrganizationActionModel,
+	organizationId: string,
+): void {
+	organizationActionEmitters[action.emit](organizationId);
+}
+
+const manageMenu = ref<InstanceType<typeof Menu>>();
+
+const manageMenuItems = computed<MenuItem[]>(() => {
+	const organization = props.selectedOrganization;
+	if (!organization) return [];
+
+	return organizationActions(organization).map((action) => ({
+		command: () => emitOrganizationAction(action, organization.id),
+		label: action.menuLabel,
+	}));
+});
 </script>
 
 <template>
@@ -271,42 +418,81 @@ function updateSort(value: OrganizationListSort): void {
       />
     </div>
     <template v-else>
-      <Select
-        v-if="mobile"
-        aria-labelledby="organizations-heading"
-        class="w-full"
-        data-testid="organizations-mobile-select"
-        :loading="loading"
-        :model-value="selectedId"
-        :options="selectEntries"
-        fluid
-        option-label="name"
-        option-value="id"
-        placeholder="All projects"
-        :pt="giTiempoSelectPt"
-        @update:model-value="select"
-      >
-        <template #value>
-          {{ activeEntry.name }} · {{ projectCountLabel(activeEntry.count) }}
-        </template>
-        <template #option="{ option }">
-          <span
-            class="min-w-0 flex-1 truncate"
-            :class="{
-              'line-through opacity-60': option.isArchived,
-            }"
-          >{{ option.name }}</span>
-          <Tag
-            v-if="badgeFor(option)"
-            class="shrink-0"
-            :pt="{ root: badgeFor(option)!.class }"
-            :value="badgeFor(option)!.label"
-          />
-          <span class="text-text-muted shrink-0 text-xs">
-            {{ projectCountLabel(option.count) }}
-          </span>
-        </template>
-      </Select>
+      <template v-if="mobile">
+        <div class="flex items-center gap-1.5">
+          <Select
+            aria-labelledby="organizations-heading"
+            class="min-w-0 flex-1"
+            data-testid="organizations-mobile-select"
+            :loading="loading"
+            :model-value="selectedId"
+            :options="selectEntries"
+            fluid
+            option-label="name"
+            option-value="id"
+            placeholder="All projects"
+            :pt="giTiempoSelectPt"
+            @update:model-value="select"
+          >
+            <template #value>
+              {{ activeEntry.name }} · {{ projectCountLabel(activeEntry.count) }}
+            </template>
+            <template #option="{ option }">
+              <span
+                class="min-w-0 flex-1 truncate"
+                :class="{
+                  'line-through opacity-60': option.isArchived,
+                }"
+              >{{ option.name }}</span>
+              <Tag
+                v-if="badgeFor(option)"
+                class="shrink-0"
+                :pt="{ root: badgeFor(option)!.class }"
+                :value="badgeFor(option)!.label"
+              />
+              <span class="text-text-muted shrink-0 text-xs">
+                {{ projectCountLabel(option.count) }}
+              </span>
+            </template>
+          </Select>
+          <Button
+            v-if="selectedOrganization"
+            :aria-label="`Manage ${selectedOrganization.displayName}`"
+            aria-haspopup="menu"
+            class="size-11 shrink-0"
+            data-testid="organizations-mobile-manage"
+            rounded
+            severity="secondary"
+            text
+            @click="manageMenu?.toggle($event)"
+          >
+            <template #icon>
+              <EllipsisHorizontalIcon
+                aria-hidden="true"
+                class="size-5"
+              />
+            </template>
+          </Button>
+        </div>
+        <Select
+          aria-label="Filter by organization status"
+          class="w-full"
+          data-testid="organizations-archived-select"
+          :model-value="archivedFilter"
+          :options="archivedOptions"
+          fluid
+          option-label="label"
+          option-value="value"
+          :pt="giTiempoSelectPt"
+          @update:model-value="updateArchivedFilter"
+        />
+        <Menu
+          ref="manageMenu"
+          aria-label="Organization actions"
+          :model="manageMenuItems"
+          popup
+        />
+      </template>
       <div
         v-else
         aria-labelledby="organizations-heading"
@@ -413,98 +599,15 @@ function updateSort(value: OrganizationListSort): void {
             <div
               class="flex shrink-0 items-center gap-0.5"
             >
-              <Button
-                v-tooltip.bottom="`Rename ${organization.displayName}`"
-                :aria-label="`Rename ${organization.displayName}`"
-                :data-testid="`organization-action-rename-${organization.id}`"
-                rounded
-                size="small"
-                text
-                :pt="{ root: 'size-8 p-0' }"
-                @click="emit('rename', organization.id)"
-              >
-                <template #icon>
-                  <PencilSquareIcon
-                    class="size-4"
-                    aria-hidden="true"
-                  />
-                </template>
-              </Button>
-              <Button
-                v-if="!organization.isArchived"
-                v-tooltip.bottom="`Archive ${organization.displayName}`"
-                :aria-label="`Archive ${organization.displayName}`"
-                :data-testid="`organization-action-archive-${organization.id}`"
-                rounded
-                severity="danger"
-                size="small"
-                text
-                :pt="{ root: 'size-8 p-0' }"
-                @click="emit('archive', organization.id)"
-              >
-                <template #icon>
-                  <ArchiveBoxIcon
-                    class="size-4"
-                    aria-hidden="true"
-                  />
-                </template>
-              </Button>
-              <Button
-                v-else
-                v-tooltip.bottom="`Delete ${organization.displayName}`"
-                :aria-label="`Delete ${organization.displayName}`"
-                :data-testid="`organization-action-delete-${organization.id}`"
-                rounded
-                severity="danger"
-                size="small"
-                text
-                :pt="{ root: 'size-8 p-0' }"
-                @click="emit('delete', organization.id)"
-              >
-                <template #icon>
-                  <TrashIcon
-                    class="size-4"
-                    aria-hidden="true"
-                  />
-                </template>
-              </Button>
-              <Button
-                v-if="canConvertToAllowed(organization)"
-                v-tooltip.bottom="`Convert ${organization.displayName} to allowed`"
-                :aria-label="`Convert ${organization.displayName} to allowed`"
-                :data-testid="`organization-action-convert-to-allowed-${organization.id}`"
-                rounded
-                size="small"
-                text
-                :pt="{ root: 'size-8 p-0' }"
-                @click="emit('convertToAllowed', organization.id)"
-              >
-                <template #icon>
-                  <ArrowUpCircleIcon
-                    class="size-4"
-                    aria-hidden="true"
-                  />
-                </template>
-              </Button>
-              <Button
-                v-else-if="canUnlinkFromAllowList(organization)"
-                v-tooltip.bottom="`Unlink ${organization.displayName}`"
-                :aria-label="`Unlink ${organization.displayName}`"
-                :data-testid="`organization-action-unlink-${organization.id}`"
-                rounded
-                severity="danger"
-                size="small"
-                text
-                :pt="{ root: 'size-8 p-0' }"
-                @click="emit('unlink', organization.id)"
-              >
-                <template #icon>
-                  <LinkSlashIcon
-                    class="size-4"
-                    aria-hidden="true"
-                  />
-                </template>
-              </Button>
+              <ManagementTableRowAction
+                v-for="action in organizationActions(organization)"
+                :key="action.emit"
+                :data-testid="`organization-action-${action.testId}-${organization.id}`"
+                :icon="action.icon"
+                :label="action.ariaLabel"
+                :tone="action.tone"
+                @click="emitOrganizationAction(action, organization.id)"
+              />
             </div>
           </div>
         </template>

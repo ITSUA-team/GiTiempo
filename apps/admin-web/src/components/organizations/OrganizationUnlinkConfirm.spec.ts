@@ -19,6 +19,7 @@ function organizationSummary(
 ): OrganizationSummary {
   return {
     activeProjectCount: 3,
+    activeTaskCount: 0,
     avatarUrl: null,
     canonicalLogin: 'acme-corp',
     classification: 'allowed',
@@ -27,6 +28,7 @@ function organizationSummary(
     id: '22222222-2222-4222-8222-222222222222',
     isArchived: false,
     projectCount: 4,
+    runningTimeEntryCount: 0,
     updatedAt: '2026-05-01T10:00:00.000Z',
     ...overrides,
   };
@@ -77,7 +79,10 @@ describe('OrganizationUnlinkConfirm', () => {
 
     expect(wrapper.text()).toContain('Unlink organization');
     expect(wrapper.text()).toContain(
-      'This will remove Acme Corp from the allowed organizations list. The organization and its projects will remain as external.',
+      'This will remove Acme Corp from the allowed organizations list. The GitHub App installation and the allow-list policy will be removed, and the organization will become external.',
+    );
+    expect(wrapper.text()).toContain(
+      'Projects keep their current tracking mode. If the organization has no projects with external references, it will be hidden from the list.',
     );
   });
 

@@ -13,6 +13,7 @@ import {
 
 const baseSummary = {
   activeProjectCount: 3,
+  activeTaskCount: 7,
   avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
   canonicalLogin: 'acme-corp',
   classification: 'allowed',
@@ -21,6 +22,7 @@ const baseSummary = {
   id: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
   isArchived: false,
   projectCount: 5,
+  runningTimeEntryCount: 1,
   updatedAt: '2026-05-01T10:00:00.000Z',
 };
 
@@ -71,6 +73,35 @@ describe('organizationSummarySchema', () => {
     expect(negative.error?.issues[0]?.path).toEqual(['activeProjectCount']);
     expect(fractional.success).toBe(false);
     expect(fractional.error?.issues[0]?.path).toEqual(['projectCount']);
+  });
+
+  it('rejects negative or fractional cascade-preview counts', () => {
+    const negativeTask = organizationSummarySchema.safeParse({
+      ...baseSummary,
+      activeTaskCount: -2,
+    });
+    const fractionalEntry = organizationSummarySchema.safeParse({
+      ...baseSummary,
+      runningTimeEntryCount: 0.5,
+    });
+
+    expect(negativeTask.success).toBe(false);
+    expect(negativeTask.error?.issues[0]?.path).toEqual(['activeTaskCount']);
+    expect(fractionalEntry.success).toBe(false);
+    expect(fractionalEntry.error?.issues[0]?.path).toEqual([
+      'runningTimeEntryCount',
+    ]);
+  });
+
+  it('accepts zero cascade-preview counts for empty organizations', () => {
+    const result = organizationSummarySchema.parse({
+      ...baseSummary,
+      activeTaskCount: 0,
+      runningTimeEntryCount: 0,
+    });
+
+    expect(result.activeTaskCount).toBe(0);
+    expect(result.runningTimeEntryCount).toBe(0);
   });
 
   it('rejects a malformed avatar URL', () => {
