@@ -110,6 +110,35 @@ describe("useDatePickerConfirmCancel", () => {
     expect(instance.overlayVisible).toBe(false);
   });
 
+  it("restores focus to the picker input on cancel", () => {
+    const picker = useDatePickerConfirmCancel<Date>();
+    const input = document.createElement("input");
+    const host = document.createElement("div");
+    host.appendChild(input);
+    document.body.appendChild(host);
+
+    const { instance } = createMockInstance(new Date("2026-03-15"), true);
+    (instance as { $el: Element }).$el = host;
+    picker.datePickerRef.value = instance as never;
+
+    picker.handleShow();
+    // Simulate the user picking a different date.
+    (instance as { modelValue: unknown }).modelValue = new Date("2026-04-20");
+    picker.handleCancel();
+
+    // Cancel reverts, hands focus back to the field, and closes — focus is
+    // applied before the close so the picker does not reopen, and it never
+    // falls to <body> when the panel unmounts.
+    expect(instance.$emit).toHaveBeenCalledWith(
+      "update:modelValue",
+      new Date("2026-03-15"),
+    );
+    expect(instance.overlayVisible).toBe(false);
+    expect(document.activeElement).toBe(input);
+
+    document.body.removeChild(host);
+  });
+
   it("does not throw when the ref is not yet mounted", () => {
     const picker = useDatePickerConfirmCancel();
     picker.datePickerRef.value = null;

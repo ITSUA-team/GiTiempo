@@ -1,5 +1,10 @@
 import { ref, type ComponentPublicInstance } from "vue";
 
+import {
+  closeDatePickerOverlay,
+  focusDatePickerInput,
+} from "./close-date-picker-overlay";
+
 /**
  * Debounce applied by the shared DateRangePicker to date-range emissions.
  * Deliberately shorter than INPUT_DEBOUNCE_MS: preset clicks and calendar
@@ -9,24 +14,16 @@ import { ref, type ComponentPublicInstance } from "vue";
 export const DATE_RANGE_PICKER_DEBOUNCE_MS = 300;
 
 /**
- * Minimal contract for the PrimeVue DatePicker instance accessed via template
- * ref. PrimeVue v4 uses Options API without an `expose` whitelist, so `data()`
- * properties are available on the public instance; only `overlayVisible` is
- * needed here.
- */
-interface DatePickerInstance
-  extends ComponentPublicInstance {
-  overlayVisible: boolean;
-}
-
-/**
  * Close-only overlay lifecycle for the automatic-application date-range
  * picker. Selections apply as they happen, so Cancel has nothing to revert:
- * canceling just closes the overlay. The overlay is hidden by assigning
- * `overlayVisible` on the component instance — PrimeVue v4 exposes all
- * `data()` properties on the public instance and has no public `hide()`
- * method. Any pending debounced selection still applies on hide, exactly like
- * a plain dismissal.
+ * canceling hands focus back to the picker input and closes the overlay. The
+ * input is focused before the close — the focus would otherwise fall to
+ * `<body>` when the panel unmounts, and refocusing a picker whose overlay is
+ * already gone would fire the input's `showOnFocus` handler and reopen the
+ * panel. Any pending debounced selection still applies on hide, exactly like
+ * a plain dismissal. The overlay is closed through the shared
+ * closeDatePickerOverlay helper, so PrimeVue's internal `overlayVisible`
+ * contract has a single owner.
  *
  * @example
  * const picker = useDateRangePicker();
@@ -37,17 +34,18 @@ interface DatePickerInstance
  * // </DatePicker>
  */
 export function useDateRangePicker() {
-  const datePickerRef = ref<DatePickerInstance | null>(null);
+  // Template-ref target: the PrimeVue DatePicker public instance. The
+  // composable only reads `$el` from it (focus restore) and delegates the
+  // `overlayVisible` write to closeDatePickerOverlay.
+  const datePickerRef = ref<ComponentPublicInstance | null>(null);
 
   function handleCancel(): void {
+    focusDatePickerInput(datePickerRef.value);
     closeOverlay();
   }
 
   function closeOverlay(): void {
-    const instance = datePickerRef.value;
-    if (instance) {
-      instance.overlayVisible = false;
-    }
+    closeDatePickerOverlay(datePickerRef.value);
   }
 
   return { datePickerRef, handleCancel, closeOverlay };

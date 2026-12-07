@@ -27,6 +27,14 @@ export type QuickPeriod =
 /** [start, end] where both bounds are local midnights of the range days. */
 export type DateRange = [Date, Date];
 
+/**
+ * [start, end] where either bound may be open (null): the shape deep-link
+ * URLs can carry when only one of the two bounds is set. Pickers accept this
+ * as input-only display state; emitted model values remain complete
+ * `DateRange` tuples.
+ */
+export type DateRangeValue = [Date | null, Date | null] | null;
+
 export const QUICK_PERIODS: { value: QuickPeriod; label: string }[] = [
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },

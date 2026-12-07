@@ -397,6 +397,7 @@ describe('InvoiceCreateDialog', () => {
     }
     expect(bodyText()).not.toContain('(optional)');
     expect(wrapper.getComponent('#invoice-sender-email').attributes('aria-required')).toBe('true');
+    expect(document.getElementById('invoice-create-date-range')?.getAttribute('aria-required')).toBe('true');
   });
 
   it.each(['Bank transfer', 'Card', 'Other', 'Cash'])('requires the applicable %s fields and permits zero work and rate', async method => {
@@ -553,6 +554,13 @@ describe('InvoiceCreateDialog', () => {
     expect(wrapper.findComponent(DateRangePicker).props('inputId')).toBe(
       'invoice-create-date-range',
     );
+    // Billing period is required in the Create dialog: the label shows an
+    // asterisk, so the inner input must announce it to assistive tech.
+    expect(wrapper.findComponent(DateRangePicker).props('required')).toBe(true);
+    const billingPeriodInput = document.getElementById(
+      'invoice-create-date-range',
+    );
+    expect(billingPeriodInput?.getAttribute('aria-required')).toBe('true');
     expect(wrapper.findAllComponents(InputNumber)).toHaveLength(2);
     expect(wrapper.findComponent(Textarea).exists()).toBe(true);
     for (const label of ['From', 'Bill to', 'Services', 'Payment', 'Personal group']) expect(bodyText()).toContain(label);

@@ -829,6 +829,14 @@ describe('InvoiceDetailView', () => {
     await editor.props('createMutation').createInvoice({title:'Updated',dateFrom:'2026-04-01',dateTo:'2026-04-30',discountPercent:0,timeEntryIds:[]});
     expect(testMocks.updateInvoice).toHaveBeenCalledWith(invoiceId,expect.objectContaining({expectedRevision:3,timeEntryIds:[]}));
   });
+  it('marks the editor billing period input as required',async()=>{
+    const wrapper=mountInvoiceDetailView('admin',true);await flushPromises();
+    await wrapper.findAll('button').find(b=>b.text()==='Edit invoice')!.trigger('click');
+    await flushPromises();
+    const picker=wrapper.getComponent(InvoiceCreateDialog).getComponent(DateRangePicker);
+    expect(picker.props('required')).toBe(true);
+    expect(picker.get('#invoice-create-date-range').attributes('aria-required')).toBe('true');
+  });
   it('moves membership through the dedicated endpoint without a business revision update',async()=>{
     testMocks.getInvoice.mockResolvedValue(createInvoice({revision:7,groupId:null}));
     const wrapper=mountInvoiceDetailView();await flushPromises();

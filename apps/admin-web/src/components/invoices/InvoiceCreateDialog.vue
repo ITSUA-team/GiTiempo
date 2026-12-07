@@ -773,6 +773,7 @@ async function handleCreate(): Promise<void> {
               v-model="dateRange"
               input-id="invoice-create-date-range"
               aria-label="Billing period"
+              required
               :invalid="dateRangeError"
               :aria-describedby="
                 dateRangeError ? 'invoice-period-error' : undefined
