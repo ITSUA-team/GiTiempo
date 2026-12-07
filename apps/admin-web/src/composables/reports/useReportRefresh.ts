@@ -10,11 +10,11 @@ interface UseReportRefreshOptions {
 }
 
 /**
- * Promotes the working date range into the applied fetch filters as changes
- * land. The shared DateRangePicker already debounces and dedupes its
- * emissions, so each settled emission applies directly and the TanStack Query
- * key change triggers a component-level refetch while previous rows stay
- * visible; a second debounce here would only stack delay.
+ * Promotes the confirmed date range into the applied fetch filters when the
+ * shared DateRangePicker emits. Emissions only happen on Confirm (draft
+ * changes never reach the parent) and are deduped by the picker, so each
+ * emission applies directly and the TanStack Query key change triggers a
+ * component-level refetch while previous rows stay visible.
  */
 export function useReportRefresh({
   applyCurrentFilters,

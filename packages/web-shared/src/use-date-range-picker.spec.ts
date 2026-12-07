@@ -7,11 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useDateRangePicker } from "./use-date-range-picker";
 
-const CANCEL_BUTTON_SELECTOR = '[data-testid="host-cancel"]';
+const CLOSE_BUTTON_SELECTOR = '[data-testid="host-close"]';
+const FOCUS_INPUT_BUTTON_SELECTOR = '[data-testid="host-focus-input"]';
 
 // Minimal host around the real PrimeVue DatePicker wired exactly like
-// DateRangePicker.vue: the composable owns the template ref and the Cancel
-// action through the buttonbar slot.
+// DateRangePicker.vue: the composable owns the template ref and its closing
+// helpers are reachable from the buttonbar slot.
 const RangePickerHost = defineComponent({
   name: "RangePickerHost",
   components: { DatePicker },
@@ -23,10 +24,17 @@ const RangePickerHost = defineComponent({
       <template #buttonbar>
         <button
           type="button"
-          data-testid="host-cancel"
-          @click="picker.handleCancel"
+          data-testid="host-focus-input"
+          @click="picker.focusOverlayInput"
         >
-          Cancel
+          Focus input
+        </button>
+        <button
+          type="button"
+          data-testid="host-close"
+          @click="picker.closeOverlay"
+        >
+          Close
         </button>
       </template>
     </DatePicker>
@@ -34,15 +42,13 @@ const RangePickerHost = defineComponent({
 });
 
 describe("useDateRangePicker", () => {
-  it("closes the overlay on cancel without reverting the selection", () => {
+  it("closes the overlay by writing the instance's overlayVisible", () => {
     const picker = useDateRangePicker();
     const instance = { overlayVisible: true };
     picker.datePickerRef.value = instance as never;
 
-    picker.handleCancel();
+    picker.closeOverlay();
 
-    // The composable takes no options at all: selections apply live, so
-    // cancel must only hide the overlay and cannot revert anything.
     expect(instance.overlayVisible).toBe(false);
   });
 
@@ -50,7 +56,7 @@ describe("useDateRangePicker", () => {
     const picker = useDateRangePicker();
     picker.datePickerRef.value = null;
 
-    expect(() => picker.handleCancel()).not.toThrow();
+    expect(() => picker.focusOverlayInput()).not.toThrow();
     expect(() => picker.closeOverlay()).not.toThrow();
   });
 
@@ -86,7 +92,7 @@ describe("useDateRangePicker", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
-    it("restores focus to the input and keeps the picker closed on cancel", async () => {
+    it("refocuses the input and closes the overlay through the shared helpers", async () => {
       const wrapper = mountPicker();
       try {
         // A user opens the overlay by focusing the input: the real
@@ -94,27 +100,36 @@ describe("useDateRangePicker", () => {
         wrapper.get("input").element.focus();
         await settle();
 
-        // The user presses the panel's Cancel button, which holds focus at
-        // that moment. The button lives inside the teleported overlay panel.
-        const cancelButton = document.querySelector(CANCEL_BUTTON_SELECTOR);
-        expect(cancelButton).not.toBeNull();
-        if (!(cancelButton instanceof HTMLElement)) {
-          throw new TypeError("cancel button did not render as an element");
-        }
-        cancelButton.focus();
-        expect(document.activeElement).toBe(cancelButton);
+        const closeButton = document.querySelector(CLOSE_BUTTON_SELECTOR);
+        expect(closeButton).not.toBeNull();
 
-        cancelButton.click();
+        // The panel button holds focus at that moment; focusOverlayInput
+        // hands it back to the field while the overlay is still open.
+        const focusButton = document.querySelector(
+          FOCUS_INPUT_BUTTON_SELECTOR,
+        );
+        if (!(focusButton instanceof HTMLElement)) {
+          throw new TypeError("focus button did not render as an element");
+        }
+        focusButton.click();
+        await settle();
+        expect(document.activeElement).toBe(wrapper.get("input").element);
+
+        if (!(closeButton instanceof HTMLElement)) {
+          throw new TypeError("close button did not render as an element");
+        }
+        closeButton.click();
         await settle();
 
-        // Activating Cancel must not leave focus dropped to <body> outside a
-        // still-open host dialog, and the picker must stay closed.
+        // The close helper writes the instance's overlayVisible and the
+        // panel unmounts; focus stays on the input instead of dropping to
+        // <body> outside a still-open host dialog.
         expect(document.activeElement).toBe(wrapper.get("input").element);
         const pickerVm = wrapper.getComponent(DatePicker).vm as unknown as {
           overlayVisible: boolean;
         };
         expect(pickerVm.overlayVisible).toBe(false);
-        expect(document.querySelector(CANCEL_BUTTON_SELECTOR)).toBeNull();
+        expect(document.querySelector(CLOSE_BUTTON_SELECTOR)).toBeNull();
       } finally {
         wrapper.unmount();
       }

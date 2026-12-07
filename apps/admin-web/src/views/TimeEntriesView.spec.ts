@@ -838,40 +838,33 @@ describe('Time Entries', () => {
     wrapper.unmount();
   });
 
-  it('applies a custom date range without Confirm and resets pagination', async () => {
+  it('applies a custom date range when the picker emits and resets pagination', async () => {
     mocks.list.mockResolvedValueOnce(response([editable], 21)).mockResolvedValue(response([], 21, 2));
-    vi.useFakeTimers();
     const { wrapper } = render();
     await flushPromises();
     await wrapper.get('button[aria-label="Next page"]').trigger('click');
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 2, expect.anything());
 
-    const datePicker = wrapper.getComponent(DatePicker);
+    const picker = wrapper.getComponent(SharedUi.DateRangePicker);
     const start = new Date(2026, 3, 17);
     const end = new Date(2026, 3, 20);
-    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
-    await flushPromises();
-    datePicker.vm.$emit('show');
-    await flushPromises();
-    // One click applies a single-day range through the debounce: no Confirm step.
-    datePicker.vm.$emit('update:modelValue', [start, null]);
-    await vi.advanceTimersByTimeAsync(300);
+    // An emission already carries the confirmed value: a one-click partial
+    // selection confirms as a single day, so the list refetches page 1.
+    picker.vm.$emit('update:modelValue', [start, start]);
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: start.toISOString(), dateTo: new Date(2026, 3, 18).toISOString(),
     }));
 
-    datePicker.vm.$emit('update:modelValue', [start, end]);
-    await vi.advanceTimersByTimeAsync(300);
+    picker.vm.$emit('update:modelValue', [start, end]);
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: start.toISOString(), dateTo: new Date(2026, 3, 21).toISOString(),
     }));
-    expect(wrapper.getComponent(SharedUi.DateRangePicker).props('modelValue')).toEqual([start, end]);
+    expect(picker.props('modelValue')).toEqual([start, end]);
 
-    datePicker.vm.$emit('update:modelValue', null);
-    await vi.advanceTimersByTimeAsync(300);
+    picker.vm.$emit('update:modelValue', null);
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({ dateFrom: undefined, dateTo: undefined }));
     wrapper.unmount();
@@ -887,21 +880,28 @@ describe('Time Entries', () => {
     wrapper.getComponent(DatePicker).vm.$emit('show');
     await flushPromises();
 
+    // A preset only sets the draft: Confirm applies it and closes the
+    // overlay, so the second session reopens through the field focus.
     await wrapper.get('[data-testid="date-range-preset-last-week"]').trigger('click');
-    await vi.advanceTimersByTimeAsync(300);
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: new Date(2026, 3, 6).toISOString(), dateTo: new Date(2026, 3, 13).toISOString(),
     }));
 
-    // Rapid preset switches inside the debounce coalesce into a single
-    // deferred request: only the final settled range reaches the server.
-    // Late-response rejection is covered separately by the late-rows tests.
+    // Rapid preset switches never emit early: both drafts coalesce into the
+    // single emission that Confirm applies after the overlay reopens.
+    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
+    await flushPromises();
+    wrapper.getComponent(DatePicker).vm.$emit('show');
+    await flushPromises();
     await wrapper.get('[data-testid="date-range-preset-this-month"]').trigger('click');
     await flushPromises();
-    await wrapper.get('[data-testid="date-range-preset-last-month"]').trigger('click');
     expect(mocks.list).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(300);
+    await wrapper.get('[data-testid="date-range-preset-last-month"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
     await flushPromises();
     expect(mocks.list).toHaveBeenCalledTimes(3);
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
@@ -911,20 +911,13 @@ describe('Time Entries', () => {
   });
 
   it('rejects late rows from a superseded date range request', async () => {
-    vi.useFakeTimers();
     const { wrapper } = render();
-    await flushPromises();
-    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
-    await flushPromises();
-    const datePicker = wrapper.getComponent(DatePicker);
-    datePicker.vm.$emit('show');
     await flushPromises();
 
     let resolveStale!: (value: ReturnType<typeof response>) => void;
     const staleRange = [new Date(2026, 3, 6), new Date(2026, 3, 12)];
     mocks.list.mockImplementationOnce(() => new Promise<ReturnType<typeof response>>(done => { resolveStale = done; }));
-    datePicker.vm.$emit('update:modelValue', staleRange);
-    await vi.advanceTimersByTimeAsync(SharedUi.DATE_RANGE_PICKER_DEBOUNCE_MS);
+    wrapper.getComponent(SharedUi.DateRangePicker).vm.$emit('update:modelValue', staleRange);
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: new Date(2026, 3, 6).toISOString(), dateTo: new Date(2026, 3, 13).toISOString(),
@@ -932,8 +925,7 @@ describe('Time Entries', () => {
 
     // A second range change supersedes the still-hanging request.
     mocks.list.mockImplementationOnce(() => Promise.resolve(response([editable])));
-    datePicker.vm.$emit('update:modelValue', [new Date(2026, 3, 17), new Date(2026, 3, 20)]);
-    await vi.advanceTimersByTimeAsync(SharedUi.DATE_RANGE_PICKER_DEBOUNCE_MS);
+    wrapper.getComponent(SharedUi.DateRangePicker).vm.$emit('update:modelValue', [new Date(2026, 3, 17), new Date(2026, 3, 20)]);
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: new Date(2026, 3, 17).toISOString(), dateTo: new Date(2026, 3, 21).toISOString(),

@@ -11,10 +11,7 @@ import type {
 } from "@gitiempo/shared";
 import { ApiError } from "@gitiempo/web-shared/http";
 
-import {
-  DATE_RANGE_PICKER_DEBOUNCE_MS,
-  INPUT_DEBOUNCE_MS,
-} from "@gitiempo/web-shared";
+import { INPUT_DEBOUNCE_MS } from "@gitiempo/web-shared";
 import {
   timeEntriesKeys,
   userProjectsKeys,
@@ -409,7 +406,7 @@ async function mountView(
           template: '<button type="button" @click="$emit(\'click\')">{{ label }}</button>',
         },
         DatePicker: {
-          emits: ["update:modelValue"],
+          emits: ["update:modelValue", "show", "hide"],
           props: [
             "dateFormat",
             "inputId",
@@ -460,8 +457,14 @@ async function mountView(
                 :data-show-clear="String(showClear === true || showClear === '')"
                 :data-show-icon="String(showIcon === true || showIcon === '')"
                 type="button"
-                @click="$emit('update:modelValue', [new Date(2026, 3, 1, 0, 0, 0, 0), new Date(2026, 3, 21, 0, 0, 0, 0)])"
+                @click="$emit('show')"
               >{{ formatRange(modelValue) }}</button>
+              <button
+                v-if="inputId === 'time-entries-date-range'"
+                data-testid="date-range-filter-select-range"
+                type="button"
+                @click="$emit('update:modelValue', [new Date(2026, 3, 1, 0, 0, 0, 0), new Date(2026, 3, 21, 0, 0, 0, 0)])"
+              >Select full range</button>
               <button
                 v-if="inputId === 'time-entries-date-range'"
                 data-testid="date-range-filter-start-only"
@@ -474,6 +477,10 @@ async function mountView(
                 type="button"
                 @click="$emit('update:modelValue', null)"
               >Clear</button>
+              <slot
+                v-if="inputId === 'time-entries-date-range'"
+                name="buttonbar"
+              />
             </div>
           `,
         },
@@ -1247,7 +1254,8 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
-    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    await wrapper.get('[data-testid="date-range-filter-select-range"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1698,7 +1706,8 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
-    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    await wrapper.get('[data-testid="date-range-filter-select-range"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1707,8 +1716,11 @@ describe("TimeEntriesView", () => {
     await flushPromises();
     await wrapper.get('[data-testid="paginator-page-2"]').trigger("click");
     await flushPromises();
+    // The confirmable clear is draft-only, so the picker must reopen first:
+    // the applied range becomes the confirmable snapshot exactly on show.
+    await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
     await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
-    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({
@@ -1729,7 +1741,7 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter-start-only"]').trigger("click");
-    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1747,8 +1759,12 @@ describe("TimeEntriesView", () => {
       taskId: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f2002",
     });
 
+    await flushPromises();
+    // Same as the full-range clear: reopen so the applied single day becomes
+    // the snapshot, then confirm the empty draft.
+    await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
     await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
-    vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({

@@ -13,7 +13,6 @@ import {
   type DateRange,
   type DateRangeValue,
 } from "../date-range-periods";
-import { DATE_RANGE_PICKER_DEBOUNCE_MS } from "../use-date-range-picker";
 
 const DatePickerStub = defineComponent({
   name: "DatePickerStub",
@@ -39,9 +38,9 @@ const DatePickerStub = defineComponent({
   watch: {
     // The real DatePicker toggles its overlay via v-if + transition, so show
     // and hide fire from the overlayVisible transition, not from explicit
-    // open/close calls. The composable closes by assigning overlayVisible,
-    // and hide must fire for that path so the flush-on-hide behavior is
-    // exercised.
+    // open/close calls. Confirm and Cancel close by assigning overlayVisible,
+    // and hide must fire for that path so the button-close bookkeeping (and,
+    // for a plain dismissal, the draft revert) is exercised.
     overlayVisible(value: boolean): void {
       this.$emit(value ? "show" : "hide");
     },
@@ -52,6 +51,8 @@ const DatePickerStub = defineComponent({
     },
     // Mirrors the real onClearClick contract: updateModel(null) plus closing
     // the overlay, delivered through the clearicon slot as clearCallback.
+    // The picker's own Clear affordance does not use it — clearing is a
+    // draft change now — so a click must come from the slot-rendered button.
     emitClear(): void {
       this.$emit("update:modelValue", null);
       this.overlayVisible = false;
@@ -134,8 +135,8 @@ function mountPicker(modelValue: DateRangeValue = null, extraProps: Record<strin
 }
 
 // Mounts the real PrimeVue DatePicker so typing drives its actual text
-// parser: manual input reaches the parent through the same emission
-// channel as calendar selections.
+// parser: manual input reaches the parent through the same draft channel as
+// calendar selections.
 function mountRealPicker(modelValue: DateRangeValue = null) {
   const wrapper = mount(DateRangePicker, {
     props: { modelValue, placeholder: "Date range" },
@@ -167,12 +168,19 @@ const JUNE_RANGE: DateRange = [new Date(2026, 5, 1), new Date(2026, 5, 30)];
 // Invoice edit and copy rebuild billing periods from noon timestamps; the
 // presets resolve to local midnight. Same calendar days must compare equal.
 const NOON_JAN_12 = new Date(2026, 0, 12, 12, 0);
-const NOON_JAN_14 = new Date(2026, 0, 14, 12, 0);
 const NOON_JAN_18 = new Date(2026, 0, 18, 12, 0);
 
 function emittedValues(wrapper: TypeOfWrapper): unknown[] {
   const records = wrapper.emitted("update:modelValue") ?? [];
   return records.map((events: unknown[]) => events[0]);
+}
+
+function confirmButton(wrapper: TypeOfWrapper) {
+  return wrapper.get('[data-testid="date-range-confirm"]');
+}
+
+function confirmDisabled(wrapper: TypeOfWrapper): boolean {
+  return confirmButton(wrapper).attributes("disabled") !== undefined;
 }
 
 beforeEach(() => {
@@ -207,7 +215,7 @@ describe("DateRangePicker", () => {
       expect(bar.text()).not.toContain("Last 30 days");
     });
 
-    it("applies a preset range immediately to the picker and stays open", async () => {
+    it("selects a preset as a draft without emitting and stays open", async () => {
       const wrapper = mountPicker();
       const stub = stubVm(wrapper);
       stub.open();
@@ -216,22 +224,24 @@ describe("DateRangePicker", () => {
 
       expect(stubProps(wrapper).modelValue).toEqual([JAN_12, JAN_18]);
       expect(stub.overlayVisible).toBe(true);
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(confirmDisabled(wrapper)).toBe(false);
     });
 
-    it("emits the preset range after debounce", async () => {
+    it("emits the preset range on Confirm and closes the overlay", async () => {
       const wrapper = mountPicker();
-      stubVm(wrapper).open();
+      const stub = stubVm(wrapper);
+      stub.open();
 
       await wrapper.get('[data-testid="date-range-preset-today"]').trigger("click");
-
-      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
-
-      vi.advanceTimersByTime(300);
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
 
       expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
+      expect(stub.overlayVisible).toBe(false);
     });
 
-    it("highlights the active preset with a tinted pill", async () => {
+    it("highlights the active preset from the unconfirmed draft", async () => {
       const wrapper = mountPicker();
       stubVm(wrapper).open();
 
@@ -249,6 +259,7 @@ describe("DateRangePicker", () => {
       expect(
         wrapper.get('[data-testid="date-range-preset-last-week"]').classes(),
       ).toContain("hover:bg-accent-tint/50");
+      expect(emittedValues(wrapper)).toEqual([]);
     });
 
     it("matches a preset when the parent value holds other times of the same days", () => {
@@ -289,7 +300,7 @@ describe("DateRangePicker", () => {
       ).toContain("min-h-[44px]");
     });
 
-    it("coalesces rapid preset switching into a single emission", async () => {
+    it("keeps only the last preset as the draft and emits it once on Confirm", async () => {
       const wrapper = mountPicker();
       stubVm(wrapper).open();
 
@@ -297,26 +308,71 @@ describe("DateRangePicker", () => {
       await wrapper.get('[data-testid="date-range-preset-this-week"]').trigger("click");
       await wrapper.get('[data-testid="date-range-preset-last-week"]').trigger("click");
 
-      vi.advanceTimersByTime(300);
+      expect(emittedValues(wrapper)).toEqual([]);
+
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
 
       expect(emittedValues(wrapper)).toEqual([
         [new Date(2026, 0, 5), new Date(2026, 0, 11)],
       ]);
     });
 
-    it("does not re-emit when a preset resolves to the applied value on the same days", async () => {
+    it("keeps Confirm disabled for a preset that resolves to the applied value on the same days", async () => {
       const wrapper = mountPicker([NOON_JAN_12, NOON_JAN_18]);
       stubVm(wrapper).open();
 
-      await wrapper.get('[data-testid="date-range-preset-this-week"]').trigger("click");
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      expect(confirmDisabled(wrapper)).toBe(true);
 
+      // The preset resolves to local midnight while the parent holds noon
+      // timestamps of the same days: same days, so the draft is not dirty.
+      await wrapper.get('[data-testid="date-range-preset-this-week"]').trigger("click");
+      await nextTick();
+
+      expect(confirmDisabled(wrapper)).toBe(true);
       expect(wrapper.emitted("update:modelValue")).toBeUndefined();
     });
   });
 
+  describe("confirm", () => {
+    it("normalizes a partial draft to a single-day range on Confirm", async () => {
+      const wrapper = mountPicker();
+      const stub = stubVm(wrapper);
+      stub.open();
+
+      stub.emitValue([JAN_14, null]);
+      await nextTick();
+
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
+      // The mirror stays partial so the single-day range displays once.
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
+      expect(stub.overlayVisible).toBe(false);
+    });
+
+    it("disables Confirm while the draft matches the snapshot", () => {
+      const wrapper = mountPicker([JAN_5, FEB_2]);
+      stubVm(wrapper).open();
+
+      expect(confirmDisabled(wrapper)).toBe(true);
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    });
+
+    it("enables Confirm once the draft differs from the snapshot", async () => {
+      const wrapper = mountPicker([JAN_5, FEB_2]);
+      stubVm(wrapper).open();
+
+      stubVm(wrapper).emitValue([JAN_14, FEB_2]);
+      await nextTick();
+
+      expect(confirmDisabled(wrapper)).toBe(false);
+    });
+  });
+
   describe("single-session range selection", () => {
-    it("applies a single-day range for a partial selection and stays open", async () => {
+    it("keeps a partial selection as a draft that stays open without emitting", async () => {
       const wrapper = mountPicker();
       const stub = stubVm(wrapper);
       stub.open();
@@ -325,28 +381,28 @@ describe("DateRangePicker", () => {
       await nextTick();
 
       expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
-
-      vi.advanceTimersByTime(300);
-
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
+      expect(emittedValues(wrapper)).toEqual([]);
       expect(stub.overlayVisible).toBe(true);
+      expect(confirmDisabled(wrapper)).toBe(false);
     });
 
-    it("completes a custom range on the second click within one session", async () => {
+    it("completes a custom range as a draft on the second click and emits it on Confirm", async () => {
       const wrapper = mountPicker();
       const stub = stubVm(wrapper);
       stub.open();
 
       stub.emitValue([JAN_14, null]);
-      vi.advanceTimersByTime(300);
+      await nextTick();
       stub.emitValue([JAN_14, FEB_2]);
-      vi.advanceTimersByTime(300);
+      await nextTick();
 
-      expect(emittedValues(wrapper)).toEqual([
-        [JAN_14, JAN_14],
-        [JAN_14, FEB_2],
-      ]);
-      expect(stub.overlayVisible).toBe(true);
+      expect(emittedValues(wrapper)).toEqual([]);
+
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
+      expect(stub.overlayVisible).toBe(false);
     });
 
     it("restarts the selection when the second clicked day precedes the pending start", async () => {
@@ -354,45 +410,23 @@ describe("DateRangePicker", () => {
       stubVm(wrapper).open();
 
       // PrimeVue reports a second click before the pending start as a new
-      // selection instead of an inverted range, so the earlier day applies
-      // as a single day and neither feedback nor an inverted emission occur.
+      // selection instead of an inverted range, so the earlier day becomes
+      // the next single-day draft without feedback or emissions.
       stubVm(wrapper).emitValue([JAN_14, null]);
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      await nextTick();
       stubVm(wrapper).emitValue([JAN_5, null]);
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      await nextTick();
 
-      expect(emittedValues(wrapper)).toEqual([
-        [JAN_14, JAN_14],
-        [JAN_5, JAN_5],
-      ]);
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_5, null]);
       expect(
         wrapper.find('[data-testid="date-range-invalid-message"]').exists(),
       ).toBe(false);
-    });
 
-    it("emits only the final range when selections arrive within the debounce window", () => {
-      const wrapper = mountPicker();
-      stubVm(wrapper).open();
-
-      stubVm(wrapper).emitValue([JAN_14, null]);
-      stubVm(wrapper).emitValue([JAN_14, FEB_2]);
-
-      vi.advanceTimersByTime(300);
-
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
-    });
-
-    it("emits null when the picker clears the value", async () => {
-      const wrapper = mountPicker([JAN_5, FEB_2]);
-      stubVm(wrapper).open();
-
-      stubVm(wrapper).emitValue(null);
+      await confirmButton(wrapper).trigger("click");
       await nextTick();
 
-      vi.advanceTimersByTime(300);
-
-      expect(emittedValues(wrapper)).toEqual([null]);
-      expect(stubProps(wrapper).modelValue).toBe(null);
+      expect(emittedValues(wrapper)).toEqual([[JAN_5, JAN_5]]);
     });
   });
 
@@ -415,23 +449,27 @@ describe("DateRangePicker", () => {
       wrapper.unmount();
     });
 
-    it("parses a typed complete range and emits it after the debounce", async () => {
+    it("keeps a typed complete range as a draft and commits it on Enter", async () => {
       const wrapper = mountRealPicker();
+      const input = wrapper.get("input");
 
-      await wrapper.get("input").setValue("Jan 14, 2026 - Jan 18, 2026");
-
-      // The typed range applies through the debounce before reaching the
-      // parent, exactly like a calendar selection.
-      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
-
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      await input.trigger("focus");
+      await nextTick();
+      await input.setValue("Jan 14, 2026 - Jan 18, 2026");
       await nextTick();
 
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_18]]);
+      // The typed range stays a draft until the commit gesture.
+      expect(emittedValues(wrapper)).toEqual([]);
       expect(wrapper.getComponent(DatePicker).props("modelValue")).toEqual([
         JAN_14,
         JAN_18,
       ]);
+
+      await input.trigger("keydown", { key: "Enter", code: "Enter" });
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_18]]);
+      wrapper.unmount();
     });
 
     it("emits nothing for typed text that cannot be parsed", async () => {
@@ -439,11 +477,11 @@ describe("DateRangePicker", () => {
 
       await wrapper.get("input").setValue("not a date");
       await nextTick();
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
-      await nextTick();
 
-      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      expect(emittedValues(wrapper)).toEqual([]);
       expect(wrapper.getComponent(DatePicker).props("modelValue")).toBe(null);
+
+      wrapper.unmount();
     });
 
     it("rejects a typed inverted range on Enter and keeps the last valid selection", async () => {
@@ -455,12 +493,13 @@ describe("DateRangePicker", () => {
       await input.trigger("focus");
       await nextTick();
       await input.setValue("Feb 2, 2026 - Jan 14, 2026");
+      await nextTick();
       await input.trigger("keydown", { key: "Enter", code: "Enter" });
       await nextTick();
 
       // PrimeVue drops the inverted text before update:modelValue; the
-      // component must not emit and must keep the previously applied range.
-      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      // component must not emit and must keep the applied range.
+      expect(emittedValues(wrapper)).toEqual([]);
       expect(
         wrapper.getComponent(DatePicker).props("modelValue"),
       ).toEqual([JAN_5, FEB_2]);
@@ -480,13 +519,14 @@ describe("DateRangePicker", () => {
       wrapper.unmount();
     });
 
-    it("restores the error state once the corrected range is typed", async () => {
+    it("restores the error state once the corrected range is typed and commits on Enter", async () => {
       const wrapper = mountRealPicker([JAN_5, FEB_2]);
       const input = wrapper.get("input");
 
       await input.trigger("focus");
       await nextTick();
       await input.setValue("Feb 2, 2026 - Jan 14, 2026");
+      await nextTick();
       await input.trigger("keydown", { key: "Enter", code: "Enter" });
       await nextTick();
       expect(
@@ -495,36 +535,39 @@ describe("DateRangePicker", () => {
 
       await input.setValue("Jan 14, 2026 - Feb 2, 2026");
       await nextTick();
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
-      await nextTick();
 
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
+      expect(emittedValues(wrapper)).toEqual([]);
       expect(
         document.querySelector('[data-testid="date-range-invalid-message"]'),
       ).toBe(null);
+
+      await input.trigger("keydown", { key: "Enter", code: "Enter" });
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
       // PrimeVue removes the markers once the field is valid again.
       expect(input.attributes("aria-invalid")).toBeUndefined();
       expect(input.attributes("aria-describedby")).toBeUndefined();
 
       wrapper.unmount();
     });
-  });
 
-  describe("duplicate emission guard", () => {
-    it("emits only once when the same complete range is reselected", () => {
-      const wrapper = mountPicker();
-      stubVm(wrapper).open();
+    it("emits nothing when Enter commits a range the parent already holds", async () => {
+      const wrapper = mountRealPicker([JAN_14, JAN_18]);
+      const input = wrapper.get("input");
 
-      stubVm(wrapper).emitValue([JAN_14, JAN_18]);
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_18]]);
+      await input.trigger("focus");
+      await nextTick();
+      await input.setValue("Jan 14, 2026 - Jan 18, 2026");
+      await nextTick();
+      await input.trigger("keydown", { key: "Enter", code: "Enter" });
+      await nextTick();
 
-      stubVm(wrapper).emitValue([JAN_14, JAN_18]);
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      // Enter routes through the same dedupe as Confirm: an unchanged
+      // effective range must not re-emit.
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
 
-      // The reselection matches the applied range, so no duplicate emission
-      // (and therefore no duplicate downstream refresh) may occur.
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_18]]);
+      wrapper.unmount();
     });
   });
 
@@ -537,7 +580,6 @@ describe("DateRangePicker", () => {
 
       stubVm(wrapper).emitValue([FEB_2, JAN_14]);
       await nextTick();
-      vi.advanceTimersByTime(300);
 
       expect(wrapper.emitted("update:modelValue")).toBeUndefined();
       const message = wrapper.get('[data-testid="date-range-invalid-message"]');
@@ -545,8 +587,8 @@ describe("DateRangePicker", () => {
       expect(message.text()).toContain(
         "End date must be on or after the start date.",
       );
-      // The unapplied selection does not stick in the mirror: the picker
-      // keeps the last valid selection instead.
+      // The inverted selection does not stick in the draft: the picker keeps
+      // the applied snapshot instead.
       expect(stubProps(wrapper).modelValue).toBe(null);
 
       // The error message is described for the inner input next to any
@@ -577,26 +619,31 @@ describe("DateRangePicker", () => {
       );
     });
 
-    it("clears the feedback and emits once the range is corrected", async () => {
+    it("clears the feedback and emits once the range is corrected and confirmed", async () => {
       const wrapper = mountPicker();
       stubVm(wrapper).open();
 
       stubVm(wrapper).emitValue([FEB_2, JAN_14]);
+      await nextTick();
       stubVm(wrapper).emitValue([JAN_14, FEB_2]);
       await nextTick();
-      vi.advanceTimersByTime(300);
 
       expect(
         wrapper.find('[data-testid="date-range-invalid-message"]').exists(),
       ).toBe(false);
+
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
+
       expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
     });
   });
 
   describe("clear action", () => {
-    it("exposes Clear as a named keyboard-activatable button", async () => {
+    it("clears the draft and applies the clear on Confirm", async () => {
       const wrapper = mountPicker([JAN_5, FEB_2]);
-      stubVm(wrapper).open();
+      const stub = stubVm(wrapper);
+      stub.open();
 
       const clearButton = wrapper.get('[aria-label="Clear date range"]');
 
@@ -605,11 +652,18 @@ describe("DateRangePicker", () => {
 
       await clearButton.trigger("click");
       await nextTick();
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+
+      // Clear is a draft change: nothing is emitted yet and the overlay
+      // stays open so Confirm can apply the clear.
+      expect(stubProps(wrapper).modelValue).toBe(null);
+      expect(stub.overlayVisible).toBe(true);
+      expect(emittedValues(wrapper)).toEqual([]);
+
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
 
       expect(emittedValues(wrapper)).toEqual([null]);
-      expect(stubProps(wrapper).modelValue).toBe(null);
-      expect(stubVm(wrapper).overlayVisible).toBe(false);
+      expect(stub.overlayVisible).toBe(false);
     });
 
     it("hides the clear affordance while no range is applied", () => {
@@ -634,69 +688,40 @@ describe("DateRangePicker", () => {
 
       wrapper.unmount();
     });
-
-    it("normalizes a mid-selection session to the single-date mirror before the next open", async () => {
-      const wrapper = mountPicker();
-      stubVm(wrapper).open();
-
-      stubVm(wrapper).emitValue([JAN_14, null]);
-      await nextTick();
-      stubVm(wrapper).close();
-      await nextTick();
-
-      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
-    });
-
-    it("keeps the multi-day mirror complete through close", async () => {
-      const wrapper = mountPicker();
-      stubVm(wrapper).open();
-
-      stubVm(wrapper).emitValue([JAN_14, FEB_2]);
-      await nextTick();
-      stubVm(wrapper).close();
-      await nextTick();
-
-      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, FEB_2]);
-    });
   });
 
   describe("cancel", () => {
-    it("keeps the applied selection and closes on cancel", async () => {
+    it("reverts the draft to the applied value and closes without emitting", async () => {
       const wrapper = mountPicker([JAN_5, FEB_2]);
       const stub = stubVm(wrapper);
       stub.open();
 
-      stubVm(wrapper).emitValue([JAN_14, FEB_2]);
-      vi.advanceTimersByTime(300);
+      stub.emitValue([JAN_14, FEB_2]);
       await nextTick();
 
       await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
       await nextTick();
 
-      // Selections apply live, so cancel must not revert or emit anything
-      // more: the applied range stays and the overlay just closes.
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
-      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, FEB_2]);
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_5, FEB_2]);
       expect(stub.overlayVisible).toBe(false);
     });
 
-    it("applies a pending selection instead of dropping it when cancel closes the overlay", async () => {
+    it("keeps an externally applied value across cancel", async () => {
       const wrapper = mountPicker([JAN_5, FEB_2]);
       const stub = stubVm(wrapper);
       stub.open();
-      // Real usage always keeps the overlay open for at least one frame; the
-      // open/close writes must not collapse into one scheduler flush or the
-      // stub's show/hide watcher sees no net change.
+
+      // An external reset lands while the overlay stays open and replaces
+      // both the draft and the snapshot.
+      await wrapper.setProps({ modelValue: JUNE_RANGE as DateRange });
       await nextTick();
 
-      stubVm(wrapper).emitValue([JAN_14, FEB_2]);
       await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
       await nextTick();
 
-      // Close-only cancel behaves like dismissal: the debounced selection
-      // that was in flight when cancel ran is flushed on hide, never lost.
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
-      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, FEB_2]);
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(stubProps(wrapper).modelValue).toEqual(JUNE_RANGE);
       expect(stub.overlayVisible).toBe(false);
     });
 
@@ -706,26 +731,62 @@ describe("DateRangePicker", () => {
       stub.open();
 
       await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
+      await nextTick();
 
       expect(wrapper.emitted("update:modelValue")).toBeUndefined();
       expect(stubProps(wrapper).modelValue).toEqual([JAN_5, FEB_2]);
       expect(stub.overlayVisible).toBe(false);
     });
+
+    it("clears inline feedback when cancel reverts the draft", async () => {
+      const wrapper = mountPicker([JAN_5, FEB_2]);
+      stubVm(wrapper).open();
+
+      stubVm(wrapper).emitValue([FEB_2, JAN_14]);
+      await nextTick();
+      expect(
+        wrapper.find('[data-testid="date-range-invalid-message"]').exists(),
+      ).toBe(true);
+
+      await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
+      await nextTick();
+
+      expect(
+        wrapper.find('[data-testid="date-range-invalid-message"]').exists(),
+      ).toBe(false);
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    });
   });
 
-  describe("overlay close", () => {
-    it("flushes a pending selection so it is never lost", async () => {
+  describe("overlay dismissal", () => {
+    it("reverts an unconfirmed partial draft when the overlay closes without a button", async () => {
       const wrapper = mountPicker();
       const stub = stubVm(wrapper);
       stub.open();
+      await nextTick();
 
-      stubVm(wrapper).emitValue([JAN_14, FEB_2]);
+      stub.emitValue([JAN_14, null]);
       await nextTick();
       stub.close();
       await nextTick();
 
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
-      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, FEB_2]);
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(stubProps(wrapper).modelValue).toBe(null);
+    });
+
+    it("reverts an unconfirmed complete draft when dismissed", async () => {
+      const wrapper = mountPicker();
+      const stub = stubVm(wrapper);
+      stub.open();
+      await nextTick();
+
+      stub.emitValue([JAN_14, FEB_2]);
+      await nextTick();
+      stub.close();
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(stubProps(wrapper).modelValue).toBe(null);
     });
   });
 
@@ -738,19 +799,26 @@ describe("DateRangePicker", () => {
       expect(stubProps(wrapper).modelValue).toEqual(JUNE_RANGE);
     });
 
-    it("keeps the partial raw selection across parent echoes so the next click completes the range", async () => {
+    it("keeps the partial raw draft across a confirmed single-day echo", async () => {
       const wrapper = mountPicker();
       stubVm(wrapper).open();
 
       stubVm(wrapper).emitValue([JAN_14, null]);
-      vi.advanceTimersByTime(300);
+      await nextTick();
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
 
       await wrapper.setProps({ modelValue: [JAN_14, JAN_14] as DateRange });
+      await nextTick();
 
       expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
 
       stubVm(wrapper).emitValue([JAN_14, FEB_2]);
-      vi.advanceTimersByTime(300);
+      await nextTick();
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
 
       expect(emittedValues(wrapper)).toEqual([
         [JAN_14, JAN_14],
@@ -773,50 +841,6 @@ describe("DateRangePicker", () => {
       await wrapper.setProps({ modelValue: JUNE_RANGE as DateRange });
 
       expect(stubProps(wrapper).modelValue).toEqual(JUNE_RANGE);
-    });
-
-    it("keeps an externally applied value across cancel after a mid-session external change", async () => {
-      const wrapper = mountPicker([JAN_5, FEB_2]);
-      const stub = stubVm(wrapper);
-      stub.open();
-
-      // An external reset lands while the overlay stays open.
-      await wrapper.setProps({ modelValue: JUNE_RANGE as DateRange });
-      await nextTick();
-
-      await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
-      await nextTick();
-
-      // Cancel does not revert to any snapshot: the external value stays
-      // applied, nothing is emitted, and the overlay closes.
-      expect(emittedValues(wrapper)).toEqual([]);
-      expect(stubProps(wrapper).modelValue).toEqual(JUNE_RANGE);
-      expect(stub.overlayVisible).toBe(false);
-    });
-
-    it("supersedes a pending selection when the parent restores the previously emitted value", async () => {
-      const wrapper = mountPicker();
-      stubVm(wrapper).open();
-
-      stubVm(wrapper).emitValue([JAN_14, JAN_14]);
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
-      await nextTick();
-
-      // B waits for the debounce deadline...
-      stubVm(wrapper).emitValue([JAN_18, JAN_18]);
-
-      // ...while the parent restores the applied value with a fresh, equal
-      // tuple. The pending selection is superseded even though the values
-      // match by day.
-      await wrapper.setProps({
-        modelValue: [NOON_JAN_14, NOON_JAN_14] as DateRange,
-      });
-      await nextTick();
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
-      await nextTick();
-
-      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
-      expect(stubProps(wrapper).modelValue).toEqual([NOON_JAN_14, null]);
     });
   });
 
@@ -849,22 +873,25 @@ describe("DateRangePicker", () => {
       upper.unmount();
     });
 
-    it("emits the completed range when the user finishes a lower-bound-only value", async () => {
+    it("emits the completed range when the user confirms the finishing click", async () => {
       const wrapper = mountPicker([JAN_14, null]);
       stubVm(wrapper).open();
 
       stubVm(wrapper).emitValue([JAN_14, FEB_2]);
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      await nextTick();
+      await confirmButton(wrapper).trigger("click");
       await nextTick();
 
       expect(emittedValues(wrapper)).toEqual([[JAN_14, FEB_2]]);
     });
 
-    it("emits the clear when the user clears an open-ended value", async () => {
+    it("emits the clear when the user clears and confirms an open-ended value", async () => {
       const wrapper = mountPicker([null, JAN_18]);
 
-      stubVm(wrapper).emitClear();
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      stubVm(wrapper).open();
+      await wrapper.get('[aria-label="Clear date range"]').trigger("click");
+      await nextTick();
+      await confirmButton(wrapper).trigger("click");
       await nextTick();
 
       // The clear must not be swallowed by the null emission basis: the
@@ -975,13 +1002,12 @@ describe("DateRangePicker", () => {
     expect(pt.pcInputText?.root?.["aria-required"]).toBe("true");
   });
 
-  it("cancels the pending emission when unmounted", () => {
+  it("emits nothing when unmounted with an unconfirmed draft", () => {
     const wrapper = mountPicker();
     stubVm(wrapper).open();
 
     stubVm(wrapper).emitValue([JAN_14, FEB_2]);
     wrapper.unmount();
-    vi.advanceTimersByTime(300);
 
     expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   });

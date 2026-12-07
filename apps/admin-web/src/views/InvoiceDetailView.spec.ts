@@ -12,7 +12,7 @@ import type {
   InvoiceTimeEntrySummary,
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
-import { DateRangePicker, DATE_RANGE_PICKER_DEBOUNCE_MS } from '@gitiempo/web-shared';
+import { DateRangePicker } from '@gitiempo/web-shared';
 import { ApiError } from '@gitiempo/web-shared/http';
 
 import { routeNames } from '@/constants/routes';
@@ -1108,7 +1108,7 @@ describe('InvoiceDetailView', () => {
     expect(editor.props('visible')).toBe(false);
     expect(testMocks.updateInvoice).not.toHaveBeenCalled();
   });
-  it('applies the copy period automatically, keeps it across cancel, and continues to the draft', async () => {
+  it('applies the copy period on Confirm, keeps it across cancel, and continues to the draft', async () => {
     const wrapper = mountInvoiceDetailView();
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Create from this invoice')!.trigger('click');
@@ -1117,20 +1117,23 @@ describe('InvoiceDetailView', () => {
       wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!;
     const range = [new Date(2026, 11, 1), new Date(2026, 11, 31)];
 
-    // A selection auto-applies — the copy dialog has no confirm button. The
-    // update flows through the picker's internal debounce so rapid selections
-    // coalesce before the parent receives them.
+    // A selection only sets the draft: the copy period reaches the parent
+    // through the picker's Confirm button.
+    // A selection only sets the draft: the copy period reaches the parent
+    // through the picker's Confirm button.
     await picker.getComponent(DatePicker).get('input').trigger('click');
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 12, 1));
     picker.getComponent(DatePicker).vm.$emit('update:modelValue', range);
-    await vi.advanceTimersByTimeAsync(DATE_RANGE_PICKER_DEBOUNCE_MS);
+    // The draft render must land first: the Confirm button ships disabled while
+    // the untouched draft keeps the click a no-op.
     await flushPromises();
-    vi.useRealTimers();
+    await picker.get('[data-testid="date-range-confirm"]').trigger('click');
+    await flushPromises();
     expect(continueButton().attributes('disabled')).toBeUndefined();
 
-    // Cancel only closes the overlay: the selection already applied live,
-    // so nothing is reverted and the continue action stays available.
+    // Cancel reverts the draft to the applied snapshot without emitting: the
+    // confirmed copy period survives and the continue action stays available.
+    await picker.getComponent(DatePicker).get('input').trigger('click');
+    await flushPromises();
     await picker.get('[data-testid="date-range-cancel"]').trigger('click');
     await flushPromises();
     expect(picker.props('modelValue')).toEqual(range);

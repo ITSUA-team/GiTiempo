@@ -108,7 +108,7 @@ Single-date pickers:
 - Time-only fields use `timeOnly` and `hourFormat="24"`.
 - Date and time combined uses `showTime` and should be used for time-entry create and edit forms that submit `startedAt` and `endedAt` ISO datetimes.
 - Do not split HH/MM into separate text inputs.
-- Single-date pickers use `showButtonBar` with the shared `DatePickerButtonBar` component in the `#buttonbar` slot to provide explicit Cancel and Confirm actions. The `useDatePickerConfirmCancel` composable manages the value snapshot and overlay lifecycle. Use a dynamic `:ref` binding (not a string `ref`) so the composable's ref receives the component instance. This draft-then-confirm pattern applies to single-date pickers only; never compose it for range filters.
+- Single-date pickers use `showButtonBar` with the shared `DatePickerButtonBar` component in the `#buttonbar` slot to provide explicit Cancel and Confirm actions. The `useDatePickerConfirmCancel` composable manages the value snapshot and overlay lifecycle. Use a dynamic `:ref` binding (not a string `ref`) so the composable's ref receives the component instance.
 
 ```vue
 <script setup lang="ts">
@@ -137,14 +137,14 @@ const picker = useDatePickerConfirmCancel<Date | null>();
 </template>
 ```
 
-Range filters use the shared `DateRangePicker` from `@gitiempo/web-shared`: a PrimeVue `<DatePicker>` in `selection-mode="range"` with a quick-period preset bar in the `#header` slot. Selections apply automatically — there is no Confirm button, and Cancel only closes the overlay.
+Range filters use the shared `DateRangePicker` from `@gitiempo/web-shared`: a PrimeVue `<DatePicker>` in `selection-mode="range"` with a quick-period preset bar in the `#header` slot, following the same draft-then-confirm pattern as single-date pickers. Selections are draft inside the picker until Confirm: Confirm applies the draft and closes the overlay, Cancel reverts the draft to the snapshot taken when the overlay opened and closes it, and dismissal (click-outside/Esc) also reverts.
 
-- Six quick-period presets: Today, Yesterday, This week, Last week, This month, Last month. There are no Last 7/30 days presets. Weeks run Monday–Sunday; presets resolve to concrete local calendar dates and apply immediately.
-- Single-session custom selection: one click applies a single-day range, a second click completes the custom range, and every valid selection applies automatically while the overlay stays open.
-- Keyboard input is enabled (`manual-input`), so dates can be typed as well as picked.
-- Emissions are debounced for 300ms so rapid successive selections coalesce before dependent work runs. A pending emission applies when the session ends (Cancel and dismissal both close the overlay, and the pending selection is flushed on close); it is dropped when an external model change (saved view, reset) replaces an in-progress selection. Consumers must key per-range requests on the emitted value so late responses for a superseded range cannot overwrite newer results.
+- Six quick-period presets: Today, Yesterday, This week, Last week, This month, Last month. There are no Last 7/30 days presets. Weeks run Monday–Sunday; presets resolve to concrete local calendar dates and update the draft (the active preset stays highlighted); the range is applied on Confirm.
+- Single-session custom selection: one click selects a start date as draft, a second click completes the custom range as draft, and Confirm applies the selected range. A single click followed by Confirm applies a single-day range.
+- Keyboard input is enabled (`manual-input`), so dates can be typed as well as picked; typed Enter commits the draft the same way as Confirm.
+- There is no debounce and no flush-on-close: selections are draft, Confirm is the single commit point that emits `update:modelValue`, and Cancel or dismissal (click-outside/Esc) reverts the draft to the last applied value without emitting. An external model change (saved view, reset) is authoritative and replaces an in-progress draft. Consumers must key per-range requests on the emitted value so late responses for a superseded range cannot overwrite newer results.
 - Inverted custom ranges (end before start) are rejected with inline feedback inside the overlay and never emit.
-- Cancel closes the overlay without reverting: selections apply live while the picker is open, so there is nothing left to cancel and no previous value is restored. The PrimeVue clear affordance resets the model to `null` and leaves other filters untouched.
+- Cancel reverts the draft to the last applied value (the snapshot taken when the overlay opened) and closes the overlay. The clear affordance clears the draft only; the applied value stays until Confirm, and a confirmed clear leaves other filters untouched.
 - The calendar week grid starts on Monday (shared PrimeVue locale `firstDayOfWeek: 1`), matching the Monday–Sunday week presets, and the overlay refocuses the input when it opens so typed input lands in the field immediately.
 - Display format is `M d, yy`. The picker renders responsively on desktop and mobile.
 
@@ -166,6 +166,8 @@ const dateRange = ref<DateRange | null>(null);
   />
 </template>
 ```
+
+The button bar renders Cancel (`data-testid="date-range-cancel"`, severity secondary) next to Confirm (`data-testid="date-range-confirm"`, severity primary). Confirm stays disabled while the draft matches the applied snapshot or cannot resolve into a valid range; a start-only draft confirms as a single-day range.
 
 ## Cascading Task Selector
 

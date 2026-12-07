@@ -7,10 +7,7 @@ import {
   giTiempoPrimeVueOptions,
   giTiempoSelfAppendedAutoCompleteOverlayStyle,
 } from '@gitiempo/web-config/theme';
-import {
-  computeDateRangePeriod,
-  DATE_RANGE_PICKER_DEBOUNCE_MS,
-} from '@gitiempo/web-shared';
+import { computeDateRangePeriod } from '@gitiempo/web-shared';
 import {
   createDefaultReportTableFilters,
   type ReportDateRange,
@@ -873,8 +870,9 @@ describe('ReportsTable', () => {
     });
 
     // Owns the date range exactly like ReportsView does and mirrors its
-    // refetch link (useReportRefresh): a settled picker emission promotes the
-    // range into the fetch filters and triggers the next rows request.
+    // refetch link (useReportRefresh): a picker emission applied through the
+    // Confirm button promotes the range into the fetch filters and triggers
+    // the next rows request.
     // eslint-disable-next-line vue/one-component-per-file
     const ReportsTableRangeHost = defineComponent({
       name: 'ReportsTableRangeHost',
@@ -931,14 +929,14 @@ describe('ReportsTable', () => {
 
       await preset.trigger('click');
       // The class is asserted on a freshly-queried node: applying the preset
-      // re-renders the preset bar. The preset marks itself active
-      // immediately, but the report model only receives the range once the
-      // picker debounce settles.
+      // re-renders the preset bar. The preset marks the draft active
+      // immediately, but the report model only receives the range through the
+      // Confirm button.
       expect(wrapper.get('[data-testid="date-range-preset-this-month"]').classes()).toContain('text-brand');
       expect(reportsTable.emitted('update:dateRange')).toBeUndefined();
       expect(reportsTable.props('dateRange')).toBeNull();
 
-      vi.advanceTimersByTime(DATE_RANGE_PICKER_DEBOUNCE_MS);
+      await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
       await nextTick();
 
       expect(reportsTable.emitted('update:dateRange')).toHaveLength(1);

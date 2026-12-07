@@ -2,7 +2,6 @@
 import {
   computed,
   nextTick,
-  onUnmounted,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -19,10 +18,7 @@ import {
   type DateRangeValue,
   type QuickPeriod,
 } from "../date-range-periods";
-import {
-  DATE_RANGE_PICKER_DEBOUNCE_MS,
-  useDateRangePicker,
-} from "../use-date-range-picker";
+import { useDateRangePicker } from "../use-date-range-picker";
 import {
   normalizeReportDateRangeValue,
   type ReportDatePickerRangeValue,
@@ -74,12 +70,27 @@ const PANEL_OVERFLOW_STYLE = {
   overflowY: "auto",
 } as const;
 
-// Raw mirror of the DatePicker's own model ([start, null] partial states
-// included). Keeping the partial state local preserves PrimeVue's two-click
-// range flow: the parent would otherwise feed the normalized single-day value
-// back in and the next click would restart the range instead of completing it.
-// The normalized value is emitted to the parent through the debounce instead.
+// Draft mirror of the DatePicker's own model ([start, null] partial states
+// included). Every selection — calendar click, preset, clear, typed Enter —
+// stays in this draft until Confirm: the parent is not updated while the
+// user works, and Cancel or dismissal reverts the draft to the snapshot
+// taken when the overlay opened. The partial mirror stays to preserve
+// PrimeVue's two-click range flow: feeding the normalized single-day value
+// back in would make the next click restart the range instead of completing
+// it. The normalized value reaches the parent only through Confirm.
 const pickerValue = ref<ReportFilterDateRange>(null);
+// The applied raw mirror captured when the overlay opens. It is the revert
+// basis for Cancel and dismissal and the "unchanged" basis that keeps
+// Confirm disabled while nothing was touched; external parent-driven
+// changes refresh it so Cancel reverts to the value currently applied.
+const snapshotValue = ref<ReportFilterDateRange>(null);
+// Distinguishes confirm/cancel-initiated closes from dismissal
+// (click-outside, Escape). PrimeVue fires @hide after the close started, and
+// the button paths already committed or reverted the draft themselves; a
+// plain dismissal must revert the draft instead. Reset on show because a
+// Confirm on an already-closed overlay produces no hide.
+let isClosingViaButton = false;
+
 const invalidMessage = ref<string | null>(null);
 
 const rangePicker = useDateRangePicker();
@@ -140,10 +151,6 @@ const isFieldInvalid = computed(
   () => props.invalid || invalidMessage.value !== null,
 );
 const hasRangeSelected = computed(() => pickerValue.value !== null);
-
-function rawFromRange(range: DateRange | null): ReportFilterDateRange {
-  return range ? [range[0], range[1]] : null;
-}
 
 // Preset bounds land on local midnight while invoice flows may rebuild the
 // same billing days from noon timestamps; comparing day keys keeps those
@@ -206,13 +213,6 @@ function isValidDate(date: unknown): date is Date {
   return date instanceof Date && !Number.isNaN(date.getTime());
 }
 
-function isValidRange(value: DateRange | null): boolean {
-  if (!value) {
-    return true;
-  }
-  return isValidDate(value[0]) && isValidDate(value[1]);
-}
-
 // Model-boundary guard for parent-held values: each bound may be open (null),
 // but any present bound must be a valid Date — the same posture complete
 // ranges get, since both shapes flow into the display mirror.
@@ -227,49 +227,58 @@ function isValidRangeValue(value: DateRangeValue): boolean {
   );
 }
 
-let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingRangeEmit: DateRange | null = null;
-// Tracks the effective range the parent holds (initial value, echoes of our
-// emissions, and external parent-driven changes) as the dedupe basis for
-// future emissions and for restore/close normalization.
+// Tracks the last confirmed range the parent holds (our emissions echoed
+// back and external parent-driven changes) as the dedupe basis for future
+// emissions; open-ended live bounds reset it to null until something
+// complete is applied.
 const lastEmittedValue = ref<DateRange | null>(null);
 
-function scheduleRangeEmit(value: DateRange | null): void {
-  // Emissions stay complete: only a fully-bounded range (or a clear) may
-  // leave the picker. Open-ended parent bounds are input-only display state
-  // and must never reach the parent through update:modelValue.
-  if (!isValidRange(value)) {
-    return;
-  }
-  pendingRangeEmit = value;
-  if (debounceTimer !== null) {
-    clearTimeout(debounceTimer);
-  }
-  debounceTimer = setTimeout(flushPendingRangeEmit, DATE_RANGE_PICKER_DEBOUNCE_MS);
+// The applied raw mirror: the last confirmed emission is the freshest basis;
+// while the parent still holds an open-ended bound (nothing complete was
+// emitted yet), its live value stands in so the display survives reopening.
+function appliedRawMirror(): ReportFilterDateRange {
+  const applied: DateRangeValue =
+    lastEmittedValue.value ?? props.modelValue ?? null;
+  return isValidRangeValue(applied) ? toRawMirror(applied) : null;
 }
 
-// Drops an in-flight emission; used on Cancel and when an external value
-// replaces an in-progress selection.
-function cancelPendingRangeEmit(): void {
-  if (debounceTimer !== null) {
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
-  }
-  pendingRangeEmit = null;
-}
+type DraftResolution = DateRange | null | "invalid";
 
-// Emits the latest selection immediately. Runs when the debounce settles and
-// when the overlay closes, so a selection made just before dismissal is never
-// lost.
-function flushPendingRangeEmit(): void {
-  if (debounceTimer === null) {
-    return;
+// Resolves the draft mirror into the complete value Confirm would apply: a
+// partial [start, null] completes as a single-day range, and null is a
+// clear. A draft without a start bound cannot resolve (Confirm stays
+// disabled) — no confirmed emission ever holds a lone upper bound.
+const confirmValue = computed<DraftResolution>(() => {
+  const raw = pickerValue.value;
+  if (raw === null) {
+    return null;
   }
-  clearTimeout(debounceTimer);
-  debounceTimer = null;
-  commitRangeEmit(pendingRangeEmit);
-  pendingRangeEmit = null;
-}
+  const start = raw[0];
+  const end = raw[1];
+  if (
+    start === null ||
+    !isValidDate(start) ||
+    (end !== null && !isValidDate(end))
+  ) {
+    return "invalid";
+  }
+  if (end !== null && start.getTime() > end.getTime()) {
+    return "invalid";
+  }
+  // A partial selection confirms as a single-day range; the draft mirror
+  // stays partial so another click completes the two-click range.
+  return [start, end ?? start];
+});
+
+const isDraftDirty = computed(() =>
+  !dateRangesEqual(pickerValue.value, snapshotValue.value),
+);
+
+// Confirm stays disabled until the user touches the draft and while the
+// draft cannot resolve into a complete emission.
+const isConfirmDisabled = computed(
+  () => confirmValue.value === "invalid" || !isDraftDirty.value,
+);
 
 function commitRangeEmit(value: DateRange | null): void {
   // Dedupe against both bases: the last complete range we pushed (rapid
@@ -290,22 +299,6 @@ function commitRangeEmit(value: DateRange | null): void {
   emit("update:modelValue", value);
 }
 
-function applyRangeFromPicker(raw: ReportFilterDateRange): void {
-  const start = raw?.[0] ?? null;
-  const end = raw?.[1] ?? null;
-
-  if (!start) {
-    invalidMessage.value = null;
-    scheduleRangeEmit(null);
-    return;
-  }
-
-  invalidMessage.value = null;
-  // A partial selection applies as a single-day range; the raw mirror stays
-  // partial so the next click completes the two-click range.
-  scheduleRangeEmit([start, end ?? start]);
-}
-
 function onPickerUpdate(value: unknown): void {
   const raw = normalizeReportDateRangeValue(value as ReportDatePickerRangeValue);
   const start = raw?.[0] ?? null;
@@ -314,21 +307,76 @@ function onPickerUpdate(value: unknown): void {
   if (start && end && start.getTime() > end.getTime()) {
     // Calendar clicks never emit inverted ranges (PrimeVue restarts the
     // selection instead), so guarding here keeps any other source from
-    // corrupting the mirror; the picker keeps the last valid selection.
+    // corrupting the draft; the picker reverts to the applied snapshot.
     invalidMessage.value = INVALID_RANGE_MESSAGE;
-    pickerValue.value = rawFromRange(lastEmittedValue.value);
+    pickerValue.value = snapshotValue.value;
     return;
   }
 
+  // A valid selection only updates the draft: the parent learns about it
+  // through Confirm, and the invalid-message state resets for the corrected
+  // range.
+  invalidMessage.value = null;
   pickerValue.value = raw;
-  applyRangeFromPicker(raw);
 }
 
 function applyPreset(period: QuickPeriod): void {
   const [start, end] = computeDateRangePeriod(period);
   invalidMessage.value = null;
   pickerValue.value = [start, end];
-  scheduleRangeEmit([start, end]);
+}
+
+// The inline clear affordance clears the draft only: the applied value stays
+// until Confirm, and the overlay stays open so the Clear → Confirm flow
+// completes inside one session. PrimeVue's clearCallback is deliberately not
+// invoked — the real onClearClick closes the overlay, ending the draft
+// session before Confirm can apply it.
+function handleClearDraft(): void {
+  invalidMessage.value = null;
+  pickerValue.value = null;
+}
+
+function handleConfirm(): void {
+  const value = confirmValue.value;
+  if (value === "invalid") {
+    return;
+  }
+  isClosingViaButton = true;
+  invalidMessage.value = null;
+  // Re-normalize the draft to the applied mirror so a session confirmed with
+  // a partial selection shows the complete single-day range on reopen, once.
+  pickerValue.value = toRawMirror(value);
+  commitRangeEmit(value);
+  rangePicker.closeOverlay();
+}
+
+function handleCancel(): void {
+  isClosingViaButton = true;
+  invalidMessage.value = null;
+  // Revert the draft to the snapshot taken at open, then follow the shared
+  // close-date-picker-overlay contract: focus is applied while the panel is
+  // open so the input's showOnFocus handler cannot reopen it, and the close
+  // follows after.
+  pickerValue.value = snapshotValue.value;
+  rangePicker.focusOverlayInput();
+  rangePicker.closeOverlay();
+}
+
+function handleShow(): void {
+  // A button-close on an already-closed overlay produces no hide, so the
+  // closing marker is reset whenever a new session starts.
+  isClosingViaButton = false;
+  snapshotValue.value = appliedRawMirror();
+  // PrimeVue hands focus to its own overlay controls when the picker opens, so
+  // immediate typed input can land on overlay buttons instead of the field.
+  // Hand focus back to the input once the overlay is up.
+  nextTick(() => {
+    const input = rangePicker.datePickerRef.value?.$el?.querySelector("input");
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+    }
+    fitPanelToViewport();
+  });
 }
 
 /**
@@ -395,20 +443,14 @@ function handleRangeInputKeydown(event: Event): void {
   if (start && end && start.getTime() > end.getTime()) {
     invalidMessage.value = INVALID_RANGE_MESSAGE;
     restorePickerText(input);
+    return;
   }
-}
 
-// PrimeVue hands focus to its own overlay controls when the picker opens, so
-// immediate typed input can land on overlay buttons instead of the field.
-// Hand focus back to the input once the overlay is up.
-function handleShow(): void {
-  nextTick(() => {
-    const input = rangePicker.datePickerRef.value?.$el?.querySelector("input");
-    if (input instanceof HTMLInputElement) {
-      input.focus();
-    }
-    fitPanelToViewport();
-  });
+  // Enter commits the typed draft exactly like Confirm: through the same
+  // complete-range normalization and dedupe, then the overlay closes.
+  invalidMessage.value = null;
+  pickerValue.value = typed;
+  handleConfirm();
 }
 
 // PrimeVue flips the panel above the input when the space below is too small
@@ -455,12 +497,12 @@ function fitPanelToViewport(): void {
 }
 
 // Parent-driven changes (saved views, external resets) flow in whenever they
-// differ from the last emitted value; echoes of our own emissions are ignored.
-// While a selection still waits for the debounce the same check is NOT an
-// echo: the parent restored the previously applied value, so the pending
-// selection is superseded and its timer must not fire after the restore.
+// differ from the last confirmed value; echoes of our own emissions are
+// ignored and never touch the draft. An external change is authoritative: it
+// replaces any in-progress draft, becomes the new applied basis, and refreshes
+// the snapshot so Cancel reverts to the value actually applied now.
 // Open-ended parent bounds ([start, null] / [null, end]) are input-only: they
-// map into the display mirror and never emit, and they reset the emission
+// map into the display mirror and never emit, and they reset the confirmed
 // basis to null because no complete range applies until the user selects one.
 watch(
   () => props.modelValue,
@@ -470,32 +512,31 @@ watch(
       return;
     }
     const isEcho = dateRangesEqual(range, lastEmittedValue.value);
-    if (isEcho && pendingRangeEmit === null) {
+    if (isEcho) {
       return;
     }
-    cancelPendingRangeEmit();
     invalidMessage.value = null;
-    pickerValue.value = toRawMirror(range);
     const [start, end] = range ?? [null, null];
     lastEmittedValue.value = start && end ? [start, end] : null;
+    const mirror = toRawMirror(range);
+    pickerValue.value = mirror;
+    snapshotValue.value = mirror;
   },
   { immediate: true },
 );
 
 function handleHide(): void {
-  flushPendingRangeEmit();
+  if (isClosingViaButton) {
+    // Confirm already committed the draft, or Cancel already reverted it:
+    // only the closing marker and the feedback reset are left to do.
+    isClosingViaButton = false;
+    invalidMessage.value = null;
+    return;
+  }
+  // Dismissal (click-outside, Escape) never applies the draft: exactly like
+  // Cancel, the picker reverts to the snapshot taken when the overlay opened.
   invalidMessage.value = null;
-  // The last emission is the freshest restore basis; while the parent still
-  // holds an open-ended bound (nothing complete was emitted yet), its live
-  // value restores instead so the display survives reopening.
-  const restored: DateRangeValue =
-    lastEmittedValue.value ?? props.modelValue ?? null;
-  // Re-normalize the raw mirror to the effective range so a session closed
-  // mid-selection shows the complete applied range the next time the overlay
-  // opens, with a single-day range shown once.
-  pickerValue.value = isValidRangeValue(restored)
-    ? toRawMirror(restored)
-    : null;
+  pickerValue.value = snapshotValue.value;
 }
 
 const activePeriod = computed<QuickPeriod | null>(() => {
@@ -523,8 +564,6 @@ function getPresetButtonClass(period: QuickPeriod): string {
     ? "bg-accent-tint text-brand"
     : "text-text-muted hover:bg-accent-tint/50";
 }
-
-onUnmounted(cancelPendingRangeEmit);
 </script>
 
 <template>
@@ -550,7 +589,7 @@ onUnmounted(cancelPendingRangeEmit);
     @show="handleShow"
     @update:model-value="onPickerUpdate"
   >
-    <template #clearicon="{ clearCallback }">
+    <template #clearicon>
       <Button
         v-if="hasRangeSelected"
         :aria-label="CLEAR_BUTTON_LABEL"
@@ -560,7 +599,7 @@ onUnmounted(cancelPendingRangeEmit);
         severity="secondary"
         size="small"
         variant="text"
-        @click="clearCallback"
+        @click="handleClearDraft"
       />
     </template>
     <template #header>
@@ -605,7 +644,15 @@ onUnmounted(cancelPendingRangeEmit);
         severity="secondary"
         size="small"
         variant="text"
-        @click="rangePicker.handleCancel"
+        @click="handleCancel"
+      />
+      <Button
+        :disabled="isConfirmDisabled"
+        class="min-h-[36px]"
+        data-testid="date-range-confirm"
+        label="Confirm"
+        size="small"
+        @click="handleConfirm"
       />
     </template>
   </DatePicker>
