@@ -591,6 +591,7 @@ const manageMenuItems = computed<MenuItem[]>(() => {
                 :data-testid="`organization-action-${action.testId}-${organization.id}`"
                 :icon="action.icon"
                 :label="action.ariaLabel"
+                size="sm"
                 :tone="action.tone"
                 @click="emitOrganizationAction(action, organization.id)"
               />
