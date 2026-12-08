@@ -67,16 +67,14 @@ const selectPt = computed(() =>
     ? { ...giTiempoFieldWidthSelectPt, ...touchOptionPt }
     : giTiempoFieldWidthSelectPt,
 );
-// Several selected type chips wrap to multiple rows, so the type filter grows
-// past its 38px rest height instead of clipping chips on desktop and mobile.
 const typeMultiSelectPt = {
   ...managementTableFilterMultiSelectPt,
   root: {
-    class: 'border-divider bg-surface-primary flex min-h-[38px] w-full items-center overflow-hidden rounded-[6px] border font-sans text-[14px] font-medium text-text-dark shadow-none',
+    class: 'border-divider bg-surface-primary flex h-[38px] w-full items-center overflow-hidden rounded-[6px] border font-sans text-[14px] font-medium text-text-dark shadow-none',
   },
-  labelContainer: { class: 'flex min-h-[38px] flex-1 items-center' },
+  labelContainer: { class: 'flex h-[38px] min-w-0 flex-1 items-center' },
   label: {
-    class: 'flex min-h-[38px] flex-wrap items-center gap-1 px-3 py-1 font-sans text-[14px] font-medium leading-none text-text-dark',
+    class: 'min-w-0 truncate px-3 py-0 font-sans text-[14px] font-medium leading-none text-text-dark',
   },
 };
 
@@ -174,7 +172,8 @@ function getDotClass(type: AdminDashboardActivityType): string {
             aria-labelledby="mobile-activity-type-filter-label"
             :model-value="filters.types"
             :options="typeOptions"
-            display="chip"
+            :max-selected-labels="1"
+            selected-items-label="{0} types selected"
             option-label="label"
             option-value="value"
             placeholder="All types"
@@ -184,7 +183,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
           />
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
           <div class="flex flex-col gap-1.5">
             <label
               id="mobile-activity-date-filter-label"
@@ -221,7 +220,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
           </div>
         </div>
 
-        <div :class="showUserFilter ? 'grid grid-cols-2 gap-3' : 'flex flex-col gap-1.5'">
+        <div :class="showUserFilter ? 'grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3' : 'flex flex-col gap-1.5'">
           <div class="flex flex-col gap-1.5">
             <label
               id="mobile-activity-project-filter-label"
@@ -286,7 +285,8 @@ function getDotClass(type: AdminDashboardActivityType): string {
               :model-value="filters.types"
               :options="typeOptions"
               aria-label="Filter activity by type"
-              display="chip"
+              :max-selected-labels="1"
+              selected-items-label="{0} types selected"
               option-label="label"
               option-value="value"
               placeholder="All types"
@@ -310,7 +310,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </div>
 
-          <div class="w-[150px] shrink-0">
+          <div class="w-[190px] shrink-0">
             <Select
               :model-value="filters.projectId"
               :options="projectOptions"
@@ -326,7 +326,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
 
           <div
             v-if="showUserFilter"
-            class="w-[150px] shrink-0"
+            class="w-[190px] shrink-0"
           >
             <Select
               :model-value="filters.userId"
@@ -341,7 +341,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </div>
 
-          <IconField class="min-w-[150px] flex-1">
+          <IconField class="max-w-[360px] min-w-[150px] flex-1">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
               :model-value="filters.search"
@@ -352,7 +352,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </IconField>
 
-          <div class="w-[150px] shrink-0">
+          <div class="w-[170px] shrink-0">
             <Select
               :model-value="filters.sort"
               :options="sortOptions"

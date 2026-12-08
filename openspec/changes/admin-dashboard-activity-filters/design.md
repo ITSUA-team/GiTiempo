@@ -51,7 +51,7 @@ See `proposal.md` for motivation. The existing spec (`openspec/specs/admin-dashb
 ### 3. Filter controls layout — compact bar above the feed
 
 **Decision:** Render a compact filter bar between the card header and the feed list, using a responsive flex-wrap layout. Controls:
-- Type: PrimeVue `MultiSelect` with chips, placeholder "All types"
+- Type: PrimeVue `MultiSelect` with clear, placeholder "All types" (default comma display with `maxSelectedLabels=1` and `selectedItemsLabel="{0} types selected"`; a single clear button clears all selected types — no per-chip remove buttons)
 - Date range: PrimeVue `Select` with clear, placeholder "Any time"
 - Project: PrimeVue `Select` with clear, placeholder "All projects"
 - User: PrimeVue `Select` with clear, placeholder "All users" (admin only)
@@ -59,7 +59,7 @@ See `proposal.md` for motivation. The existing spec (`openspec/specs/admin-dashb
 - Sort: PrimeVue `Select`, default "Newest first"
 - Clear filters: PrimeVue text `Button`, only visible when filters active
 
-**Why:** A dashboard card needs to stay compact. A flex-wrap filter bar that wraps when the combined control widths exceed the card keeps the card usable across tablet and desktop widths without converting to a full-page table. This matches the PrimeVue + Tailwind token approach used elsewhere in admin-web.
+**Why:** A dashboard card needs to stay compact. A flex-wrap filter bar that wraps when the combined control widths exceed the card keeps the card usable across tablet and desktop widths without converting to a full-page table. The Types MultiSelect uses the default comma display with a summary label and a single clear button instead of removable chips (issue #621): chips added a duplicate clear affordance alongside the dropdown's own clear, and wrapping chip labels grew the control past the fixed 38px height shared by the sibling filters. This matches the PrimeVue + Tailwind token approach used elsewhere in admin-web.
 
 **Alternative considered:** Convert to a DataTable with filter columns — the existing spec test explicitly asserts no DataTable/Column/Tag in the feed component, and the approved design uses a feed layout. Rejected.
 
@@ -95,20 +95,20 @@ See `proposal.md` for motivation. The existing spec (`openspec/specs/admin-dashb
 
 **Decision:** Use `useIsMobileViewport()` (from `packages/web-shared/src/viewport.ts`, matches at `max-width: 639px`) to branch between two filter bar layouts in `DashboardRecentActivityFeed.vue`:
 
-**Desktop (≥640px):** Horizontal `flex-wrap` row — all controls inline, no per-control labels. Each dropdown keeps a fixed 150px width (`shrink-0`), and the search input uses `flex-1` with a minimum width so it fills its line and stays usable when wrapped. When the combined control widths exceed the card (roughly 640–1100px viewports), controls wrap onto additional even-height 38px rows instead of squeezing the search input. This is the layout already in the .pen desktop frame at full width.
+**Desktop (≥640px):** Horizontal `flex-wrap` row — all controls inline, no per-control labels. Fixed widths are rebalanced so project and user names truncate less often: type and date dropdowns 150px, project and user 190px, sort 170px (all `shrink-0`); the search input uses `min-w-[150px] max-w-[360px] flex-1` so it fills its line and stays usable when wrapped without starving the dropdown filters. When the combined control widths exceed the card (roughly 640–1100px viewports), controls wrap onto additional even-height 38px rows instead of squeezing the search input. This is the layout already in the .pen desktop frame at full width.
 
 **Mobile (<640px):** Vertical stack of labeled controls following the `MembersTable.vue` mobile pattern:
 1. Search — full-width, label "Search" above
-2. Type (MultiSelect) — full-width, label "Type" above (chips need horizontal space)
-3. Date range | Sort — `grid grid-cols-2 gap-3`, each half-width with labels above
-4. Project | User — `grid grid-cols-2 gap-3`, each half-width with labels above (when user filter is hidden for PM, Project takes full width)
+2. Type (MultiSelect) — full-width, label "Type" above
+3. Date range | Sort — `grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3` with labels above; two columns on wider phones, collapsing to a single column on narrow phones (below ~430px) so placeholder text is not truncated
+4. Project | User — same adaptive grid pattern with labels above (when user filter is hidden for PM, Project takes full width)
 5. Result count + Clear filters — `flex justify-between items-center` row below the filter stack
 
-Labels use `text-text-muted text-[12px] font-medium` matching `MembersTable.vue` mobile labels. All controls use `w-full` so they fill their grid cell. The type MultiSelect uses `display="chip"` with the existing `managementTableFilterMultiSelectPt` pass-through.
+Labels use `text-text-muted text-[12px] font-medium` matching `MembersTable.vue` mobile labels. All controls use `w-full` so they fill their grid cell. The type MultiSelect keeps the existing `managementTableFilterMultiSelectPt` pass-through but uses the default comma display with `maxSelectedLabels=1` and `selectedItemsLabel="{0} types selected"`, a fixed 38px height, and a single clear button instead of removable chips.
 
 **Why:** This is the established admin-web pattern — `MembersTable.vue`, `ProjectsTable.vue`, and `ReportsTable.vue` all use `useIsMobileViewport()` + labeled stacked `grid gap-3` controls. No drawers, no accordions, no collapse — filters are always visible on mobile. This avoids introducing a new responsive pattern and keeps the dashboard consistent with the rest of admin-web.
 
-**Alternative considered:** Rigid single desktop row without wrapping — rejected after implementation review because it squeezes the search input toward unusable widths at tablet viewports. `flex-wrap` was adopted on the desktop bar to keep the search input usable at tablet widths; it is safe there because all desktop controls share the same 38px height and each dropdown keeps a fixed 150px width, so wrapped rows stay visually even. The branch-swap mobile layout remains necessary regardless: labels for scannability and full-width chip handling are mobile concerns that desktop wrapping does not address.
+**Alternative considered:** Rigid single desktop row without wrapping — rejected after implementation review because it squeezes the search input toward unusable widths at tablet viewports. `flex-wrap` was adopted on the desktop bar to keep the search input usable at tablet widths; it is safe there because all desktop controls share the same 38px height and each dropdown keeps a fixed width (150px for type/date, 190px for project/user, 170px for sort), so wrapped rows stay visually even. The branch-swap mobile layout remains necessary regardless: labels for scannability and full-width dropdown handling are mobile concerns that desktop wrapping does not address.
 
 **Alternative considered:** Container queries (Invoices pattern) — rejected because the Recent Activity card width is not the right anchor (it depends on the dashboard grid column which is always full-width on mobile and half-width on desktop). Viewport width is the correct signal.
 
