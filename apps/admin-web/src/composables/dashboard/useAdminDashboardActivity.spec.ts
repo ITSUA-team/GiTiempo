@@ -1,4 +1,4 @@
-import { defineComponent, ref, shallowRef } from 'vue';
+import { defineComponent, shallowRef } from 'vue';
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 
@@ -19,27 +19,19 @@ function createActivityRow(index: number): AdminDashboardActivityRow {
 }
 
 function mountActivity(rows = Array.from({ length: 6 }, (_, index) => createActivityRow(index))) {
-  const allActivityRows = shallowRef(rows);
-  const initialLoaded = ref(true);
-  const loading = ref(false);
-  const loadError = ref<string | null>(null);
+  const filteredRows = shallowRef(rows);
   let activity!: ReturnType<typeof useAdminDashboardActivity>;
 
   mount(
     defineComponent({
       setup() {
-        activity = useAdminDashboardActivity({
-          allActivityRows,
-          initialLoaded,
-          loadError,
-          loading,
-        });
+        activity = useAdminDashboardActivity({ filteredRows });
         return () => null;
       },
     }),
   );
 
-  return { activity, allActivityRows, loadError, loading };
+  return { activity, filteredRows };
 }
 
 describe('useAdminDashboardActivity', () => {
@@ -62,10 +54,10 @@ describe('useAdminDashboardActivity', () => {
   });
 
   it('collapses expanded state when rows no longer exceed the preview limit', async () => {
-    const { activity, allActivityRows } = mountActivity();
+    const { activity, filteredRows } = mountActivity();
 
     activity.toggleActivityRows();
-    allActivityRows.value = allActivityRows.value.slice(0, 2);
+    filteredRows.value = filteredRows.value.slice(0, 2);
     await Promise.resolve();
 
     expect(activity.hasMoreActivity.value).toBe(false);
@@ -73,16 +65,11 @@ describe('useAdminDashboardActivity', () => {
     expect(activity.activityRows.value).toHaveLength(2);
   });
 
-  it('exposes the successful empty state only after loading finishes without errors', () => {
-    const { activity, loadError, loading } = mountActivity([]);
+  it('previews nothing when the filtered result set is empty', () => {
+    const { activity } = mountActivity([]);
 
-    expect(activity.isActivityEmpty.value).toBe(true);
-
-    loading.value = true;
-    expect(activity.isActivityEmpty.value).toBe(false);
-
-    loading.value = false;
-    loadError.value = 'No scope';
-    expect(activity.isActivityEmpty.value).toBe(false);
+    expect(activity.hasMoreActivity.value).toBe(false);
+    expect(activity.showAllActivity.value).toBe(false);
+    expect(activity.activityRows.value).toEqual([]);
   });
 });

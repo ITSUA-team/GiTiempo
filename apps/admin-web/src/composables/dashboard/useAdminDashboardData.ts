@@ -1,6 +1,11 @@
 import { useQuery } from '@tanstack/vue-query';
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
-import type { TimeReportRequest, WorkspaceRole } from '@gitiempo/shared';
+import type {
+  ProjectListResponse,
+  TimeReportRequest,
+  WorkspaceMemberListResponse,
+  WorkspaceRole,
+} from '@gitiempo/shared';
 import { getLocalIsoWeekRange } from '@gitiempo/web-shared/time';
 
 import {
@@ -131,6 +136,14 @@ export function useAdminDashboardData({
         )
       : [],
   );
+  const projects = computed<ProjectListResponse>(
+    () => dashboardQuery.data.value?.source.projects ?? [],
+  );
+  const members = computed<WorkspaceMemberListResponse | undefined>(() => {
+    const source = dashboardQuery.data.value?.source;
+
+    return source && 'members' in source ? source.members : undefined;
+  });
   const loading = computed(() => dashboardQuery.isFetching.value);
   const initialLoaded = computed(() => dashboardQuery.isSuccess.value || blockedError.value !== null);
   const loadError = computed(() =>
@@ -161,6 +174,8 @@ export function useAdminDashboardData({
     isInitialLoading,
     loadError,
     loading,
+    members,
+    projects,
     refresh,
     stats,
   };
