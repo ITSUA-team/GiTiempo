@@ -12,6 +12,7 @@ import {
   SectionHeader,
   filterAutocompleteOptions,
   useIsMobileViewport,
+  type DateRangeValue,
   type ManagementTableColumn,
 } from '@gitiempo/web-shared';
 import {
@@ -42,7 +43,6 @@ import {
   type ReportActivityFilter,
   type ReportBillableFilter,
   type ReportBillableShareFilter,
-  type ReportDateRange,
   type ReportDisplayRow,
   type ReportFilterOption,
   type ReportGrouping,
@@ -64,7 +64,7 @@ const props = defineProps<{
 }>();
 
 const filters = defineModel<ReportTableFilters>('filters', { required: true });
-const dateRange = defineModel<ReportDateRange>('dateRange', { required: true });
+const dateRange = defineModel<DateRangeValue>('dateRange', { required: true });
 const grouping = defineModel<ReportGrouping>('grouping', { required: true });
 const isMobileViewport = useIsMobileViewport();
 const reportDatePickerWidth = useReportDatePickerWidth(dateRange);

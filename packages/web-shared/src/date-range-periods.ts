@@ -30,8 +30,8 @@ export type DateRange = [Date, Date];
 /**
  * [start, end] where either bound may be open (null): the shape deep-link
  * URLs can carry when only one of the two bounds is set. Pickers accept this
- * as input-only display state; emitted model values remain complete
- * `DateRange` tuples.
+ * as input display state and emit it back on Cancel to restore an
+ * open-ended parent filter; selections emit complete `DateRange` tuples.
  */
 export type DateRangeValue = [Date | null, Date | null] | null;
 

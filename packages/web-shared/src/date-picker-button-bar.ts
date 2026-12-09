@@ -7,11 +7,13 @@ import {
 
 /**
  * Minimal contract for the PrimeVue DatePicker instance accessed via template
- * ref. PrimeVue v4 uses Options API without an `expose` whitelist, so `data()`
- * properties and `$emit` are available on the public instance. Only `modelValue`
- * is read here — the overlay close is delegated to closeDatePickerOverlay.
+ * ref, shared by the date picker composables. PrimeVue v4 uses Options API
+ * without an `expose` whitelist, so `data()` properties and `$emit` are
+ * available on the public instance. Only `modelValue` is read — the overlay
+ * close is delegated to closeDatePickerOverlay, and the keyboard composable
+ * emits through `$emit`.
  */
-interface DatePickerInstance
+export interface DatePickerInstance
   extends ComponentPublicInstance {
   modelValue: unknown;
 }

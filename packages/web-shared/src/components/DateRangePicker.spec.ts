@@ -123,7 +123,7 @@ function mountPicker(modelValue: DateRangeValue = null, extraProps: Record<strin
   const wrapper = mount(DateRangePicker, {
     props: { modelValue: current, placeholder: "Date range", ...extraProps },
     attrs: {
-      "onUpdate:modelValue": (value: DateRange | null) => {
+      "onUpdate:modelValue": (value: DateRangeValue) => {
         wrapper.setProps({ modelValue: value });
       },
     },
@@ -149,7 +149,7 @@ function mountRealPicker(modelValue: DateRangeValue = null) {
     // attached for the refocus behavior to be observable.
     attachTo: document.body,
     attrs: {
-      "onUpdate:modelValue": (value: DateRange | null) => {
+      "onUpdate:modelValue": (value: DateRangeValue) => {
         wrapper.setProps({ modelValue: value });
       },
     },
@@ -426,16 +426,42 @@ describe("DateRangePicker", () => {
       expect(stub.overlayVisible).toBe(true);
     });
 
-    it("restarts the selection when the second clicked day precedes the pending start", async () => {
+    it("rejects a reversed calendar click and keeps the pending start", async () => {
       const wrapper = mountPicker();
       const stub = stubVm(wrapper);
       stub.open();
 
       // PrimeVue reports a second click before the pending start as a new
-      // selection instead of an inverted range, so the earlier day becomes
-      // the next single-day pending start without feedback or emissions.
+      // selection instead of an inverted range. The component rejects the
+      // restart: the pending start survives and inline feedback tells the
+      // user the range was not formed.
       stub.emitValue([JAN_14, null]);
       await nextTick();
+      stub.emitValue([JAN_5, null]);
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
+      expect(
+        wrapper.find('[data-testid="date-range-invalid-message"]').exists(),
+      ).toBe(true);
+
+      // Confirm flushes the preserved pending start, not the rejected day.
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
+      expect(stub.overlayVisible).toBe(false);
+    });
+
+    it("allows restarting the selection from an applied single-day range", async () => {
+      const wrapper = mountPicker([JAN_14, JAN_14] as DateRange);
+      const stub = stubVm(wrapper);
+      stub.open();
+
+      // The applied single-day range displays as [JAN_14, null]. Clicking an
+      // earlier day should restart the selection (PrimeVue semantics), not
+      // be rejected as a reversed click.
       stub.emitValue([JAN_5, null]);
       await nextTick();
 
@@ -504,12 +530,27 @@ describe("DateRangePicker", () => {
 
     it("emits nothing for typed text that cannot be parsed", async () => {
       const wrapper = mountRealPicker();
+      const input = wrapper.get("input");
 
-      await wrapper.get("input").setValue("not a date");
+      // The Reports flow types into the open picker (focus opens the
+      // overlay), so the inline feedback renders in the teleported panel.
+      await input.trigger("focus");
+      await nextTick();
+      await input.setValue("not a date");
       await nextTick();
 
       expect(emittedValues(wrapper)).toEqual([]);
       expect(wrapper.getComponent(DatePicker).props("modelValue")).toBe(null);
+
+      // Enter is the keyboard Confirm: unparseable text refuses the flush
+      // with inline feedback and no emission.
+      await input.trigger("keydown", { key: "Enter", code: "Enter" });
+      await nextTick();
+
+      const message = document.querySelector(
+        '[data-testid="date-range-invalid-message"]',
+      );
+      expect(message?.textContent).toContain("Enter a valid date range.");
 
       wrapper.unmount();
     });
@@ -826,6 +867,52 @@ describe("DateRangePicker", () => {
       ).toBe(false);
       expect(wrapper.emitted("update:modelValue")).toBeUndefined();
     });
+
+    it("restores an open-ended lower bound after a preset selection", async () => {
+      const wrapper = mountPicker([JAN_5, null] as DateRangeValue);
+      const stub = stubVm(wrapper);
+      stub.open();
+
+      // Select Today preset (live-applies [JAN_14, JAN_14])
+      await wrapper.get('[data-testid="date-range-preset-today"]').trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
+
+      // Cancel should restore the original open-ended lower bound
+      await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14], [JAN_5, null]]);
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_5, null]);
+      expect(stub.overlayVisible).toBe(false);
+    });
+
+    it("restores an open-ended upper bound after a preset selection", async () => {
+      const wrapper = mountPicker([null, JAN_18] as DateRangeValue);
+      const stub = stubVm(wrapper);
+      stub.open();
+
+      // Select Today preset (live-applies [JAN_14, JAN_14])
+      await wrapper.get('[data-testid="date-range-preset-today"]').trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
+
+      // Cancel should restore the original open-ended upper bound
+      await wrapper.get('[data-testid="date-range-cancel"]').trigger("click");
+      await nextTick();
+
+      // The upper bound [null, JAN_18] displays as [JAN_18, null] (PrimeVue
+      // has no end-only state), so the restored emission keeps the original
+      // tuple while the display mirrors the single selected day.
+      expect(emittedValues(wrapper)).toEqual([
+        [JAN_14, JAN_14],
+        [null, JAN_18],
+      ]);
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_18, null]);
+      expect(stub.overlayVisible).toBe(false);
+    });
   });
 
   describe("overlay dismissal", () => {
@@ -918,6 +1005,48 @@ describe("DateRangePicker", () => {
       await wrapper.setProps({ modelValue: JUNE_RANGE as DateRange });
 
       expect(stubProps(wrapper).modelValue).toEqual(JUNE_RANGE);
+    });
+
+    it("discards a pending partial when the parent restores the applied value", async () => {
+      const wrapper = mountPicker([JAN_5, FEB_2] as DateRange);
+      const stub = stubVm(wrapper);
+      stub.open();
+
+      // Start a pending partial selection (click Jan 14)
+      stub.emitValue([JAN_14, null]);
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([]);
+
+      // Parent restores the original applied range via a fresh tuple
+      await wrapper.setProps({ modelValue: [JAN_5, FEB_2] as DateRange });
+      await nextTick();
+
+      // The pending partial is discarded; the display reverts to the
+      // restored range.
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_5, FEB_2]);
+      expect(
+        wrapper.find('[data-testid="date-range-invalid-message"]').exists(),
+      ).toBe(false);
+
+      // Confirm does not emit because no pending partial remains
+      await confirmButton(wrapper).trigger("click");
+      await nextTick();
+
+      expect(emittedValues(wrapper)).toEqual([]);
+      expect(stub.overlayVisible).toBe(false);
+    });
+
+    it("clears the display when the parent clears an open-ended value", async () => {
+      const wrapper = mountPicker([JAN_14, null] as DateRangeValue);
+
+      expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
+
+      // Parent clears the open-ended bound
+      await wrapper.setProps({ modelValue: null });
+      await nextTick();
+
+      expect(stubProps(wrapper).modelValue).toBeNull();
     });
   });
 

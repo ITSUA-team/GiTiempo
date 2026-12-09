@@ -11,7 +11,7 @@ import {
   EmptyStateBlock,
   EntryActionButton,
   MobileRecordCard,
-  type DateRange,
+  type DateRangeValue,
 } from '@gitiempo/web-shared';
 import {
   giTiempoFieldWidthSelectPt,
@@ -87,8 +87,8 @@ const columnPt = {
   bodyCell: { class: [entryListColumnPt.bodyCell, 'px-2'] },
 };
 // The shared DateRangePicker handles partial selections, presets, and cancel
-// internally; it emits complete [Date, Date] ranges or null.
-const periodRange = computed<DateRange | null>(() =>
+// internally; this filter only ever stores complete [Date, Date] ranges or null.
+const periodRange = computed<DateRangeValue>(() =>
   toInvoicesPeriodRange(props.filters.dateFrom, props.filters.dateTo),
 );
 
@@ -113,7 +113,7 @@ function updateStatusFilter(value: InvoiceStatus | null | undefined): void {
   updateFilters({ status: value ?? null });
 }
 
-function updatePeriodFilter(value: DateRange | null): void {
+function updatePeriodFilter(value: DateRangeValue): void {
   updateFilters(fromInvoicesPeriodRange(value));
 }
 

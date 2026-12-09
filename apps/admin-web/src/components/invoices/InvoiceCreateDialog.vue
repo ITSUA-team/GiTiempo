@@ -16,7 +16,7 @@ import {
   AppDialog,
   DateRangePicker,
   SurfaceCard,
-  type DateRange,
+  type DateRangeValue,
 } from '@gitiempo/web-shared';
 import {
   getLocalDateKey,
@@ -191,7 +191,7 @@ async function useSettings(fields: 'billing' | 'logo' = 'billing') {
 }
 const title = ref('');
 const selectedProjectId = ref<string | null>(null);
-const dateRange = ref<DateRange | null>(null);
+const dateRange = ref<DateRangeValue>(null);
 const hourlyRate = ref<number | null>(null);
 const currency = ref('');
 const discountPercent = ref<number | null>(0);

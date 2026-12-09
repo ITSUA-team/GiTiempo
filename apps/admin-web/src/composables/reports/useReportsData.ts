@@ -17,7 +17,7 @@ import {
   type AdminMembersClient,
 } from '@/services/admin-members-client';
 import type { AdminServerStateScope } from '@/lib/query-keys';
-import type { ReportDateRange } from '@/lib/report-view-model';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 
 import { useReportExport } from './useReportExport';
 import { useReportFilters } from './useReportFilters';
@@ -36,11 +36,11 @@ interface UseReportsDataOptions {
 }
 
 function hasChangedDateRange(
-  currentDateRange: ReportDateRange,
-  appliedDateRange: ReportDateRange,
+  currentDateRange: DateRangeValue,
+  appliedDateRange: DateRangeValue,
 ): boolean {
-  return JSON.stringify(currentDateRange?.map((date) => date.getTime()) ?? null) !==
-    JSON.stringify(appliedDateRange?.map((date) => date.getTime()) ?? null);
+  return JSON.stringify(currentDateRange?.map((date) => date?.getTime()) ?? null) !==
+    JSON.stringify(appliedDateRange?.map((date) => date?.getTime()) ?? null);
 }
 
 export function useReportsData({

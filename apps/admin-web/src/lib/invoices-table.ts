@@ -1,5 +1,5 @@
 import type { InvoiceListItem, InvoiceStatus } from '@gitiempo/shared';
-import type { DateRange } from '@gitiempo/web-shared';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 import { getLocalDateKey } from '@gitiempo/web-shared/time';
 
 export interface InvoicesTableFilters {
@@ -34,8 +34,8 @@ export const INVOICE_STATUS_OPTIONS: Array<{
   { label: 'Paid', value: 'paid' },
 ];
 
-/** Shared DateRangePicker model for the Period filter (complete ranges only). */
-export type InvoicesPeriodRangeValue = DateRange | null;
+/** Shared DateRangePicker model for the Period filter (complete ranges or null). */
+export type InvoicesPeriodRangeValue = DateRangeValue;
 
 // The picker keeps partial selections internal, so the list endpoint never
 // receives dateFrom/dateTo alone.
@@ -52,8 +52,9 @@ export function toInvoicesPeriodRange(
   return [new Date(`${dateFrom}T00:00:00`), new Date(`${dateTo}T00:00:00`)];
 }
 
-// The shared DateRangePicker emits [Date, Date] pairs or null; both bounds
-// exist whenever a range reaches the filter.
+// The picker emits complete [Date, Date] pairs or null to this filter;
+// open-ended bounds only exist in the widened picker model, so a missing
+// bound leaves its filter key untouched.
 export function fromInvoicesPeriodRange(
   value: InvoicesPeriodRangeValue,
 ): Pick<InvoicesTableFilterUpdate, 'dateFrom' | 'dateTo'> {
@@ -62,8 +63,8 @@ export function fromInvoicesPeriodRange(
   }
 
   return {
-    dateFrom: getLocalDateKey(value[0]),
-    dateTo: getLocalDateKey(value[1]),
+    dateFrom: value[0] ? getLocalDateKey(value[0]) : undefined,
+    dateTo: value[1] ? getLocalDateKey(value[1]) : undefined,
   };
 }
 

@@ -1,7 +1,6 @@
 import { computed, type ComputedRef, type Ref } from 'vue';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 import { formatLocalCalendarDate } from '@gitiempo/web-shared/time';
-
-import type { ReportDateRange } from '@/validation/report-view-model';
 
 /**
  * Default field width on desktop (matches the `sm:w-[220px]` class on the
@@ -43,9 +42,12 @@ function measureTextWidth(text: string): number {
  * Formats a report date range into the same string PrimeVue's DatePicker
  * renders for `date-format="M d, yy"` with `selectionMode="range"`.
  */
-export function formatReportDateRangeText(range: ReportDateRange): string {
+export function formatReportDateRangeText(range: DateRangeValue): string {
   if (!range) return '';
   const [start, end] = range;
+  // Open-ended bounds are display-only state that never reaches the applied
+  // model, so an incomplete pair renders nothing instead of partial text.
+  if (!start || !end) return '';
   return `${formatLocalCalendarDate(start)}${RANGE_SEPARATOR}${formatLocalCalendarDate(end)}`;
 }
 
@@ -68,7 +70,7 @@ export function computeReportDatePickerWidth(
  * applies unchanged.  Callers should skip the value on mobile viewports.
  */
 export function useReportDatePickerWidth(
-  dateRange: Ref<ReportDateRange>,
+  dateRange: Ref<DateRangeValue>,
 ): ComputedRef<string | undefined> {
   return computed(() => {
     const text = formatReportDateRangeText(dateRange.value);

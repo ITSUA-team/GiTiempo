@@ -14,7 +14,6 @@ import Message from "primevue/message";
 import {
   computeDateRangePeriod,
   QUICK_PERIODS,
-  type DateRange,
   type DateRangeValue,
   type QuickPeriod,
 } from "../date-range-periods";
@@ -35,9 +34,9 @@ const props = withDefaults(
     fluid?: boolean;
     inputId?: string;
     invalid?: boolean;
-    // Open-ended bounds ([start, null] / [null, end]) are accepted as
-    // input-only display state; this component still emits only complete
-    // DateRange values or null.
+    // Open-ended bounds ([start, null] / [null, end]) are accepted as input
+    // display state and re-emitted on Cancel to restore an open-ended filter
+    // the parent previously held.
     modelValue?: DateRangeValue;
     placeholder?: string;
     required?: boolean;
@@ -56,10 +55,13 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  "update:modelValue": [value: DateRange | null];
+  "update:modelValue": [value: DateRangeValue];
 }>();
 
 const INVALID_RANGE_MESSAGE = "End date must be on or after the start date.";
+const REVERSED_CLICK_MESSAGE =
+  "Click a date on or after the selected start, or clear the picker to start a new range.";
+const INVALID_INPUT_MESSAGE = "Enter a valid date range.";
 const CLEAR_BUTTON_LABEL = "Clear date range";
 const FALLBACK_INVALID_MESSAGE_ID = "date-range-picker-invalid-message";
 // Fallback scroll cap for the body-appended panel: never taller than the
@@ -84,10 +86,10 @@ const pickerValue = ref<ReportFilterDateRange>(null);
 // parent-driven changes refresh both while the overlay stays open so Cancel
 // reverts to the value actually applied now.
 const snapshotValue = ref<ReportFilterDateRange>(null);
-// The complete emission Cancel can re-apply: null for a pre-open clear, the
-// complete tuple, or undefined when the pre-open value holds open-ended
-// bounds — only complete DateRange values or null ever leave this component.
-const snapshotEmitValue = ref<DateRange | null | undefined>(undefined);
+// The emission Cancel can re-apply: null for a pre-open clear, the complete
+// tuple, or an open-ended [start, null] / [null, end] when the pre-open value
+// held open-ended bounds (e.g. a Time Entries URL with only dateFrom).
+const snapshotEmitValue = ref<DateRangeValue>(null);
 // Distinguishes confirm/cancel-initiated closes from dismissal
 // (click-outside, Escape). PrimeVue fires @hide after the close started, and
 // the button paths already flushed or reverted themselves; a plain dismissal
@@ -232,11 +234,10 @@ function isValidRangeValue(value: DateRangeValue): boolean {
   );
 }
 
-// Tracks the last complete range the parent holds (our emissions echoed back
-// and external parent-driven changes) as the dedupe basis for future
-// emissions; open-ended live bounds reset it to null until something
-// complete is applied.
-const lastEmittedValue = ref<DateRange | null>(null);
+// Tracks the last value the parent holds (our emissions echoed back and
+// external parent-driven changes) as the dedupe basis for future emissions;
+// open-ended live bounds are tracked as-is until something complete is applied.
+const lastEmittedValue = ref<DateRangeValue>(null);
 
 // The applied raw mirror: the last complete emission is the freshest basis;
 // while the parent still holds an open-ended bound (nothing complete was
@@ -247,32 +248,24 @@ function appliedRawMirror(): ReportFilterDateRange {
   return isValidRangeValue(applied) ? toRawMirror(applied) : null;
 }
 
-// Maps a parent-held applied value to the complete emission Cancel can
-// re-apply: a clear, the complete tuple, or undefined for open-ended bounds
-// that this component's emit contract cannot express.
-function resolveSnapshotEmit(
-  range: DateRangeValue,
-): DateRange | null | undefined {
+// Maps a parent-held applied value to the emission Cancel can re-apply:
+// null for a clear, the tuple as-is for both complete and open-ended bounds.
+function resolveSnapshotEmit(range: DateRangeValue): DateRangeValue {
   if (!range || (!range[0] && !range[1])) {
     return null;
   }
-  const [start, end] = range;
-  return start && end ? [start, end] : undefined;
+  return range;
 }
 
-function commitRangeEmit(value: DateRange | null): void {
-  // Dedupe against the last complete range we pushed: rapid reselection of
-  // the same range before the parent echoes, restored presets of already
-  // applied days, and Cancel restores of an unchanged snapshot must not
-  // re-emit. The model watcher keeps lastEmittedValue in sync with the
-  // parent's current complete value (echoes skip, external changes re-base
-  // it), so this one basis also covers externally applied values. Checking
-  // props.modelValue here instead would race the parent's delayed prop
-  // update. Open-ended parent bounds arrive as partial live values and never
-  // as emissions — they reset lastEmittedValue to null, which is why a Clear
-  // on an open-ended filter still emits.
-  const mirrored = lastEmittedValue.value;
-  if (mirrored !== null && dateRangesEqual(value, mirrored)) {
+function commitRangeEmit(value: DateRangeValue): void {
+  // Dedupe against the last value we pushed: rapid reselection of the same
+  // range before the parent echoes, restored presets of already applied days,
+  // and Cancel restores of an unchanged snapshot must not re-emit. The model
+  // watcher keeps lastEmittedValue in sync with the parent's current value
+  // (echoes skip, external changes re-base it), so this one basis also covers
+  // externally applied values. Checking props.modelValue here instead would
+  // race the parent's delayed prop update.
+  if (dateRangesEqual(value, lastEmittedValue.value)) {
     return;
   }
   lastEmittedValue.value = value;
@@ -318,6 +311,29 @@ function onPickerUpdate(value: unknown): void {
     // corrupting the applied state; the picker reverts to the snapshot.
     invalidMessage.value = INVALID_RANGE_MESSAGE;
     pickerValue.value = snapshotValue.value;
+    return;
+  }
+
+  // Detect a reversed calendar click: PrimeVue restarts the selection when
+  // the second click precedes the pending start, emitting [earlierDay, null]
+  // — byte-for-byte identical to a first click. Comparing against the
+  // current pending partial catches the restart, but only while it is a
+  // user-made pending selection: an applied single-day range and an
+  // open-ended deep link display the same [start, null] mirror, and a click
+  // before them is a legitimate new first click. Rejecting preserves the
+  // existing pending start and surfaces feedback so the user knows the range
+  // was not formed.
+  const prev = pickerValue.value;
+  if (
+    start &&
+    !end &&
+    prev !== null &&
+    prev[0] !== null &&
+    prev[1] === null &&
+    !dateRangesEqual(prev, snapshotValue.value) &&
+    start.getTime() < prev[0].getTime()
+  ) {
+    invalidMessage.value = REVERSED_CLICK_MESSAGE;
     return;
   }
 
@@ -368,12 +384,10 @@ function handleCancel(): void {
   // Undo everything since the overlay opened: live-apply already emitted
   // each selection, so the revert is emitted too. commitRangeEmit's dedupe
   // skips the emission when the parent still holds the snapshot (nothing
-  // changed). An open-ended snapshot (undefined) cannot be re-emitted — the
-  // parent keeps its live value and only the display reverts.
-  const basis = snapshotEmitValue.value;
-  if (basis !== undefined) {
-    commitRangeEmit(basis);
-  }
+  // changed). Open-ended snapshots ([start, null] / [null, end]) are emitted
+  // as-is so the parent restores the original bound, including which side
+  // was open.
+  commitRangeEmit(snapshotEmitValue.value);
   // Revert the display, then follow the shared close-date-picker-overlay
   // contract: focus is applied while the panel is open so the input's
   // showOnFocus handler cannot reopen it, and the close follows after.
@@ -391,7 +405,7 @@ function handleShow(): void {
   snapshotValue.value = isValidRangeValue(basis) ? toRawMirror(basis) : null;
   snapshotEmitValue.value = isValidRangeValue(basis)
     ? resolveSnapshotEmit(basis)
-    : undefined;
+    : null;
   // PrimeVue hands focus to its own overlay controls when the picker opens, so
   // immediate typed input can land on overlay buttons instead of the field.
   // Hand focus back to the input once the overlay is up.
@@ -457,6 +471,8 @@ function handleRangeInputKeydown(event: Event): void {
 
   const typed = parseTypedRange(input.value.trim());
   if (!typed) {
+    invalidMessage.value = INVALID_INPUT_MESSAGE;
+    restorePickerText(input);
     return;
   }
 
@@ -525,17 +541,32 @@ function fitPanelToViewport(): void {
   if (fittedHeight > 0) {
     panel.style.maxHeight = `${fittedHeight}px`;
   }
+
+  // After capping, PrimeVue may have left the panel starting above the
+  // viewport (it positions in document coordinates before the cap shrinks
+  // the height). Clamp the panel into the viewport so the sticky preset
+  // header stays reachable on small screens.
+  const panelRect = panel.getBoundingClientRect();
+  if (panelRect.top < gutter) {
+    panel.style.top = `${window.scrollY + gutter}px`;
+  } else if (panelRect.bottom > window.innerHeight - gutter) {
+    const clampedTop =
+      window.scrollY + window.innerHeight - panelRect.height - gutter;
+    if (clampedTop > window.scrollY + gutter) {
+      panel.style.top = `${clampedTop}px`;
+    }
+  }
 }
 
 // Parent-driven changes (saved views, external resets) flow in whenever they
-// differ from the last applied value; echoes of our own emissions are
-// ignored and never touch the selection. An external change is
-// authoritative: it replaces any in-progress selection, becomes the new
-// applied basis, and refreshes the snapshot so Cancel reverts to the value
-// actually applied now. Open-ended parent bounds ([start, null] / [null,
-// end]) are input-only: they map into the display mirror, never emit, and
-// reset the applied basis to null because no complete range applies until
-// the user selects one.
+// differ from the last applied value; echoes of our own emissions are ignored
+// when the picker mirror already matches (no pending selection), but a parent
+// restore that arrives while a partial is pending discards the pending state.
+// An external change is authoritative: it replaces any in-progress selection,
+// becomes the new applied basis, and refreshes the snapshot so Cancel reverts
+// to the value actually applied now. Open-ended parent bounds ([start, null] /
+// [null, end]) map into the display mirror and are tracked as the applied
+// basis until the user selects a complete range.
 watch(
   () => props.modelValue,
   (value) => {
@@ -544,11 +575,15 @@ watch(
       return;
     }
     if (dateRangesEqual(range, lastEmittedValue.value)) {
-      return;
+      // An equal value is an echo of our own emission — unless the picker
+      // mirror has diverged (a pending partial selection), in which case the
+      // parent is restoring and the pending state must be discarded.
+      if (dateRangesEqual(pickerValue.value, toRawMirror(range))) {
+        return;
+      }
     }
     invalidMessage.value = null;
-    const [start, end] = range ?? [null, null];
-    lastEmittedValue.value = start && end ? [start, end] : null;
+    lastEmittedValue.value = range;
     const mirror = toRawMirror(range);
     pickerValue.value = mirror;
     snapshotValue.value = mirror;

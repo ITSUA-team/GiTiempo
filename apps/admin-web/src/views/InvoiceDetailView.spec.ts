@@ -1119,9 +1119,11 @@ describe('InvoiceDetailView', () => {
 
     // A selection only sets the draft: the copy period reaches the parent
     // through the picker's Confirm button.
-    // A selection only sets the draft: the copy period reaches the parent
-    // through the picker's Confirm button.
     await picker.getComponent(DatePicker).get('input').trigger('click');
+    // PrimeVue emits show from the overlay transition's enter hook, which
+    // jsdom never schedules; drive it directly so handleShow captures the
+    // snapshot that Cancel later re-emits.
+    picker.getComponent(DatePicker).vm.$emit('show');
     picker.getComponent(DatePicker).vm.$emit('update:modelValue', range);
     // The draft render must land first: the Confirm button ships disabled while
     // the untouched draft keeps the click a no-op.
@@ -1133,6 +1135,9 @@ describe('InvoiceDetailView', () => {
     // Cancel reverts the draft to the applied snapshot without emitting: the
     // confirmed copy period survives and the continue action stays available.
     await picker.getComponent(DatePicker).get('input').trigger('click');
+    // Without the show event, the snapshot stays null and Cancel would
+    // emit a clear that wipes the confirmed copy period.
+    picker.getComponent(DatePicker).vm.$emit('show');
     await flushPromises();
     await picker.get('[data-testid="date-range-cancel"]').trigger('click');
     await flushPromises();

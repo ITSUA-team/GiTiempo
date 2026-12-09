@@ -7,6 +7,7 @@ import {
   createDefaultReportTableFilters,
   getDefaultReportDateRange,
 } from './report-view-model';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 import {
   defaultReportGrouping,
   reportGroupingApiValue,
@@ -27,7 +28,7 @@ import {
  * The slice of page state a preset restores.
  */
 export interface SavedReportState {
-  dateRange: ReportDateRange;
+  dateRange: DateRangeValue;
   grouping: ReportGrouping;
   filters: ReportTableFilters;
 }

@@ -1,10 +1,10 @@
 import { formatPaddedHoursMinutesDuration } from '@gitiempo/web-shared/time';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 import type { ReportDocument, ReportDocumentRow } from '@gitiempo/shared';
 
 import {
   formatReportPercent,
   reportGroupingDimensionLabels,
-  type ReportDateRange,
   type ReportDisplayRow,
   type ReportGrouping,
   type ReportRowTotals,
@@ -21,7 +21,7 @@ function formatDocumentDate(date: Date): string {
 export interface ReportPdfDocumentParams {
   rows: ReportDisplayRow[];
   totals: ReportRowTotals;
-  dateRange: ReportDateRange;
+  dateRange: DateRangeValue;
   grouping: ReportGrouping;
   projectLabel: string | null;
   memberLabel: string | null;

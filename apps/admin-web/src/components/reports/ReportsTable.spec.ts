@@ -7,10 +7,9 @@ import {
   giTiempoPrimeVueOptions,
   giTiempoSelfAppendedAutoCompleteOverlayStyle,
 } from '@gitiempo/web-config/theme';
-import { computeDateRangePeriod } from '@gitiempo/web-shared';
+import { computeDateRangePeriod, type DateRangeValue } from '@gitiempo/web-shared';
 import {
   createDefaultReportTableFilters,
-  type ReportDateRange,
   type ReportGrouping,
   type ReportTableRow,
 } from '@/lib/report-view-model';
@@ -879,7 +878,7 @@ describe('ReportsTable', () => {
       name: 'ReportsTableRangeHost',
       components: { ReportsTable },
       setup() {
-        const dateRange = ref<ReportDateRange>(null);
+        const dateRange = ref<DateRangeValue>(null);
         const filters = createDefaultReportTableFilters();
         const grouping = ref<ReportGrouping>(['project']);
         const refreshed = ref(0);

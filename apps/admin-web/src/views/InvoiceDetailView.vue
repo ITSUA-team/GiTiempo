@@ -9,7 +9,7 @@ import {
   type InvoiceResponse,
   type CreateInvoiceInput,
 } from '@gitiempo/shared';
-import { AppDialog, DateRangePicker, getErrorMessage, SurfaceCard, type DateRange } from '@gitiempo/web-shared';
+import { AppDialog, DateRangePicker, getErrorMessage, SurfaceCard, type DateRangeValue } from '@gitiempo/web-shared';
 import { getLocalDateKey } from '@gitiempo/web-shared/time';
 import { ApiError } from '@gitiempo/web-shared/http';
 import Button from 'primevue/button';
@@ -165,7 +165,7 @@ watch(
   { flush: 'sync' },
 );
 const copyOpen = ref(false);
-const copyPeriod = ref<DateRange | null>(null);
+const copyPeriod = ref<DateRangeValue>(null);
 const copyGroup = ref<string | null>(null);
 const groupsQuery = useInvoiceGroups({
   scope,
@@ -216,8 +216,10 @@ const copySource = computed(() =>
     ? {
         ...invoice.value,
         groupId: copyGroup.value,
-        dateFrom: getLocalDateKey(copyPeriod.value[0]),
-        dateTo: getLocalDateKey(copyPeriod.value[1]),
+        // Admin filters are always complete; the empty keys mirror the
+        // create-dialog draft fallback for the widened picker model type.
+        dateFrom: copyPeriod.value[0] ? getLocalDateKey(copyPeriod.value[0]) : '',
+        dateTo: copyPeriod.value[1] ? getLocalDateKey(copyPeriod.value[1]) : '',
       }
     : invoice.value,
 );

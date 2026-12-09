@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 
-import type { ReportDateRange } from '@/lib/report-view-model';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 
 import {
   REPORT_DATE_PICKER_MAX_WIDTH_PX,
@@ -73,13 +73,13 @@ describe('useReportDatePickerWidth', () => {
   });
 
   it('returns undefined when the range is null', () => {
-    const range = ref<ReportDateRange>(null);
+    const range = ref<DateRangeValue>(null);
     expect(useReportDatePickerWidth(range).value).toBeUndefined();
   });
 
   it('widens the field for even the narrowest single-day value', () => {
     const singleDay = new Date(2026, 8, 2);
-    const range = ref<ReportDateRange>([singleDay, singleDay]);
+    const range = ref<DateRangeValue>([singleDay, singleDay]);
     // Even the shortest rendered range ("Sep 2, 2026 - Sep 2, 2026", 25
     // chars) measures 175px and exceeds the 138px text budget inside the
     // 220px default field, so the field always widens for a real range.
@@ -87,7 +87,7 @@ describe('useReportDatePickerWidth', () => {
   });
 
   it('returns a width within bounds for a full date range', () => {
-    const range = ref<ReportDateRange>([
+    const range = ref<DateRangeValue>([
       new Date(2026, 8, 2),
       new Date(2026, 8, 29),
     ]);
@@ -101,7 +101,7 @@ describe('useReportDatePickerWidth', () => {
   });
 
   it('reacts to date range changes', () => {
-    const range = ref<ReportDateRange>(null);
+    const range = ref<DateRangeValue>(null);
     const computed = useReportDatePickerWidth(range);
     expect(computed.value).toBeUndefined();
 

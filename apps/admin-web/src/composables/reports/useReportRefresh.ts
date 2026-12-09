@@ -1,10 +1,10 @@
 import { watch, type ComputedRef, type Ref } from 'vue';
 
-import type { ReportDateRange } from '@/lib/report-view-model';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 
 interface UseReportRefreshOptions {
   applyCurrentFilters: () => boolean;
-  dateRange: Ref<ReportDateRange>;
+  dateRange: Ref<DateRangeValue>;
   initialLoaded: ComputedRef<boolean>;
   onRefreshScheduled: () => void;
 }
