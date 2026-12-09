@@ -18,38 +18,20 @@ import {
   type TaskLookupValue,
 } from './time-entry-task-lookup';
 
+/**
+ * Selected calendar-day range. The shared DateRangePicker emits complete
+ * [start, end] ranges, but a deep link carrying a lone URL bound keeps the
+ * other bound open-ended ([start, null] or [null, end]) until an explicit
+ * range is selected. Present bounds are converted to exclusive browser-local
+ * ISO boundaries on the URL round-trip (see below).
+ */
 export type TimeEntryDateRange = [Date | null, Date | null] | null;
-export type TimeEntryDatePickerRangeValue =
-  | Date
-  | (Date | null)[]
-  | null
-  | undefined;
-
-function normalizeDateRange(
-  value: TimeEntryDatePickerRangeValue,
-): TimeEntryDateRange {
-  if (!value) {
-    return null;
-  }
-
-  if (value instanceof Date) {
-    return [value, null];
-  }
-
-  if (!Array.isArray(value) || value.length === 0) {
-    return null;
-  }
-
-  const startDate = value[0] ?? null;
-  const endDate = value[1] ?? null;
-
-  return startDate || endDate ? [startDate, endDate] : null;
-}
 
 /**
- * URL query filters for the Time Entries list. `dateTo` is the exclusive
- * next-day boundary produced by `nextLocalDay(endDate).toISOString()`, mirroring
- * the API contract for `GET /time-entries`.
+ * URL query filters for the Time Entries list. Each bound is independent and
+ * only serialized when the selected range carries it. `dateTo` is the
+ * exclusive next-day boundary produced by `nextLocalDay(endDate).toISOString()`,
+ * mirroring the API contract for `GET /time-entries`.
  */
 export interface TimeEntryUrlFilters {
   dateFrom?: string;
@@ -250,15 +232,17 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
       : null,
   );
   const entryListQuery = computed<Partial<TimeEntryListQuery>>(() => {
-    const [startDate, endDate] = selectedDateRange.value ?? [];
+    const range = selectedDateRange.value;
     const searchValue =
       typeof appliedTaskFilter.value === 'string'
         ? appliedTaskFilter.value.trim()
         : '';
 
     return {
-      dateFrom: startDate ? startOfLocalDay(startDate).toISOString() : undefined,
-      dateTo: endDate ? nextLocalDay(endDate).toISOString() : undefined,
+      dateFrom: range?.[0]
+        ? startOfLocalDay(range[0]).toISOString()
+        : undefined,
+      dateTo: range?.[1] ? nextLocalDay(range[1]).toISOString() : undefined,
       limit: pageSize.value,
       page: currentPage.value,
       projectId: selectedProjectId.value ?? undefined,
@@ -273,7 +257,7 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
   }
 
   function buildUrlFilterQuery(): Record<string, string> {
-    const [startDate, endDate] = selectedDateRange.value ?? [];
+    const [startDate, endDate] = selectedDateRange.value ?? [null, null];
     const query: Record<string, string> = {};
 
     if (startDate) {
@@ -319,11 +303,17 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
     currentPage.value = filters.page ?? 1;
     selectedProjectId.value = filters.projectId ?? null;
 
+    // The picker always emits complete [start, end] ranges, but a bookmarked
+    // or emailed URL can carry a lone bound. Keep the two URL/API bounds
+    // independent instead of collapsing them onto a single day, which would
+    // hide entries outside that day. dateTo is the exclusive next-day
+    // boundary, so the stored upper bound is the inclusive day before it.
     const startDate = filters.dateFrom ? new Date(filters.dateFrom) : null;
     const endDate = filters.dateTo
       ? addLocalDays(new Date(filters.dateTo), -1)
       : null;
-    selectedDateRange.value = startDate || endDate ? [startDate, endDate] : null;
+    selectedDateRange.value =
+      startDate || endDate ? [startDate, endDate] : null;
 
     const taskFilter = filters.taskId
       ? createHydratedTaskFilterStub(filters.taskId, filters.projectId ?? '')
@@ -366,8 +356,8 @@ export function useTimeEntryFilters(options: UseTimeEntryFiltersOptions = {}) {
     syncUrl('replace');
   }
 
-  function setDateRange(range: TimeEntryDatePickerRangeValue): void {
-    selectedDateRange.value = normalizeDateRange(range);
+  function setDateRange(range: TimeEntryDateRange): void {
+    selectedDateRange.value = range;
     syncUrl('replace');
   }
 

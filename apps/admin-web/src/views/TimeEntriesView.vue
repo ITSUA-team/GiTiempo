@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { ClockIcon, FolderIcon, PlusIcon } from '@heroicons/vue/24/outline';
 import { managedTimeEntryConcurrentUpdateCode, managedTimeEntryConflictSchema, managedTimeEntryNotFoundCode, WorkspaceRoles, type TimeEntryResponse } from '@gitiempo/shared';
-import { giTiempoDatePickerPt, giTiempoSelectPt } from '@gitiempo/web-config/theme';
-import { DatePickerButtonBar, EmptyStateBlock, EntryActionButton, FilterAutoComplete, filterAutocompleteOptions, getErrorMessage, ListPagination, MobileRecordCard, SurfaceCard, useDatePickerConfirmCancel, useIsMobileViewport } from '@gitiempo/web-shared';
+import { giTiempoSelectPt } from '@gitiempo/web-config/theme';
+import { DateRangePicker, EmptyStateBlock, EntryActionButton, FilterAutoComplete, filterAutocompleteOptions, getErrorMessage, ListPagination, MobileRecordCard, SurfaceCard, useIsMobileViewport } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import { formatLocalTime, formatPaddedHoursMinutesDuration, getLocalDateKey } from '@gitiempo/web-shared/time';
 import { useIntervalFn } from '@vueuse/core';
@@ -11,7 +11,6 @@ import { useQueryClient } from '@tanstack/vue-query';
 import Button from 'primevue/button';
 import Column from 'primevue/column';
 import DataTable from 'primevue/datatable';
-import DatePicker from 'primevue/datepicker';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
@@ -65,9 +64,6 @@ const actionsDisabled = computed(() => Boolean(pendingDeletionId.value) || acces
 const mutationError = ref('');
 const editorError = ref('');
 const choicesRefresh = ref(0);
-const dateDraft = ref<(Date | null)[] | null>(null);
-const datePicker = useDatePickerConfirmCancel<(Date | null)[]>();
-watch([dates, scope], () => { dateDraft.value = dates.value; }, { flush: 'sync' });
 const hasFilters = computed(() => Boolean(search.value.trim() || memberId.value || dates.value?.[0]));
 const selectedMemberFallback = shallowRef<ManagementMember>();
 const memberOptions = computed(() => {
@@ -81,10 +77,6 @@ const memberOptions = computed(() => {
 const memberSearch = shallowRef({ query: '' });
 const selectedMember = computed(() => memberOptions.value.find(member => member.id === memberId.value) ?? null);
 const memberSuggestions = computed(() => filterAutocompleteOptions(memberOptions.value, memberSearch.value.query, member => member.label));
-const rangeFilterPt = {
-  ...giTiempoDatePickerPt,
-  pcInputText: { root: { ...giTiempoDatePickerPt.pcInputText.root, 'aria-label': 'Filter by date range' } },
-};
 
 function selectMember(value: (typeof memberOptions.value)[number] | string | null) {
   if (typeof value === 'string' && value.trim()) return;
@@ -130,19 +122,6 @@ function clearFilters() {
   search.value = '';
   selectMember(null);
   dates.value = null;
-  dateDraft.value = null;
-}
-
-function updateDateDraft(value: Date | (Date | null)[] | null | undefined) {
-  dateDraft.value = Array.isArray(value) ? value : null;
-  if (value == null) dates.value = null;
-}
-
-function confirmDateRange() {
-  const [start, end] = dateDraft.value ?? [];
-  if (start && end) dates.value = [start, end];
-  dateDraft.value = dates.value;
-  datePicker.handleConfirm();
 }
 
 function closeEditor() {
@@ -401,31 +380,12 @@ function confirmDelete(entry: TimeEntryResponse) {
               @complete="memberSearch = $event"
               @update:model-value="selectMember"
             />
-            <DatePicker
-              :ref="datePicker.datePickerRef"
-              :model-value="dateDraft"
-              :pt="rangeFilterPt"
-              selection-mode="range"
-              date-format="M d, yy"
+            <DateRangePicker
+              v-model="dates"
+              aria-label="Filter by date range"
               placeholder="Date range"
-              :manual-input="false"
-              show-button-bar
-              show-clear
-              show-icon
-              icon-display="input"
-              size="small"
               class="min-h-[38px] w-full min-w-0 sm:w-72"
-              @show="datePicker.handleShow"
-              @hide="dateDraft = dates"
-              @update:model-value="updateDateDraft"
-            >
-              <template #buttonbar>
-                <DatePickerButtonBar
-                  @cancel="datePicker.handleCancel"
-                  @confirm="confirmDateRange"
-                />
-              </template>
-            </DatePicker>
+            />
             <Button
               v-if="hasFilters"
               label="Clear filters"

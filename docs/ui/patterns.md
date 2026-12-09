@@ -101,27 +101,27 @@ Use PrimeVue `<Dialog>` for non-destructive propagation choices after a project 
 
 ## Date And Time Pickers
 
-Use `<DatePicker>`.
+Use `<DatePicker>` for single-date fields and the shared `DateRangePicker` for date range filters.
 
-- Date range filters use `selectionMode="range"` and expose the PrimeVue clear affordance when a selected range can be reset independently from other filters.
+Single-date pickers:
+
 - Time-only fields use `timeOnly` and `hourFormat="24"`.
 - Date and time combined uses `showTime` and should be used for time-entry create and edit forms that submit `startedAt` and `endedAt` ISO datetimes.
 - Do not split HH/MM into separate text inputs.
-- All DatePickers use `showButtonBar` with the shared `DatePickerButtonBar` component in the `#buttonbar` slot to provide explicit Cancel and Confirm actions. The `useDatePickerConfirmCancel` composable manages the value snapshot and overlay lifecycle. Use a dynamic `:ref` binding (not a string `ref`) so the composable's ref receives the component instance.
+- Single-date pickers use `showButtonBar` with the shared `DatePickerButtonBar` component in the `#buttonbar` slot to provide explicit Cancel and Confirm actions. The `useDatePickerConfirmCancel` composable manages the value snapshot and overlay lifecycle. Use a dynamic `:ref` binding (not a string `ref`) so the composable's ref receives the component instance.
+- For single-date pickers with `showTime`, add keyboard time entry with the shared `useTimePickerKeyboard` composable: spread its returned `timePickerPt` into the DatePicker's `:pt` prop so the hour, minute, and second spans become focusable spinbuttons (`aria-valuenow` included). ArrowUp/ArrowDown step by 1, PageUp/PageDown by 10, Home/End jump to the min/max, digits type a value (single digits auto-commit after 500 ms), Backspace/Delete undo a buffered digit, and Enter/Tab/Escape/blur flush the pending buffer — blur covers Cancel/Confirm clicks, so a buffered digit can never commit after the dialog has reverted the value.
 
 ```vue
 <script setup lang="ts">
 import { DatePickerButtonBar, useDatePickerConfirmCancel } from "@gitiempo/web-shared";
 
-const picker = useDatePickerConfirmCancel<Date[]>();
+const picker = useDatePickerConfirmCancel<Date | null>();
 </script>
 
 <template>
   <DatePicker
     :ref="picker.datePickerRef"
-    v-model="dateRange"
-    selection-mode="range"
-    :manual-input="false"
+    v-model="pickedDate"
     show-button-bar
     show-clear
     show-icon
@@ -137,6 +137,38 @@ const picker = useDatePickerConfirmCancel<Date[]>();
   <DatePicker v-model="startTime" time-only hour-format="24" />
 </template>
 ```
+
+Range filters use the shared `DateRangePicker` from `@gitiempo/web-shared`: a PrimeVue `<DatePicker>` in `selection-mode="range"` with a quick-period preset bar in the `#header` slot. Selections apply immediately (live-apply): a preset click, a completed two-click calendar range, or a typed range emits `update:modelValue` right away, so the parent sees the update without waiting for a button press. Confirm closes the overlay — it is not an apply button, the selection is already applied. Cancel reverts the range to the snapshot taken when the overlay opened and closes it, undoing all selections made during the current session. Dismissal (click-outside/Esc) behaves like Confirm: it flushes a pending partial selection and closes, keeping the current value instead of reverting.
+
+- Six quick-period presets: Today, Yesterday, This week, Last week, This month, Last month. There are no Last 7/30 days presets. Weeks run Monday–Sunday; presets resolve to concrete local calendar dates and emit the resolved range immediately (the active preset stays highlighted based on the current picker value).
+- Single-session custom selection: one click selects a start date, a second click completes the custom range and applies it immediately. A single click followed by Confirm — or a second click on the same day — applies a single-day range, and the closed field displays one date. If Confirm or dismissal happens while only a start date is selected, the partial is normalized to a single-day range and emitted before closing.
+- Keyboard input is enabled (`manual-input`), so dates can be typed as well as picked; a typed range applies live as soon as it parses, and typed Enter acts as the keyboard Confirm — it flushes the typed value and closes the overlay.
+- There is no debounce: complete selections emit `update:modelValue` synchronously as they are made. Cancel emits the snapshot value (the last applied range from before opening) to undo the selections made during the current session — open-ended bounds are preserved, so a lower-only or upper-only snapshot is restored as-is instead of being normalized to a full range — while dismissal (click-outside/Esc) does not revert and keeps the already applied value. An external model change (saved view, reset) is authoritative and replaces an in-progress selection. Consumers must key per-range requests on the emitted value so late responses for a superseded range cannot overwrite newer results.
+- Inverted custom ranges (end before start) are rejected with inline feedback inside the overlay and never emit.
+- Clear emits null immediately (live-apply) and keeps the overlay open so a new range can be picked in the same session; it leaves other filters untouched, and Cancel after Clear reverts to the pre-open value.
+- The calendar week grid starts on Monday (shared PrimeVue locale `firstDayOfWeek: 1`), matching the Monday–Sunday week presets, and the overlay refocuses the input when it opens so typed input lands in the field immediately.
+- Display format is `M d, yy`. The picker renders responsively on desktop and mobile.
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { DateRangePicker, type DateRangeValue } from "@gitiempo/web-shared";
+
+const dateRange = ref<DateRangeValue>(null);
+</script>
+
+<template>
+  <DateRangePicker
+    v-model="dateRange"
+    placeholder="Select date range"
+    input-id="report-date-range"
+    aria-label="Report date range"
+    :fluid="true"
+  />
+</template>
+```
+
+The `#buttonbar` slot renders Cancel (`data-testid="date-range-cancel"`, severity secondary) next to Confirm (`data-testid="date-range-confirm"`, severity primary, always enabled).
 
 ## Cascading Task Selector
 

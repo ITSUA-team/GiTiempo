@@ -1,4 +1,5 @@
 import type { InvoiceListItem, InvoiceStatus } from '@gitiempo/shared';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 import { getLocalDateKey } from '@gitiempo/web-shared/time';
 
 export interface InvoicesTableFilters {
@@ -33,17 +34,17 @@ export const INVOICE_STATUS_OPTIONS: Array<{
   { label: 'Paid', value: 'paid' },
 ];
 
-/** PrimeVue DatePicker range model for the Period filter (complete ranges only). */
-export type InvoicesDatePickerRangeValue = Array<Date | null> | null;
+/** Shared DateRangePicker model for the Period filter (complete ranges or null). */
+export type InvoicesPeriodRangeValue = DateRangeValue;
 
-// A partial range counts as no range: the picker only shows complete
-// selections, so the list endpoint never receives dateFrom/dateTo alone.
+// The picker keeps partial selections internal, so the list endpoint never
+// receives dateFrom/dateTo alone.
 // Date-only API bounds are parsed as local calendar days so the picker shows
 // the same days the filter keys encode.
-export function toInvoicesDatePickerRange(
+export function toInvoicesPeriodRange(
   dateFrom: string | null,
   dateTo: string | null,
-): InvoicesDatePickerRangeValue {
+): InvoicesPeriodRangeValue {
   if (!dateFrom || !dateTo) {
     return null;
   }
@@ -51,24 +52,19 @@ export function toInvoicesDatePickerRange(
   return [new Date(`${dateFrom}T00:00:00`), new Date(`${dateTo}T00:00:00`)];
 }
 
-// selectionMode="range" also emits bare dates and partial pairs mid-picker;
-// those all count as no filter update instead of half-completed bounds.
-export function fromInvoicesDatePickerRange(
-  value: Date | InvoicesDatePickerRangeValue | undefined,
+// The picker emits complete [Date, Date] pairs or null to this filter;
+// open-ended bounds only exist in the widened picker model, so a missing
+// bound leaves its filter key untouched.
+export function fromInvoicesPeriodRange(
+  value: InvoicesPeriodRangeValue,
 ): Pick<InvoicesTableFilterUpdate, 'dateFrom' | 'dateTo'> {
-  if (value === null || value === undefined || value instanceof Date) {
-    return { dateFrom: null, dateTo: null };
-  }
-
-  const [dateFrom, dateTo] = value;
-
-  if (!dateFrom || !dateTo) {
+  if (!value) {
     return { dateFrom: null, dateTo: null };
   }
 
   return {
-    dateFrom: getLocalDateKey(dateFrom),
-    dateTo: getLocalDateKey(dateTo),
+    dateFrom: value[0] ? getLocalDateKey(value[0]) : undefined,
+    dateTo: value[1] ? getLocalDateKey(value[1]) : undefined,
   };
 }
 
