@@ -141,6 +141,14 @@ function findButton(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('button').find((button) => button.text() === text);
 }
 
+const adaptiveGridClass = 'grid-cols-[repeat(auto-fit,minmax(170px,1fr))]';
+
+function findAdaptiveGrids(wrapper: ReturnType<typeof mount>) {
+  return wrapper
+    .findAll('.grid')
+    .filter((grid) => grid.classes().includes(adaptiveGridClass));
+}
+
 interface MobilePt {
   label?: { class?: string };
   option?: { class?: string };
@@ -167,10 +175,10 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     expect(wrapper.text()).toContain('2 of 2 activities');
   });
 
-  it('pairs date+sort and project+user in two-column grids', () => {
+  it('pairs date+sort and project+user in adaptive auto-fit grids', () => {
     const wrapper = mountActivityFeed();
 
-    const grids = wrapper.findAll('.grid-cols-2');
+    const grids = findAdaptiveGrids(wrapper);
     expect(grids).toHaveLength(2);
     expect(grids.every((grid) => grid.classes().includes('gap-3'))).toBe(true);
 
@@ -189,13 +197,13 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
 
     const multiSelectPt = wrapper.findComponent(MultiSelect).props('pt') as MobilePt;
     expect(multiSelectPt.root?.class).toContain('w-full');
-    expect(multiSelectPt.root?.class).toContain('min-h-[38px]');
+    expect(multiSelectPt.root?.class).toContain('h-[38px]');
     expect(multiSelectPt.root?.class).toContain('overflow-hidden');
-    expect(multiSelectPt.label?.class).toContain('flex-wrap');
+    expect(multiSelectPt.label?.class).toContain('truncate');
     expect(wrapper.findAllComponents(Select)).toHaveLength(4);
   });
 
-  it('keeps every selected type chip visible and removable at narrow width', () => {
+  it('shows a summary label instead of chips when multiple types are selected on mobile', () => {
     const wrapper = mountActivityFeed(
       createFeedProps({
         filters: {
@@ -210,16 +218,15 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
       }),
     );
 
-    const chips = wrapper.findAll('.p-multiselect-chip-item');
-    expect(chips).toHaveLength(4);
-    expect(chips.map((chip) => chip.text())).toEqual([
-      'Invite',
-      'Member',
-      'Project',
-      'Time',
-    ]);
+    expect(wrapper.find('.p-multiselect-label').text()).toContain('4 types selected');
+    expect(wrapper.find('.p-multiselect-chip-item').exists()).toBe(false);
+    expect(wrapper.find('.p-chip-remove-icon').exists()).toBe(false);
+    expect(wrapper.find('.p-multiselect-clear-icon').exists()).toBe(true);
 
-    expect(wrapper.findAll('.p-chip-remove-icon')).toHaveLength(4);
+    const multiSelectPt = wrapper.findComponent(MultiSelect).props('pt') as MobilePt;
+    expect(multiSelectPt.root?.class).toContain('h-[38px]');
+    expect(multiSelectPt.root?.class).toContain('overflow-hidden');
+    expect(multiSelectPt.label?.class).toContain('truncate');
   });
 
   it('hides the user filter for the PM role and gives the project filter a full row', () => {
@@ -230,7 +237,7 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     const labels = wrapper.findAll('label').map((label) => label.text().trim());
     expect(labels).toEqual(['Search', 'Type', 'Date range', 'Sort', 'Project']);
     expect(wrapper.findAllComponents(Select)).toHaveLength(3);
-    expect(wrapper.findAll('.grid-cols-2')).toHaveLength(1);
+    expect(findAdaptiveGrids(wrapper)).toHaveLength(1);
   });
 
   it('names every filter combobox from its visible label through aria-labelledby', () => {

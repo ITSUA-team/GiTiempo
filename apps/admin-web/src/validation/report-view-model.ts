@@ -6,7 +6,7 @@ import {
 } from '@gitiempo/shared';
 
 export const reportDateRangeErrorMessage = 'End date must be after the start date.';
-const reportDateRangeTupleSchema = z.tuple([z.date().nullable(), z.date().nullable()]);
+const reportDateRangeTupleSchema = z.tuple([z.date(), z.date()]);
 
 export const reportDateRangeSchema = z
   .union([reportDateRangeTupleSchema, z.null()])

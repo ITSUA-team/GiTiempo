@@ -106,6 +106,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('Time Entries', () => {
@@ -837,40 +838,109 @@ describe('Time Entries', () => {
     wrapper.unmount();
   });
 
-  it('commits complete date ranges on Confirm and restores the applied range on Cancel', async () => {
+  it('applies a custom date range when the picker emits and resets pagination', async () => {
+    mocks.list.mockResolvedValueOnce(response([editable], 21)).mockResolvedValue(response([], 21, 2));
     const { wrapper } = render();
     await flushPromises();
-    const picker = wrapper.getComponent(DatePicker);
+    await wrapper.get('button[aria-label="Next page"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 2, expect.anything());
+
+    const picker = wrapper.getComponent(SharedUi.DateRangePicker);
     const start = new Date(2026, 3, 17);
     const end = new Date(2026, 3, 20);
-    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
+    // An emission already carries the confirmed value: a one-click partial
+    // selection confirms as a single day, so the list refetches page 1.
+    picker.vm.$emit('update:modelValue', [start, start]);
     await flushPromises();
-    picker.vm.$emit('show');
-    picker.vm.$emit('update:modelValue', [start, null]);
-    await flushPromises();
-    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
+      dateFrom: start.toISOString(), dateTo: new Date(2026, 3, 18).toISOString(),
+    }));
+
     picker.vm.$emit('update:modelValue', [start, end]);
-    await flushPromises();
-    expect(mocks.list).toHaveBeenCalledTimes(1);
-    await wrapper.getComponent(SharedUi.DatePickerButtonBar).get('[data-testid="date-picker-confirm"]').trigger('click');
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
       dateFrom: start.toISOString(), dateTo: new Date(2026, 3, 21).toISOString(),
     }));
-
-    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
-    await flushPromises();
-    picker.vm.$emit('show');
-    picker.vm.$emit('update:modelValue', [new Date(2026, 3, 23), null]);
-    await flushPromises();
-    await wrapper.getComponent(SharedUi.DatePickerButtonBar).get('[data-testid="date-picker-cancel"]').trigger('click');
-    await flushPromises();
     expect(picker.props('modelValue')).toEqual([start, end]);
-    expect(mocks.list).toHaveBeenCalledTimes(2);
 
     picker.vm.$emit('update:modelValue', null);
     await flushPromises();
     expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({ dateFrom: undefined, dateTo: undefined }));
+    wrapper.unmount();
+  });
+
+  it('applies quick-period presets immediately and Confirm only closes the overlay', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 3, 15, 15, 30));
+    const { wrapper } = render();
+    await flushPromises();
+    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
+    await flushPromises();
+    wrapper.getComponent(DatePicker).vm.$emit('show');
+    await flushPromises();
+
+    // Live-apply: the preset emits its complete range immediately; Confirm
+    // applies nothing further and only closes, so the second session reopens
+    // through the field focus.
+    await wrapper.get('[data-testid="date-range-preset-last-week"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
+      dateFrom: new Date(2026, 3, 6).toISOString(), dateTo: new Date(2026, 3, 13).toISOString(),
+    }));
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
+    await flushPromises();
+    wrapper.getComponent(DatePicker).vm.$emit('show');
+    await flushPromises();
+    // Every preset switch emits live: each selection refetches the list at
+    // page 1 without waiting for Confirm.
+    await wrapper.get('[data-testid="date-range-preset-this-month"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+    await wrapper.get('[data-testid="date-range-preset-last-month"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger('click');
+    await flushPromises();
+    // Confirm stays a close-only button after live selections.
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
+      dateFrom: new Date(2026, 2, 1).toISOString(), dateTo: new Date(2026, 3, 1).toISOString(),
+    }));
+    wrapper.unmount();
+  });
+
+  it('rejects late rows from a superseded date range request', async () => {
+    const { wrapper } = render();
+    await flushPromises();
+
+    let resolveStale!: (value: ReturnType<typeof response>) => void;
+    const staleRange = [new Date(2026, 3, 6), new Date(2026, 3, 12)];
+    mocks.list.mockImplementationOnce(() => new Promise<ReturnType<typeof response>>(done => { resolveStale = done; }));
+    wrapper.getComponent(SharedUi.DateRangePicker).vm.$emit('update:modelValue', staleRange);
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
+      dateFrom: new Date(2026, 3, 6).toISOString(), dateTo: new Date(2026, 3, 13).toISOString(),
+    }));
+
+    // A second range change supersedes the still-hanging request.
+    mocks.list.mockImplementationOnce(() => Promise.resolve(response([editable])));
+    wrapper.getComponent(SharedUi.DateRangePicker).vm.$emit('update:modelValue', [new Date(2026, 3, 17), new Date(2026, 3, 20)]);
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({
+      dateFrom: new Date(2026, 3, 17).toISOString(), dateTo: new Date(2026, 3, 21).toISOString(),
+    }));
+    expect(wrapper.text()).toContain('Historical task');
+
+    // The slow response for the superseded range must never overwrite rows.
+    resolveStale(response([{ ...editable, id: 'stale', task: { id: 'stale-task', title: 'Stale range task' } }]));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Stale range task');
+    expect(wrapper.text()).toContain('Historical task');
     wrapper.unmount();
   });
 

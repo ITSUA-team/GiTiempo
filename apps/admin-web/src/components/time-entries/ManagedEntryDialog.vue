@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { type TimeEntryResponse } from '@gitiempo/shared';
 import { giTiempoAnchorWidthOverlayClass, giTiempoAutoCompleteDropdownPt, giTiempoDatePickerPt, giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
-import { AppDialog, DatePickerButtonBar, filterAutocompleteOptions, getErrorMessage, useDatePickerConfirmCancel } from '@gitiempo/web-shared';
+import { AppDialog, DatePickerButtonBar, filterAutocompleteOptions, getErrorMessage, useDatePickerConfirmCancel, useTimePickerKeyboard } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
@@ -66,6 +66,8 @@ const start = ref<Date | null>(entry ? new Date(entry.startedAt) : null);
 const end = ref<Date | null>(entry?.endedAt ? new Date(entry.endedAt) : null);
 const startPicker = useDatePickerConfirmCancel<Date>();
 const endPicker = useDatePickerConfirmCancel<Date>();
+const startKeyboard = useTimePickerKeyboard(startPicker.datePickerRef);
+const endKeyboard = useTimePickerKeyboard(endPicker.datePickerRef);
 const dialogAutoCompletePt = {
   ...giTiempoAutoCompleteDropdownPt,
   clearIcon: { class: 'bg-surface-primary end-10 box-content' },
@@ -439,7 +441,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-start"
             placeholder="Start date and time"
             date-format="dd M yy"
-            :pt="requiredFieldPt(giTiempoDatePickerPt, startError ? 'managed-entry-start-error' : undefined)"
+            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, startError ? 'managed-entry-start-error' : undefined), ...startKeyboard.timePickerPt }"
             :manual-input="false"
             show-button-bar
             show-icon
@@ -478,7 +480,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-end"
             placeholder="End date and time"
             date-format="dd M yy"
-            :pt="requiredFieldPt(giTiempoDatePickerPt, endError ? 'managed-entry-end-error' : undefined)"
+            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, endError ? 'managed-entry-end-error' : undefined), ...endKeyboard.timePickerPt }"
             :manual-input="false"
             show-button-bar
             show-icon
