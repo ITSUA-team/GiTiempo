@@ -376,7 +376,7 @@ const paymentLines = computed(() => {
     body-class="flex flex-col gap-4 sm:gap-2.5"
   >
     <h2 class="text-base font-semibold sm:text-lg">
-      {{ mobile ? 'How to pay' : 'Payment instructions' }}
+      Payment instructions
     </h2>
     <div class="flex flex-col sm:gap-2.5">
       <p

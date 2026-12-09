@@ -71825,7 +71825,7 @@
                       "type": "text",
                       "id": "i527_1213",
                       "fill": "$color-text-dark",
-                      "content": "How to pay",
+                      "content": "Payment instructions",
                       "fontFamily": "Inter",
                       "fontSize": 16,
                       "fontWeight": "600"
@@ -109013,7 +109013,7 @@
                       "type": "text",
                       "id": "itm_1069",
                       "fill": "$color-text-dark",
-                      "content": "How to pay",
+                      "content": "Payment instructions",
                       "fontFamily": "Inter",
                       "fontSize": 16,
                       "fontWeight": "600"
