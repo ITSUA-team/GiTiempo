@@ -1,16 +1,17 @@
 import { ref, shallowRef } from 'vue';
 
+import type { DateRangeValue } from '@gitiempo/web-shared';
+
 import {
   defaultReportGrouping,
   getDefaultReportDateRange,
   isReportDateRangeValid,
-  type ReportDateRange,
   type ReportGrouping,
   type ReportSetupFilters,
 } from '@/lib/report-view-model';
 
 export function useReportFilters() {
-  const dateRange = shallowRef<ReportDateRange>(getDefaultReportDateRange());
+  const dateRange = shallowRef<DateRangeValue>(getDefaultReportDateRange());
   const grouping = ref<ReportGrouping>(defaultReportGrouping);
 
   /**
@@ -22,8 +23,15 @@ export function useReportFilters() {
    * identity comes from the table's own filters, never from here.
    */
   function getCurrentFetchFilters(): ReportSetupFilters {
+    const current = dateRange.value;
+    const start = current?.[0] ?? null;
+    const end = current?.[1] ?? null;
+
+    // The fetch contract only accepts complete bounds; the widened picker
+    // model permits open-ended display state, which can never be applied here
+    // and falls back to an unbounded fetch.
     return {
-      dateRange: dateRange.value,
+      dateRange: start && end ? [start, end] : null,
       groupBy: ['project', 'user', 'task'],
       memberId: null,
       projectId: null,

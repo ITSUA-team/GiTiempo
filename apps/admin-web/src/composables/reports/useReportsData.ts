@@ -17,13 +17,13 @@ import {
   type AdminMembersClient,
 } from '@/services/admin-members-client';
 import type { AdminServerStateScope } from '@/lib/query-keys';
-import type { ReportDateRange } from '@/lib/report-view-model';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 
 import { useReportExport } from './useReportExport';
 import { useReportFilters } from './useReportFilters';
 import { useReportLoadErrorNotifications } from './useReportLoadErrorNotifications';
 import { useReportOptions } from './useReportOptions';
-import { useReportRefreshDebounce } from './useReportRefreshDebounce';
+import { useReportRefresh } from './useReportRefresh';
 import { useReportRowsData } from './useReportRowsData';
 
 interface UseReportsDataOptions {
@@ -36,11 +36,11 @@ interface UseReportsDataOptions {
 }
 
 function hasChangedDateRange(
-  currentDateRange: ReportDateRange,
-  appliedDateRange: ReportDateRange,
+  currentDateRange: DateRangeValue,
+  appliedDateRange: DateRangeValue,
 ): boolean {
-  return JSON.stringify(currentDateRange?.map((date) => date?.getTime() ?? null) ?? null) !==
-    JSON.stringify(appliedDateRange?.map((date) => date?.getTime() ?? null) ?? null);
+  return JSON.stringify(currentDateRange?.map((date) => date?.getTime()) ?? null) !==
+    JSON.stringify(appliedDateRange?.map((date) => date?.getTime()) ?? null);
 }
 
 export function useReportsData({
@@ -98,7 +98,7 @@ export function useReportsData({
     ),
   );
 
-  useReportRefreshDebounce({
+  useReportRefresh({
     applyCurrentFilters: filters.applyCurrentFilters,
     dateRange: filters.dateRange,
     initialLoaded: rowsData.initialLoaded,

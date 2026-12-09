@@ -1,14 +1,21 @@
 import { ref, shallowRef, type ComponentPublicInstance } from "vue";
 
+import {
+  closeDatePickerOverlay,
+  focusDatePickerInput,
+} from "./close-date-picker-overlay";
+
 /**
  * Minimal contract for the PrimeVue DatePicker instance accessed via template
- * ref. PrimeVue v4 uses Options API without an `expose` whitelist, so `data()`
- * properties and `$emit` are available on the public instance.
+ * ref, shared by the date picker composables. PrimeVue v4 uses Options API
+ * without an `expose` whitelist, so `data()` properties and `$emit` are
+ * available on the public instance. Only `modelValue` is read — the overlay
+ * close is delegated to closeDatePickerOverlay, and the keyboard composable
+ * emits through `$emit`.
  */
-interface DatePickerInstance
+export interface DatePickerInstance
   extends ComponentPublicInstance {
   modelValue: unknown;
-  overlayVisible: boolean;
 }
 
 /**
@@ -26,11 +33,16 @@ interface DatePickerInstance
  *   DatePicker has already emitted `update:modelValue` for each date click.
  * - `handleCancel` reverts the value to the saved snapshot by emitting
  *   `update:modelValue` on the DatePicker instance, then closes the overlay.
+ *   It also hands focus back to the picker input before closing, so focus
+ *   does not drop to `<body>` when the panel (and the Cancel button that held
+ *   focus) unmounts, and refocus is applied while the panel is still open so
+ *   the input's `showOnFocus` handler cannot reopen it.
  *
- * The overlay is closed by setting `overlayVisible` on the component instance.
- * This is an internal data property, but PrimeVue v4 exposes all `data()`
- * properties on the public instance (no `expose` whitelist), and there is no
- * public `hide()` method.
+ * The overlay is closed through the shared closeDatePickerOverlay helper,
+ * which assigns `overlayVisible` on the component instance. That is an
+ * internal data property, but PrimeVue v4 exposes all `data()` properties on
+ * the public instance (no `expose` whitelist), and there is no public
+ * `hide()` method.
  *
  * Existing behaviour (click-outside, Escape, auto-close on single selection)
  * is preserved — the buttons are additive.
@@ -62,15 +74,13 @@ export function useDatePickerConfirmCancel<T = unknown>() {
     const instance = datePickerRef.value;
     if (instance) {
       instance.$emit("update:modelValue", previousValue.value);
+      focusDatePickerInput(instance);
     }
     closeOverlay();
   }
 
   function closeOverlay(): void {
-    const instance = datePickerRef.value;
-    if (instance) {
-      instance.overlayVisible = false;
-    }
+    closeDatePickerOverlay(datePickerRef.value);
   }
 
   return { datePickerRef, handleShow, handleConfirm, handleCancel };

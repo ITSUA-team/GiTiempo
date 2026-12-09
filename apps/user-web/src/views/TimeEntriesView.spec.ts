@@ -406,7 +406,7 @@ async function mountView(
           template: '<button type="button" @click="$emit(\'click\')">{{ label }}</button>',
         },
         DatePicker: {
-          emits: ["update:modelValue"],
+          emits: ["update:modelValue", "show", "hide"],
           props: [
             "dateFormat",
             "inputId",
@@ -438,9 +438,7 @@ async function mountView(
                 ].join("-"))
                 .join(" - ");
             },
-            hasValue(value: Date | (Date | null)[] | null | undefined): boolean {
-              return value instanceof Date || (Array.isArray(value) && value.some(Boolean));
-            },
+
           },
           template: `
             <div>
@@ -457,20 +455,25 @@ async function mountView(
                 :data-show-clear="String(showClear === true || showClear === '')"
                 :data-show-icon="String(showIcon === true || showIcon === '')"
                 type="button"
-                @click="$emit('update:modelValue', [new Date(2026, 3, 1, 0, 0, 0, 0), new Date(2026, 3, 21, 0, 0, 0, 0)])"
+                @click="$emit('show')"
               >{{ formatRange(modelValue) }}</button>
+              <button
+                v-if="inputId === 'time-entries-date-range'"
+                data-testid="date-range-filter-select-range"
+                type="button"
+                @click="$emit('update:modelValue', [new Date(2026, 3, 1, 0, 0, 0, 0), new Date(2026, 3, 21, 0, 0, 0, 0)])"
+              >Select full range</button>
               <button
                 v-if="inputId === 'time-entries-date-range'"
                 data-testid="date-range-filter-start-only"
                 type="button"
                 @click="$emit('update:modelValue', new Date(2026, 3, 1, 0, 0, 0, 0))"
               >Select start only</button>
-              <button
-                v-if="(showButtonBar === true || showButtonBar === '') && inputId === 'time-entries-date-range' && hasValue(modelValue)"
-                data-testid="date-range-filter-clear"
-                type="button"
-                @click="$emit('update:modelValue', null)"
-              >Clear</button>
+              <slot name="clearicon" />
+              <slot
+                v-if="inputId === 'time-entries-date-range'"
+                name="buttonbar"
+              />
             </div>
           `,
         },
@@ -1244,6 +1247,8 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-filter-select-range"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1634,7 +1639,7 @@ describe("TimeEntriesView", () => {
     const dateRangeFilter = wrapper.get('[data-testid="date-range-filter"]');
 
     expect(dateRangeFilter.attributes("data-date-format")).toBe("M d, yy");
-    expect(dateRangeFilter.attributes("data-manual-input")).toBe("false");
+    expect(dateRangeFilter.attributes("data-manual-input")).toBe("true");
     expect(dateRangeFilter.attributes("data-placeholder")).toBe(
       "Select date range",
     );
@@ -1694,6 +1699,8 @@ describe("TimeEntriesView", () => {
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-filter-select-range"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1702,7 +1709,9 @@ describe("TimeEntriesView", () => {
     await flushPromises();
     await wrapper.get('[data-testid="paginator-page-2"]').trigger("click");
     await flushPromises();
-    await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
+    // Live clear: the clear affordance emits the empty range immediately, so
+    // no reopen or Confirm is needed before the entries query refreshes.
+    await wrapper.get('[aria-label="Clear date range"]').trigger("click");
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({
@@ -1717,12 +1726,13 @@ describe("TimeEntriesView", () => {
     expect(wrapper.get('[data-testid="date-range-filter"]').text()).toBe("");
   });
 
-  it("clears a partial date range without dropping the other active filters", async () => {
+  it("clears a single-day date range without dropping the other active filters", async () => {
     const client = createClientMock();
     const { wrapper } = await mountView(client);
 
     await flushPromises();
     await wrapper.get('[data-testid="date-range-filter-start-only"]').trigger("click");
+    await wrapper.get('[data-testid="date-range-confirm"]').trigger("click");
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-select"]').trigger("click");
     await flushPromises();
@@ -1732,7 +1742,7 @@ describe("TimeEntriesView", () => {
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({
       dateFrom: new Date(2026, 3, 1, 0, 0, 0, 0).toISOString(),
-      dateTo: undefined,
+      dateTo: nextLocalDay(new Date(2026, 3, 1)).toISOString(),
       limit: 20,
       page: 1,
       projectId: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f1002",
@@ -1740,7 +1750,10 @@ describe("TimeEntriesView", () => {
       taskId: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f2002",
     });
 
-    await wrapper.get('[data-testid="date-range-filter-clear"]').trigger("click");
+    await flushPromises();
+    // Live clear of the flushed single day: the clear affordance emits null
+    // immediately, so no reopen or Confirm is needed.
+    await wrapper.get('[aria-label="Clear date range"]').trigger("click");
     await flushPromises();
 
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toEqual({

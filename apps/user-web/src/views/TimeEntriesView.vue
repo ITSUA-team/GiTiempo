@@ -37,7 +37,7 @@ import { useTimeEntryDialogWorkflow } from "@/composables/time-entries/useTimeEn
 import { useTimeEntryDirectTimerActions } from "@/composables/time-entries/useTimeEntryDirectTimerActions";
 import {
   useTimeEntryFilters,
-  type TimeEntryDatePickerRangeValue,
+  type TimeEntryDateRange,
 } from "@/composables/time-entries/useTimeEntryFilters";
 import { useTimeEntryMutations } from "@/composables/time-entries/useTimeEntryMutations";
 import { useTimeEntryTaskOptions } from "@/composables/time-entries/useTimeEntryTaskOptions";
@@ -302,7 +302,7 @@ async function applyFilters(): Promise<void> {
 }
 
 async function setDateRange(
-  range: TimeEntryDatePickerRangeValue,
+  range: TimeEntryDateRange,
 ): Promise<void> {
   filters.setDateRange(range);
   await applyFilters();
