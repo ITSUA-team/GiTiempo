@@ -231,6 +231,30 @@ describe('InvoiceDetailView', () => {
     testMocks.listGroups.mockResolvedValue({groups:[{id:'group-a',name:'Retainers',count:1}],allCount:1,ungroupedCount:0});
   });
 
+  it.each([
+    { mode: 'entries', layout: 'table', mobile: false },
+    { mode: 'entries', layout: 'cards', mobile: true },
+    { mode: 'tasks', layout: 'table', mobile: false },
+    { mode: 'tasks', layout: 'cards', mobile: true },
+  ] as const)('shows Payment instructions for $mode in the $layout layout', async ({ mode, layout, mobile }) => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: mobile,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    testMocks.getInvoice.mockResolvedValue(createInvoice({ timeDisplayMode: mode }));
+
+    const wrapper = mountInvoiceDetailView();
+    await flushPromises();
+
+    const workSection = mode === 'tasks' ? 'invoice-tasks' : 'invoice-time-entries';
+    expect(wrapper.find(`[data-testid="${workSection}-${layout}"]`).exists()).toBe(true);
+    const headings = wrapper.findAll('h2').map((heading) => heading.text());
+    expect(headings.filter((heading) => heading === 'Payment instructions')).toHaveLength(1);
+    expect(headings).not.toContain('How to pay');
+    wrapper.unmount();
+  });
+
   it.each([false, true])('renders saved tasks from multiple workers without entry details (mobile=%s)', async mobile => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn()})));
     const rows = [createTimeEntrySummary({roundedDurationSeconds: 36000}), createTimeEntrySummary({id: '88888888-8888-4888-8888-888888888888', userName: 'Sam', roundedDurationSeconds: 25200})];
