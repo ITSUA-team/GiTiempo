@@ -405,11 +405,12 @@ describe('DashboardRecentActivityFeed', () => {
     const searchField = wrapper.findComponent(IconField);
     expect(searchField.classes()).toContain('flex-1');
     expect(searchField.classes()).toContain('min-w-[150px]');
+    expect(searchField.classes()).toContain('max-w-[360px]');
 
     expect(wrapper.text()).not.toContain('Clear filters');
   });
 
-  it('keeps every selected type chip visible and removable on desktop', () => {
+  it('shows a summary label instead of chips when multiple types are selected on desktop', () => {
     const wrapper = mountActivityFeed(
       createFeedProps({
         filters: {
@@ -425,23 +426,23 @@ describe('DashboardRecentActivityFeed', () => {
 
     expect(wrapper.find('[aria-label="Filter activity by type"]').exists()).toBe(true);
 
-    const chips = wrapper.findAll('.p-multiselect-chip-item');
-    expect(chips).toHaveLength(4);
-    expect(chips.map((chip) => chip.text())).toEqual([
-      'Invite',
-      'Member',
-      'Project',
-      'Time',
-    ]);
+    const multiSelect = wrapper.findComponent(MultiSelect);
+    expect(multiSelect.props('maxSelectedLabels')).toBe(1);
+    expect(multiSelect.props('selectedItemsLabel')).toBe('{0} types selected');
 
-    expect(wrapper.findAll('.p-chip-remove-icon')).toHaveLength(4);
+    expect(wrapper.find('.p-multiselect-label').text()).toContain('4 types selected');
+    expect(wrapper.find('.p-multiselect-chip-item').exists()).toBe(false);
+    expect(wrapper.find('.p-chip-remove-icon').exists()).toBe(false);
 
-    const multiSelectPt = wrapper
-      .findComponent(MultiSelect)
-      .props('pt') as MultiSelectPt;
-    expect(multiSelectPt.root?.class).toContain('min-h-[38px]');
+    const clearIcon = wrapper.find('.p-multiselect-clear-icon');
+    expect(clearIcon.exists()).toBe(true);
+
+    const multiSelectPt = multiSelect.props('pt') as MultiSelectPt;
+    expect(multiSelectPt.root?.class).toContain('h-[38px]');
+    expect(multiSelectPt.root?.class).not.toContain('min-h-[38px]');
     expect(multiSelectPt.root?.class).toContain('overflow-hidden');
-    expect(multiSelectPt.label?.class).toContain('flex-wrap');
+    expect(multiSelectPt.label?.class).toContain('truncate');
+    expect(multiSelectPt.label?.class).not.toContain('flex-wrap');
   });
 
   it('reserves a usable search width by letting fixed-width filter controls wrap', () => {
@@ -452,13 +453,26 @@ describe('DashboardRecentActivityFeed', () => {
 
     expect(filterRow.classList.contains('flex-wrap')).toBe(true);
 
-    const fixedControls = Array.from(filterRow.children).filter((child) =>
-      (child as HTMLElement).classList.contains('w-[150px]'),
-    );
+    const controlsWithWidth = (widthClass: string) =>
+      Array.from(filterRow.children).filter((child) =>
+        (child as HTMLElement).classList.contains(widthClass),
+      );
+    const fixedControls = [
+      ...controlsWithWidth('w-[150px]'),
+      ...controlsWithWidth('w-[190px]'),
+      ...controlsWithWidth('w-[170px]'),
+    ];
+
+    expect(controlsWithWidth('w-[150px]')).toHaveLength(2);
+    expect(controlsWithWidth('w-[190px]')).toHaveLength(2);
+    expect(controlsWithWidth('w-[170px]')).toHaveLength(1);
     expect(fixedControls).toHaveLength(5);
     expect(
       fixedControls.every((control) => control.classList.contains('shrink-0')),
     ).toBe(true);
+
+    expect(searchField.classes()).toContain('flex-1');
+    expect(searchField.classes()).toContain('max-w-[360px]');
 
     expect(filterRow.textContent).toContain('Clear filters');
   });
