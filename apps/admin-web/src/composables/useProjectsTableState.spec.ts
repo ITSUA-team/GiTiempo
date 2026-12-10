@@ -167,7 +167,7 @@ function rowNames(state: ReturnType<typeof useProjectsTableState>): string[] {
 }
 
 describe('useProjectsTableState', () => {
-  it('derives project table rows, filter options, and empty copy', () => {
+  it('derives project table rows and filter options', () => {
     const { state } = createState();
 
     expect(rowNames(state)).toEqual([
@@ -192,7 +192,6 @@ describe('useProjectsTableState', () => {
       { label: 'Nina Keller', value: 'user-3' },
       { label: 'Pat PM', value: 'user-2' },
     ]);
-    expect(state.emptyDescription.value).toBe('No projects match the current filters.');
   });
 
   it('formats decimal total hours as readable duration labels', () => {

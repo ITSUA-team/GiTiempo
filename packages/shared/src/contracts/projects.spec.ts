@@ -4,6 +4,7 @@ import {
   backfillProjectBillableDefaultSchema,
   createProjectSchema,
   importGitHubProjectsSchema,
+  organizationIdQuerySchema,
   projectBillableDefaultBackfillResponseSchema,
   projectDetailResponseSchema,
   projectListResponseSchema,
@@ -111,9 +112,124 @@ describe('projectListResponseSchema', () => {
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(['timeRoundingStepMinutes']);
   });
+
+  it('accepts list items associated with an organization', () => {
+    const result = projectListResponseSchema.parse([
+      {
+        ...baseProject,
+        organization: {
+          classification: 'external',
+          displayName: 'Acme Corp',
+          id: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+        },
+      },
+    ]);
+
+    expect(result[0]?.organization?.displayName).toBe('Acme Corp');
+    expect(result[0]?.organization?.classification).toBe('external');
+  });
+
+  it('accepts unassociated items without an organization key', () => {
+    const result = projectListResponseSchema.parse([baseProject]);
+
+    expect(result[0]?.organization).toBeUndefined();
+  });
+
+  it('accepts explicit null organization for unassociated items', () => {
+    const result = projectListResponseSchema.parse([
+      {
+        ...baseProject,
+        organization: null,
+      },
+    ]);
+
+    expect(result[0]?.organization).toBeNull();
+  });
+
+  it('rejects an organization with an unknown classification', () => {
+    const result = projectListResponseSchema.safeParse([
+      {
+        ...baseProject,
+        organization: {
+          classification: 'partner',
+          displayName: 'Acme Corp',
+          id: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+        },
+      },
+    ]);
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual([
+      0,
+      'organization',
+      'classification',
+    ]);
+  });
+});
+
+describe('organizationIdQuerySchema', () => {
+  it('accepts an organization UUID', () => {
+    const result = organizationIdQuerySchema.parse(
+      '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+    );
+
+    expect(result).toBe('018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001');
+  });
+
+  it("accepts the reserved 'none' value", () => {
+    const result = organizationIdQuerySchema.parse('none');
+
+    expect(result).toBe('none');
+  });
+
+  it('stays absent when undefined so no filter applies', () => {
+    const result = organizationIdQuerySchema.parse(undefined);
+
+    expect(result).toBeUndefined();
+  });
+
+  it('rejects values that are neither a UUID nor none', () => {
+    const notUuid = organizationIdQuerySchema.safeParse('all');
+    const malformed = organizationIdQuerySchema.safeParse('not-a-uuid');
+
+    expect(notUuid.success).toBe(false);
+    expect(malformed.success).toBe(false);
+  });
 });
 
 describe('createProjectSchema', () => {
+  it('accepts an organizationId', () => {
+    const result = createProjectSchema.parse({
+      name: 'Project Orion',
+      organizationId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+    });
+
+    expect(result.organizationId).toBe(
+      '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+    );
+  });
+
+  it('accepts explicit null and omitted organizationId for ungrouped projects', () => {
+    const omitted = createProjectSchema.parse({ name: 'Project Orion' });
+    const explicitNull = createProjectSchema.parse({
+      name: 'Project Orion',
+      organizationId: null,
+    });
+
+    expect(omitted.organizationId).toBeUndefined();
+    expect(explicitNull.organizationId).toBeNull();
+  });
+
+  it('rejects an organizationId that is not a uuid or null', () => {
+    const result = createProjectSchema.safeParse({
+      name: 'Project Orion',
+      organizationId: 'not-a-uuid',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['organizationId']);
+  });
+
   it('accepts defaultBillableForTasks', () => {
     const result = createProjectSchema.parse({
       defaultBillableForTasks: false,

@@ -20,6 +20,7 @@ import { Form } from '@primevue/forms';
 import { zodResolver } from '@primevue/forms/resolvers/zod';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
+import InputText from 'primevue/inputtext';
 import Select from 'primevue/select';
 
 import type { RoundingStepOption } from '@/lib/rounding-step-options';
@@ -87,6 +88,7 @@ function handleMemberComplete(event: AutoCompleteCompleteEvent): void {
 }
 
 const initialValues: ProjectEditFormInput = {
+  name: props.project.name,
   defaultBillableForTasks: props.project.defaultBillableForTasks,
   timeRoundingStepMinutes: toFormRoundingStepMinutes(props.project.timeRoundingStepMinutes),
   managerUserId:
@@ -129,6 +131,26 @@ function handleSave({
         data-testid="project-edit-form-layout"
         class="flex flex-col gap-3"
       >
+        <div class="flex min-w-0 flex-col gap-1.5">
+          <label
+            for="edit-project-name"
+            class="text-text-dark font-sans text-[12px] leading-none font-medium"
+          >Project name</label>
+          <InputText
+            id="edit-project-name"
+            name="name"
+            data-testid="edit-project-name"
+            :invalid="$form.name?.invalid"
+            :disabled="saving"
+            class="h-[38px] w-full rounded-[6px] px-3 text-[14px] font-medium"
+            placeholder="Customer Portal"
+          />
+          <small
+            v-if="$form.name?.invalid"
+            class="text-status-error-text text-xs"
+          >{{ $form.name.error?.message }}</small>
+        </div>
+
         <div
           v-show="($form.visibility?.value ?? initialValues.visibility) === 'private'"
           class="flex min-w-0 flex-col gap-1.5"

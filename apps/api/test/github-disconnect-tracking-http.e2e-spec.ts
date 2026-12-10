@@ -22,12 +22,14 @@ import {
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
   workspaceMembers,
+  workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
 import { GithubAccountService } from '../src/github/services/github-account.service';
 import { GithubConnectionsService } from '../src/github/services/github-connections.service';
 import { GithubInstallationTokenProviderService } from '../src/github/services/github-installation-token-provider.service';
 import { GithubApiClientService } from '../src/github/services/github-api-client.service';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 describe('manual HTTP acceptance: Disconnect preserves installation tracking', () => {
   let app: INestApplication;
@@ -133,7 +135,7 @@ describe('manual HTTP acceptance: Disconnect preserves installation tracking', (
       { workspaceId, userId: assignedId, role: 'member' },
       { workspaceId, userId: unassignedId, role: 'member' },
     ]);
-    await db.insert(workspaceGitHubOrganizations).values({
+    await seedAllowedGitHubOrganization(db, {
       workspaceId,
       organizationLogin: 'TrackingOrg',
       normalizedLogin: 'trackingorg',
@@ -226,6 +228,15 @@ describe('manual HTTP acceptance: Disconnect preserves installation tracking', (
       .where(eq(timeEntries.workspaceId, workspaceId));
     await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
     await db.delete(projects).where(eq(projects.workspaceId, workspaceId));
+    await db
+      .delete(workspaceGitHubInstallations)
+      .where(eq(workspaceGitHubInstallations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceGitHubOrganizations)
+      .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     await db.delete(users).where(eq(users.id, assignedId));
     await db.delete(users).where(eq(users.id, unassignedId));

@@ -1,0 +1,26 @@
+meta {
+  name: Management summary by organization
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/projects/management-summary
+  body: none
+  auth: bearer
+}
+
+params:query {
+  organizationId: {{organizationId}}
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+docs {
+  Management overview stats scoped to one organization's projects, powering
+  the admin projects page stat cards. `organizationId` accepts a uuid or the
+  `none` sentinel the same way as the projects list; run **Create manual
+  organization** first to store `organizationId`.
+}

@@ -1,0 +1,34 @@
+meta {
+  name: Convert organization to allowed
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/organizations/{{organizationId}}/convert-to-allowed
+  body: none
+  auth: bearer
+}
+
+tests {
+  test("status is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("organization is allowed", function() {
+    expect(res.body.organization.classification).to.equal("allowed");
+  });
+}
+
+docs {
+  Promotes an EXTERNAL organization to allowed by reusing the allow-list
+  installation path: OAuth membership is validated through the admin's
+  connected GitHub account. Returns the organization summary plus the
+  installation setup payload (`installationId`, `setupUrl`) for the existing
+  setup flow; `installationSetup` is null when the org is already installed.
+
+  Failure modes: 409 when the target is manual (so not a manual org from
+  **Create manual organization**), 422 distinguishing membership,
+  OAuth-permission, and transient provider failures, 404 unknown id. Existing
+  external-reference projects keep their tracking mode.
+}

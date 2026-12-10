@@ -26,6 +26,7 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  workspaceOrganizations,
   workspaceGitHubOrganizations,
   workspaceGitHubInstallations,
   githubInstallationSetupStates,
@@ -36,6 +37,7 @@ import { GithubConnectionsService } from '../src/github/services/github-connecti
 import { GithubAccountService } from '../src/github/services/github-account.service';
 import { GithubApiClientService } from '../src/github/services/github-api-client.service';
 import { TimeEntriesService } from '../src/time-entries/services/time-entries.service';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 // Real authorization, mapping, transactions and PostgreSQL; only GitHub transport is stubbed.
 describe('Installation tracking authorization (real PostgreSQL)', () => {
@@ -171,7 +173,7 @@ describe('Installation tracking authorization (real PostgreSQL)', () => {
         .insert(workspaceMembers)
         .values({ workspaceId, userId: row!.id, role });
     }
-    await db.insert(workspaceGitHubOrganizations).values({
+    await seedAllowedGitHubOrganization(db, {
       workspaceId,
       organizationLogin: 'InstallationE2E',
       normalizedLogin: 'installatione2e',
@@ -216,6 +218,13 @@ describe('Installation tracking authorization (real PostgreSQL)', () => {
       .where(eq(timeEntries.workspaceId, workspaceId));
     await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
     await db.delete(projects).where(eq(projects.workspaceId, workspaceId));
+    // Entity rows restrict the workspace delete; release the policy link first.
+    await db
+      .delete(workspaceGitHubOrganizations)
+      .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     for (const id of ownedUsers.splice(0))
       await db.delete(users).where(eq(users.id, id));
