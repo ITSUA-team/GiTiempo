@@ -1,12 +1,14 @@
 import { mount } from '@vue/test-utils';
 import { defineComponent, nextTick, reactive, ref, watch } from 'vue';
 import AutoComplete from 'primevue/autocomplete';
+import MultiSelect from 'primevue/multiselect';
 import PrimeVue from 'primevue/config';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   giTiempoPrimeVueOptions,
   giTiempoSelfAppendedAutoCompleteOverlayStyle,
 } from '@gitiempo/web-config/theme';
+import { managementTableFilterMultiSelectPt } from '@gitiempo/web-shared';
 import { computeDateRangePeriod, type DateRangeValue } from '@gitiempo/web-shared';
 import {
   createDefaultReportTableFilters,
@@ -61,22 +63,12 @@ const SelectStub = defineComponent({
   template: '<div data-testid="select-stub">{{ resolvedLabel }}</div>',
 });
 
-function findFilter(
-  wrapper: ReturnType<typeof mount>,
-  key: 'project' | 'member',
-) {
-  const control = wrapper
-    .findAllComponents(AutoComplete)
-    .find(
-      (candidate) =>
-        candidate.props('ariaLabel') === `Filter report rows by ${key}`,
-    );
+function findProjectMultiSelect(wrapper: ReturnType<typeof mount>) {
+  return wrapper.getComponent(MultiSelect);
+}
 
-  if (!control) {
-    throw new Error(`No ${key} filter rendered`);
-  }
-
-  return control;
+function findMemberFilter(wrapper: ReturnType<typeof mount>) {
+  return wrapper.getComponent(AutoComplete);
 }
 
 function makeLeafRow(overrides: Partial<ReportTableRow>): ReportTableRow {
@@ -188,10 +180,10 @@ describe('ReportsTable', () => {
 
     const search = wrapper.get('input[aria-label="Search report rows"]');
     const autoCompleteControls = wrapper.findAllComponents(AutoComplete);
-    const projectFilter = findFilter(wrapper, 'project');
-    const memberFilter = findFilter(wrapper, 'member');
+    const projectFilter = findProjectMultiSelect(wrapper);
+    const memberFilter = findMemberFilter(wrapper);
 
-    expect(autoCompleteControls).toHaveLength(2);
+    expect(autoCompleteControls).toHaveLength(1);
     for (const autoCompleteControl of autoCompleteControls) {
       expect(autoCompleteControl.props('appendTo')).not.toBe('self');
       expect(
@@ -201,48 +193,48 @@ describe('ReportsTable', () => {
       });
     }
     expect(search.attributes('placeholder')).toBe('Search report rows');
-    expect(projectFilter.props('forceSelection')).toBe(true);
-    expect(memberFilter.props('forceSelection')).toBe(true);
-    expect(projectFilter.props('dropdownMode')).toBe('blank');
-    expect(memberFilter.props('dropdownMode')).toBe('blank');
     expect(projectFilter.props('modelValue')).toBeNull();
-    expect(projectFilter.props('placeholder')).toBe('All projects');
-    expect(memberFilter.props('modelValue')).toBeNull();
-    expect(memberFilter.props('placeholder')).toBe('All members');
-
-    projectFilter.vm.$emit('complete', { query: '' });
-    memberFilter.vm.$emit('complete', { query: '' });
-    await nextTick();
-
-    expect(findFilter(wrapper, 'project').props('suggestions')).toEqual([
+    expect(projectFilter.props('options')).toEqual([
       { label: 'Project Orion', value: 'project-1' },
       { label: 'Billing API', value: 'project-2' },
     ]);
-    expect(findFilter(wrapper, 'member').props('suggestions')).toEqual([
+    expect(projectFilter.props('display')).toBe('chip');
+    expect(projectFilter.props('placeholder')).toBe('All projects');
+    expect(projectFilter.props('optionLabel')).toBe('label');
+    expect(projectFilter.props('optionValue')).toBe('value');
+    expect(projectFilter.props('showClear')).toBe(true);
+    expect(projectFilter.props('pt')).toBe(managementTableFilterMultiSelectPt);
+    expect(
+      projectFilter.find('[aria-label="Filter report rows by project"]').exists() ||
+        projectFilter.attributes('aria-label') === 'Filter report rows by project',
+    ).toBe(true);
+    expect(memberFilter.props('forceSelection')).toBe(true);
+    expect(memberFilter.props('dropdownMode')).toBe('blank');
+    expect(memberFilter.props('modelValue')).toBeNull();
+    expect(memberFilter.props('placeholder')).toBe('All members');
+
+    memberFilter.vm.$emit('complete', { query: '' });
+    await nextTick();
+
+    expect(findMemberFilter(wrapper).props('suggestions')).toEqual([
       { label: 'Alex Admin', value: 'member-1' },
       { label: 'Pat PM', value: 'member-2' },
     ]);
 
     await search.setValue('orion');
 
-    projectFilter.vm.$emit('complete', { query: 'orion' });
-    await nextTick();
-
-    expect(findFilter(wrapper, 'project').props('suggestions')).toEqual([
-      { label: 'Project Orion', value: 'project-1' },
-    ]);
-
-    await projectFilter.vm.$emit('update:modelValue', {
-      label: 'Project Orion',
-      value: 'project-1',
-    });
-
     memberFilter.vm.$emit('complete', { query: 'alex' });
     await nextTick();
 
-    expect(findFilter(wrapper, 'member').props('suggestions')).toEqual([
+    expect(findMemberFilter(wrapper).props('suggestions')).toEqual([
       { label: 'Alex Admin', value: 'member-1' },
     ]);
+
+    await projectFilter.vm.$emit('update:modelValue', ['project-1', 'project-2']);
+    expect(filters.projectIds).toEqual(['project-1', 'project-2']);
+
+    await projectFilter.vm.$emit('update:modelValue', []);
+    expect(filters.projectIds).toBeNull();
 
     await memberFilter.vm.$emit('update:modelValue', {
       label: 'Alex Admin',
@@ -250,7 +242,7 @@ describe('ReportsTable', () => {
     });
 
     expect(filters.global).toBe('orion');
-    expect(filters.projectId).toBe('project-1');
+    expect(filters.projectIds).toBeNull();
     expect(filters.memberId).toBe('member-1');
   });
 
@@ -622,17 +614,23 @@ describe('ReportsTable', () => {
     const wrapper = mountTable({ loading: true });
 
     const autoCompleteControls = wrapper.findAllComponents(AutoComplete);
+    const projectFilter = findProjectMultiSelect(wrapper);
 
     // mobile hours/billable/billable-share/activity filters; the grouping
     // builder control carries its own test id.
     expect(wrapper.findAll('[data-testid="select-stub"]')).toHaveLength(4);
-    expect(autoCompleteControls).toHaveLength(2);
+    expect(autoCompleteControls).toHaveLength(1);
     for (const autoCompleteControl of autoCompleteControls) {
       expect(autoCompleteControl.props('appendTo')).toBe('self');
       expect(
         (autoCompleteControl.props('pt') as AutoCompletePt).overlay?.style,
       ).toEqual(giTiempoSelfAppendedAutoCompleteOverlayStyle);
     }
+    expect(projectFilter.props('inputId')).toBe('mobile-report-project-filter');
+    expect(projectFilter.props('modelValue')).toBeNull();
+    expect(projectFilter.props('placeholder')).toBe('All projects');
+    expect(projectFilter.props('pt')).toBe(managementTableFilterMultiSelectPt);
+    expect(wrapper.text()).toContain('Projects');
     expect(
       wrapper.findAll('[data-testid="reports-mobile-loading-card"]'),
     ).toHaveLength(0);
@@ -690,7 +688,8 @@ describe('ReportsTable', () => {
     expect(mobileCards[1]?.text()).toContain('Alex Admin');
     expect(mobileCards[0]?.text()).toContain('2h 00m');
     expect(mobileCards[0]?.text()).toContain('1h 00m');
-    expect(wrapper.findAllComponents(AutoComplete)).toHaveLength(2);
+    expect(wrapper.findAllComponents(AutoComplete)).toHaveLength(1);
+    expect(wrapper.findAllComponents(MultiSelect)).toHaveLength(1);
   });
 
   it('shows billable %, a proportional meter, dimension badges, and leaf context on mobile cards', () => {
@@ -814,7 +813,7 @@ describe('ReportsTable', () => {
 
   it('shows selected filter labels in the table filter row', () => {
     const filters = createDefaultReportTableFilters();
-    filters.projectId = 'project-1';
+    filters.projectIds = ['project-1'];
     filters.memberId = 'member-1';
     filters.hours = 'gt0';
     filters.billable = 'gte8';
@@ -828,11 +827,10 @@ describe('ReportsTable', () => {
 
     expect(wrapper.text()).toContain('Tracked');
     expect(wrapper.text()).toContain('Billable');
-    expect(findFilter(wrapper, 'project').props('modelValue')).toEqual({
-      label: 'Selected Project',
-      value: 'project-1',
-    });
-    expect(findFilter(wrapper, 'member').props('modelValue')).toEqual({
+    expect(findProjectMultiSelect(wrapper).props('modelValue')).toEqual([
+      'project-1',
+    ]);
+    expect(findMemberFilter(wrapper).props('modelValue')).toEqual({
       label: 'Selected Member',
       value: 'member-1',
     });

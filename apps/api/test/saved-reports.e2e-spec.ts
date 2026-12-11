@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -29,7 +30,7 @@ const validConfig: PresetConfig = {
   },
   grouping: ['project', 'user'],
   memberId: null,
-  projectId: null,
+  projectIds: null,
 };
 
 describe('Saved reports (e2e)', () => {
@@ -100,6 +101,7 @@ describe('Saved reports (e2e)', () => {
       config: validConfig,
       name: `${NAME_PREFIX} Monthly`,
     });
+    expect(created.body.config).not.toHaveProperty('projectId');
     expect(created.body.id).toBeTruthy();
 
     const list = await request(app.getHttpServer())
@@ -110,6 +112,31 @@ describe('Saved reports (e2e)', () => {
     expect(
       (list.body as { name: string }[]).map((preset) => preset.name),
     ).toContain(`${NAME_PREFIX} Monthly`);
+  });
+
+  it('stores a preset scoped to multiple project ids', async () => {
+    const config: PresetConfig = {
+      ...validConfig,
+      projectIds: [randomUUID(), randomUUID()],
+    };
+
+    const created = await createPreset(
+      adminToken,
+      `${NAME_PREFIX} Projects`,
+      config,
+    );
+    expect(created.status).toBe(201);
+    expect(created.body.config.projectIds).toEqual(config.projectIds);
+
+    const list = await request(app.getHttpServer())
+      .get(url())
+      .set('Authorization', bearer(adminToken));
+
+    expect(list.status).toBe(200);
+    const stored = (list.body as { name: string; config: PresetConfig }[]).find(
+      (preset) => preset.name === `${NAME_PREFIX} Projects`,
+    );
+    expect(stored?.config.projectIds).toEqual(config.projectIds);
   });
 
   it('round-trips an absolute window unchanged', async () => {

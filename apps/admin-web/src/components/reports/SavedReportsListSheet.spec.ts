@@ -19,7 +19,7 @@ const config = {
   },
   grouping: ['project' as const, 'user' as const],
   memberId: null,
-  projectId: null,
+  projectIds: null,
 };
 
 function makePreset(id: string, name: string): SavedReport {

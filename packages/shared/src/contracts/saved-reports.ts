@@ -86,22 +86,36 @@ export const savedReportConfigSchema = z.object({
   ),
   grouping: timeReportGroupByPathSchema.default(["project"]),
   memberId: z.uuid().nullable().default(null),
-  projectId: z.uuid().nullable().default(null),
+  projectIds: z.array(z.uuid()).max(100).nullable().default(null),
 });
 
-// Tolerant config for the persistence-read boundary. Structurally identical to
-// the transport schema above; only the column filters differ — they degrade a
-// retired value instead of rejecting it — so a preset saved against an older
-// contract keeps loading.
-export const storedSavedReportConfigSchema = z.object({
-  dateRange: savedReportDateRangeSchema,
-  filters: storedSavedReportFiltersSchema.default(() =>
-    storedSavedReportFiltersSchema.parse({}),
-  ),
-  grouping: timeReportGroupByPathSchema.default(["project"]),
-  memberId: z.uuid().nullable().default(null),
-  projectId: z.uuid().nullable().default(null),
-});
+// Tolerant config for the persistence-read boundary. Unlike the transport
+// schema above, the column filters degrade a retired value instead of
+// rejecting it, and it accepts a legacy `projectId` field (not part of the
+// strict transport schema) which a `.transform()` migrates to
+// `projectIds: [projectId]` on read — a preset saved against an older contract
+// keeps loading.
+export const storedSavedReportConfigSchema = z
+  .object({
+    dateRange: savedReportDateRangeSchema,
+    filters: storedSavedReportFiltersSchema.default(() =>
+      storedSavedReportFiltersSchema.parse({}),
+    ),
+    grouping: timeReportGroupByPathSchema.default(["project"]),
+    memberId: z.uuid().nullable().default(null),
+    projectIds: z.array(z.uuid()).max(100).nullable().default(null),
+    projectId: z.uuid().nullable().optional(),
+  })
+  .transform((data) => {
+    const { projectId: legacy, projectIds, ...rest } = data;
+    if (projectIds !== null && projectIds !== undefined) {
+      return { ...rest, projectIds };
+    }
+    if (legacy !== null && legacy !== undefined) {
+      return { ...rest, projectIds: [legacy] };
+    }
+    return { ...rest, projectIds: null };
+  });
 
 export const savedReportNameSchema = z.string().trim().min(1).max(120);
 

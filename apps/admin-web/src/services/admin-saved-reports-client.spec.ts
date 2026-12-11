@@ -18,7 +18,7 @@ const config = {
   },
   grouping: ['project' as const],
   memberId: null,
-  projectId: PROJECT_ID,
+  projectIds: [PROJECT_ID],
 };
 
 const preset = {

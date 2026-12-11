@@ -11,6 +11,7 @@ import {
   MobileRecordCard,
   SectionHeader,
   filterAutocompleteOptions,
+  managementTableFilterMultiSelectPt,
   useIsMobileViewport,
   type DateRangeValue,
   type ManagementTableColumn,
@@ -23,6 +24,7 @@ import Column from 'primevue/column';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
+import MultiSelect from 'primevue/multiselect';
 import Skeleton from 'primevue/skeleton';
 import Select from 'primevue/select';
 
@@ -73,15 +75,7 @@ const datePickerStyle = computed(() => {
   const width = reportDatePickerWidth.value;
   return width ? { width } : undefined;
 });
-const projectFilterSuggestions = ref<ReportFilterOption[]>([]);
 const memberFilterSuggestions = ref<ReportFilterOption[]>([]);
-
-const selectedProjectFilterOption = computed(
-  () =>
-    props.projectOptions.find(
-      (option) => option.value === filters.value.projectId,
-    ) ?? null,
-);
 
 const selectedMemberFilterOption = computed(
   () =>
@@ -221,26 +215,8 @@ function handleGlobalSearchUpdate(value: string | null | undefined): void {
   filters.value.global = value ?? '';
 }
 
-function handleProjectFilterComplete(event: AutoCompleteCompleteEvent): void {
-  projectFilterSuggestions.value = filterAutocompleteOptions(
-    props.projectOptions,
-    event.query,
-    (option) => option.label,
-  );
-}
-
-function handleProjectFilterUpdate(
-  value: ReportFilterOption | string | null,
-): void {
-  if (typeof value === 'string') {
-    if (value.trim().length === 0) {
-      filters.value.projectId = null;
-    }
-
-    return;
-  }
-
-  filters.value.projectId = value?.value ?? null;
+function handleProjectFilterUpdate(value: string[] | null | undefined): void {
+  filters.value.projectIds = value?.length ? value : null;
 }
 
 function handleMemberFilterComplete(event: AutoCompleteCompleteEvent): void {
@@ -307,17 +283,18 @@ function handleMemberFilterUpdate(
           <label
             for="mobile-report-project-filter"
             class="text-text-muted text-[12px] font-medium"
-          >Project</label>
-          <FilterAutoComplete
-            append-to="self"
+          >Projects</label>
+          <MultiSelect
             input-id="mobile-report-project-filter"
-            :model-value="selectedProjectFilterOption"
-            force-selection
+            :model-value="filters.projectIds"
+            :options="projectOptions"
+            display="chip"
+            filter
             option-label="label"
+            option-value="value"
             placeholder="All projects"
             show-clear
-            :suggestions="projectFilterSuggestions"
-            @complete="handleProjectFilterComplete"
+            :pt="managementTableFilterMultiSelectPt"
             @update:model-value="handleProjectFilterUpdate"
           />
         </div>
@@ -605,16 +582,18 @@ function handleMemberFilterUpdate(
             :class="adminTableMinWidthClass"
           >
             <div class="flex min-w-0 flex-1 items-center gap-2 px-3">
-              <FilterAutoComplete
+              <MultiSelect
                 class="w-[180px]"
-                :model-value="selectedProjectFilterOption"
+                :model-value="filters.projectIds"
+                :options="projectOptions"
                 aria-label="Filter report rows by project"
-                force-selection
+                display="chip"
+                filter
                 option-label="label"
+                option-value="value"
                 placeholder="All projects"
                 show-clear
-                :suggestions="projectFilterSuggestions"
-                @complete="handleProjectFilterComplete"
+                :pt="managementTableFilterMultiSelectPt"
                 @update:model-value="handleProjectFilterUpdate"
               />
               <FilterAutoComplete

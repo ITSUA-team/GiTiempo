@@ -327,6 +327,103 @@ describe('Reports (e2e)', () => {
     expect(res.body.summary.totalSeconds).toBe(18000);
   });
 
+  it('aggregates rows and summary totals across multiple project ids', async () => {
+    const res = await getReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: [platformProjectId, clientProjectId],
+    });
+
+    expect(res.status).toBe(200);
+    const rows = res.body.items.map(
+      (item: { project: { id: string }; totalSeconds: number }) => ({
+        id: item.project.id,
+        totalSeconds: item.totalSeconds,
+      }),
+    );
+    expect(rows).toContainEqual({
+      id: platformProjectId,
+      totalSeconds: 12600,
+    });
+    expect(rows).toContainEqual({ id: clientProjectId, totalSeconds: 5400 });
+    expect(rows).toHaveLength(2);
+    expect(res.body.meta).toMatchObject({ total: 2 });
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 18000,
+      billableSeconds: 16200,
+      nonBillableSeconds: 1800,
+      entryCount: 4,
+    });
+  });
+
+  it('accepts an empty projectIds array like omitting the filter', async () => {
+    const res = await getReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: [],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        platformProjectId,
+        clientProjectId,
+        probeProjectId,
+      ]),
+    );
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 18900,
+      billableSeconds: 17100,
+      nonBillableSeconds: 1800,
+      entryCount: 5,
+    });
+  });
+
+  it('silently drops out-of-scope project ids for pm reports', async () => {
+    const res = await getReport(pmToken, {
+      groupBy: ['project'],
+      projectIds: [platformProjectId, probeProjectId],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    expect(ids).toEqual([platformProjectId]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 12600,
+      billableSeconds: 10800,
+      nonBillableSeconds: 1800,
+      entryCount: 3,
+    });
+  });
+
+  it('returns an empty report when a pm asks for only out-of-scope project ids', async () => {
+    const res = await getReport(pmToken, {
+      groupBy: ['project'],
+      projectIds: [probeProjectId],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toEqual([]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 0,
+      billableSeconds: 0,
+      nonBillableSeconds: 0,
+      entryCount: 0,
+    });
+  });
+
+  it('rejects a non-uuid value in projectIds', async () => {
+    const res = await getReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: ['not-a-uuid'],
+    });
+
+    expect(res.status).toBe(400);
+  });
+
   it('rejects invalid grouping paths', async () => {
     const duplicated = await getReport(adminToken, {
       groupBy: ['project', 'project'],

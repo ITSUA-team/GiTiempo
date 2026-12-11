@@ -1,4 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { AuthUser } from '../../auth/types/auth-user';
 import { ReportsService } from './reports.service';
@@ -38,6 +40,37 @@ function createService(role: 'admin' | 'pm' | 'member') {
     service: new ReportsService({} as never, members as never),
     members,
   };
+}
+
+const projectAlphaId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9010';
+const projectBetaId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9011';
+const unassignedProjectId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9012';
+
+const pgDialect = new PgDialect();
+
+type BuiltContext = { conditions: SQL[] };
+
+function buildQueryContext(
+  service: ReportsService,
+  user: AuthUser,
+  query: Record<string, unknown>,
+): Promise<BuiltContext> {
+  return (
+    service as never as {
+      buildQueryContext: (u: AuthUser, q: unknown) => Promise<BuiltContext>;
+    }
+  ).buildQueryContext(user, {
+    page: 1,
+    limit: 20,
+    groupBy: ['project'] as ['project'],
+    sortBy: 'totalSeconds' as const,
+    sortOrder: 'desc' as const,
+    ...query,
+  });
+}
+
+function renderedConditions(context: BuiltContext) {
+  return context.conditions.map((condition) => pgDialect.sqlToQuery(condition));
 }
 
 afterEach(() => {
@@ -133,6 +166,60 @@ describe('ReportsService', () => {
     );
     expect(context.scopeUserId).toBe(pmUser.sub);
     expect(context.conditions.length).toBeGreaterThan(7);
+  });
+
+  it('filters entries to every id in the requested multi-project list', async () => {
+    const { service } = createService('admin');
+
+    const context = await buildQueryContext(service, adminUser, {
+      projectIds: [projectAlphaId, projectBetaId],
+    });
+    const projectFilter = renderedConditions(context).find((query) =>
+      query.sql.includes('"projects"."id" in ('),
+    );
+
+    expect(projectFilter?.sql).toContain('"projects"."id" in ($1, $2)');
+    expect(projectFilter?.params).toEqual([projectAlphaId, projectBetaId]);
+  });
+
+  it('returns all in-scope projects when the project list is empty or omitted', async () => {
+    const { service } = createService('admin');
+
+    const omitted = await buildQueryContext(service, adminUser, {});
+    const empty = await buildQueryContext(service, adminUser, {
+      projectIds: [],
+    });
+
+    const renderedOmitted = renderedConditions(omitted);
+    expect(renderedConditions(empty)).toEqual(renderedOmitted);
+    expect(
+      renderedOmitted.some((query) =>
+        query.sql.includes('"projects"."id" in ('),
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps the PM scope intact when the list includes out-of-scope project ids', async () => {
+    const { service, members } = createService('pm');
+
+    const context = await buildQueryContext(service, pmUser, {
+      projectIds: [projectAlphaId, unassignedProjectId],
+    });
+
+    expect(members.requireRole).toHaveBeenCalledWith(
+      pmUser.sub,
+      pmUser.workspaceId,
+      ['admin', 'pm'],
+    );
+    const rendered = renderedConditions(context);
+    // PM visibility limits and the id list combine, so out-of-scope ids
+    // silently match no rows instead of erroring.
+    expect(
+      rendered.some((query) => query.sql.includes('"projects"."visibility"')),
+    ).toBe(true);
+    expect(
+      rendered.some((query) => query.sql.includes('"projects"."id" in (')),
+    ).toBe(true);
   });
 
   it('rejects member JSON reports', async () => {

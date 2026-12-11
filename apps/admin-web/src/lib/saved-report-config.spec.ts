@@ -40,7 +40,7 @@ function makeConfig(
     },
     grouping: ['user', 'project'],
     memberId: MEMBER_ID,
-    projectId: PROJECT_ID,
+    projectIds: [PROJECT_ID],
     ...overrides,
   };
 }
@@ -98,7 +98,7 @@ describe('buildConfigFromState', () => {
           global: 'orion',
           hours: 'gte8',
           memberId: MEMBER_ID,
-          projectId: PROJECT_ID,
+          projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
         },
         grouping: ['project', 'member'],
       }),
@@ -107,8 +107,15 @@ describe('buildConfigFromState', () => {
 
     expect(config.grouping).toEqual(['project', 'user']);
     expect(config.filters).toMatchObject({ global: 'orion', hours: 'gte8' });
-    expect(config.projectId).toBe(PROJECT_ID);
+    expect(config.projectIds).toEqual([PROJECT_ID, OTHER_PROJECT_ID]);
     expect(config.memberId).toBe(MEMBER_ID);
+  });
+
+  it('stores a null project selection when no projects are chosen', () => {
+    const config = buildConfigFromState(makeState(), NOW);
+
+    expect(config.projectIds).toBeNull();
+    expect(config.memberId).toBeNull();
   });
 });
 
@@ -122,6 +129,46 @@ describe('applyConfigToState', () => {
     ]);
     expect(state.grouping).toEqual(['member', 'project']);
     expect(state.filters.memberId).toBe(MEMBER_ID);
+    expect(state.filters.projectIds).toEqual([PROJECT_ID]);
+  });
+
+  it('keeps every selected project when all are still available', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({ projectIds: [OTHER_PROJECT_ID, PROJECT_ID] }),
+      { availableProjectIds: [PROJECT_ID, OTHER_PROJECT_ID, MEMBER_ID] },
+    );
+
+    expect(fallbacks).toEqual([]);
+    expect(state.filters.projectIds).toEqual([OTHER_PROJECT_ID, PROJECT_ID]);
+  });
+
+  it('drops unavailable projects and reports the fallback', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({ projectIds: [PROJECT_ID, OTHER_PROJECT_ID] }),
+      { availableProjectIds: [OTHER_PROJECT_ID] },
+    );
+
+    expect(fallbacks).toEqual(['project']);
+    expect(state.filters.projectIds).toEqual([OTHER_PROJECT_ID]);
+  });
+
+  it('clears the selection when every selected project is unavailable', () => {
+    const { fallbacks, state } = applyConfigToState(makeConfig(), {
+      availableProjectIds: [OTHER_PROJECT_ID],
+    });
+
+    expect(fallbacks).toEqual(['project']);
+    expect(state.filters.projectIds).toBeNull();
+  });
+
+  it('keeps stored selections when no availability list is supplied', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({ projectIds: [PROJECT_ID, OTHER_PROJECT_ID] }),
+      { availableProjectIds: null },
+    );
+
+    expect(fallbacks).toEqual([]);
+    expect(state.filters.projectIds).toEqual([PROJECT_ID, OTHER_PROJECT_ID]);
   });
 
   it('drops unavailable identities and reports each fallback', () => {
@@ -131,7 +178,10 @@ describe('applyConfigToState', () => {
     });
 
     expect(fallbacks).toEqual(['project', 'member']);
-    expect(state.filters).toMatchObject({ memberId: null, projectId: null });
+    expect(state.filters).toMatchObject({
+      memberId: null,
+      projectIds: null,
+    });
   });
 });
 
@@ -170,10 +220,27 @@ describe('dirty comparison', () => {
       makeState({ filters: { ...makeState().filters, hours: 'gte40' } }),
       NOW,
     );
+    const withProjectIds = buildConfigFromState(
+      makeState({
+        filters: { ...makeState().filters, projectIds: [PROJECT_ID] },
+      }),
+      NOW,
+    );
 
     expect(isSameSavedReportConfig(base, changedRange)).toBe(false);
     expect(isSameSavedReportConfig(base, changedGrouping)).toBe(false);
     expect(isSameSavedReportConfig(base, changedFilter)).toBe(false);
+    expect(isSameSavedReportConfig(base, withProjectIds)).toBe(false);
+    expect(isSameSavedReportConfig(withProjectIds, base)).toBe(false);
+  });
+
+  it('treats reordered project selections as unchanged', () => {
+    const saved = makeConfig({ projectIds: [PROJECT_ID, OTHER_PROJECT_ID] });
+    const reordered = makeConfig({
+      projectIds: [OTHER_PROJECT_ID, PROJECT_ID],
+    });
+
+    expect(isSameSavedReportConfig(saved, reordered)).toBe(true);
   });
 });
 
@@ -191,6 +258,40 @@ describe('describeSavedReportConfig', () => {
       { icon: 'pi pi-calendar', label: 'Jun 1 – Jun 30' },
       { icon: 'pi pi-sitemap', label: 'Project › Member › Task' },
       { icon: 'pi pi-filter', label: '4 filters' },
+    ]);
+  });
+
+  it('counts multiple selected projects as a single project filter', () => {
+    const items = describeSavedReportConfig(
+      makeConfig({
+        filters: { ...makeConfig().filters, global: '', hours: 'any' },
+        grouping: ['project', 'user', 'task'],
+        memberId: null,
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+    );
+
+    expect(items).toEqual([
+      { icon: 'pi pi-calendar', label: 'Jun 1 – Jun 30' },
+      { icon: 'pi pi-sitemap', label: 'Project › Member › Task' },
+      { icon: 'pi pi-filter', label: '4 filters' },
+    ]);
+  });
+
+  it('ignores an empty project selection when counting filters', () => {
+    const items = describeSavedReportConfig(
+      makeConfig({
+        filters: { ...makeConfig().filters, global: '', hours: 'any' },
+        grouping: ['project', 'user', 'task'],
+        memberId: null,
+        projectIds: [],
+      }),
+    );
+
+    expect(items).toEqual([
+      { icon: 'pi pi-calendar', label: 'Jun 1 – Jun 30' },
+      { icon: 'pi pi-sitemap', label: 'Project › Member › Task' },
+      { icon: 'pi pi-filter', label: '3 filters' },
     ]);
   });
 });

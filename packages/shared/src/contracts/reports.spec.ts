@@ -7,13 +7,14 @@ import {
 } from "./reports.js";
 
 const projectId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001";
+const projectId2 = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9004";
 const taskId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002";
 const userId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003";
 
 describe("timeReportRequestSchema", () => {
   it("accepts valid report filters and applies defaults", () => {
     const result = timeReportRequestSchema.parse({
-      projectId,
+      projectIds: [projectId, projectId2],
       userId,
       dateFrom: "2026-05-01T00:00:00.000Z",
       dateTo: "2026-06-01T00:00:00.000Z",
@@ -28,6 +29,12 @@ describe("timeReportRequestSchema", () => {
       sortBy: "totalSeconds",
       sortOrder: "desc",
     });
+  });
+
+  it("accepts an empty projectIds array as all in-scope projects", () => {
+    const result = timeReportRequestSchema.parse({ projectIds: [] });
+
+    expect(result.projectIds).toEqual([]);
   });
 
   it("parses a one-level groupBy path", () => {
@@ -120,6 +127,30 @@ describe("timeReportRequestSchema", () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(["dateTo"]);
+  });
+
+  it("rejects the legacy single projectId field", () => {
+    // projectId was replaced by projectIds[] with no alias, so the strict
+    // schema rejects it instead of ignoring it.
+    const result = timeReportRequestSchema.safeParse({ projectId });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.code).toBe("unrecognized_keys");
+    expect(result.error?.issues[0]?.message).toContain("projectId");
+  });
+
+  it("rejects a projectIds array with more than 100 entries", () => {
+    // Caps the array so one request cannot carry unboundedly many project IDs.
+    const manyProjectIds = Array.from(
+      { length: 101 },
+      (_, index) => `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${9000 + index}`,
+    );
+    const result = timeReportRequestSchema.safeParse({
+      projectIds: manyProjectIds,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path[0]).toBe("projectIds");
   });
 });
 
