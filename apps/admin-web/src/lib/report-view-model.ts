@@ -80,7 +80,7 @@ interface ReportRowContext {
   memberOptions: ReportFilterOption[];
   projectOptions: ReportFilterOption[];
   selectedMemberId: string | null;
-  selectedProjectId: string | null;
+  selectedProjectIds: string[] | null;
 }
 
 export const emptyReportSummaryView = reportSummaryViewSchema.parse({
@@ -110,7 +110,7 @@ export function createDefaultReportTableFilters(): ReportTableFilters {
     global: '',
     hours: 'any',
     memberId: null,
-    projectId: null,
+    projectIds: null,
   });
 }
 
@@ -247,7 +247,10 @@ export function toTimeReportQuery(
     groupBy: parsedFilters.groupBy,
     limit,
     page,
-    projectId: parsedFilters.projectId ?? undefined,
+    projectIds:
+      parsedFilters.projectIds && parsedFilters.projectIds.length > 0
+        ? parsedFilters.projectIds
+        : undefined,
     sortBy: 'totalSeconds',
     sortOrder: 'desc',
     userId: parsedFilters.memberId ?? undefined,
@@ -264,17 +267,19 @@ function formatUserName(user: {
 /**
  * Identities the response does not carry are left null. A row without member
  * identity totals its contributors rather than naming one, so a placeholder
- * label would be a lie. A project label can still come from the setup filter
- * when the grouping path itself carries no project dimension.
+ * label would be a lie. A project label can still come from a
+ * single-project filter selection when the grouping path itself carries no
+ * project dimension; with several projects selected no single source exists,
+ * so the label stays null.
  */
 function getReportTableRowLabels(
   row: TimeReportRow,
   context: ReportRowContext,
 ): Pick<ReportTableRow, 'memberName' | 'projectName' | 'taskName'> {
-  const selectedProjectLabel = getOptionLabel(
-    context.projectOptions,
-    context.selectedProjectId,
-  );
+  const selectedProjectLabel =
+    context.selectedProjectIds && context.selectedProjectIds.length === 1
+      ? getOptionLabel(context.projectOptions, context.selectedProjectIds[0])
+      : null;
 
   return {
     memberName: row.user ? formatUserName(row.user) : null,
@@ -288,7 +293,10 @@ function getReportTableRowId(
   context: ReportRowContext,
 ): string {
   const projectId =
-    row.project?.id ?? context.selectedProjectId ?? 'all-projects';
+    row.project?.id ??
+    (context.selectedProjectIds && context.selectedProjectIds.length === 1
+      ? context.selectedProjectIds[0]
+      : 'all-projects');
   const taskId = row.task?.id ?? 'no-task';
   const memberId = row.user?.id ?? context.selectedMemberId ?? 'all-members';
 
@@ -302,9 +310,7 @@ export function toReportTableRows(
   const rows = (response?.items ?? []).map((row) => {
     const projectIds = row.project
       ? [row.project.id]
-      : context.selectedProjectId
-        ? [context.selectedProjectId]
-        : [];
+      : (context.selectedProjectIds ?? []);
     const memberIds = row.user
       ? [row.user.id]
       : context.selectedMemberId
@@ -768,8 +774,10 @@ export function filterReportRows(
 
   return rows.filter((row) => {
     if (
-      parsedFilters.projectId &&
-      !row.projectIds.includes(parsedFilters.projectId)
+      parsedFilters.projectIds?.length &&
+      !parsedFilters.projectIds.some((projectId) =>
+        row.projectIds.includes(projectId),
+      )
     ) {
       return false;
     }

@@ -7,28 +7,36 @@ interface UseReportRefreshOptions {
   dateRange: Ref<DateRangeValue>;
   initialLoaded: ComputedRef<boolean>;
   onRefreshScheduled: () => void;
+  /**
+   * Reads the table's project selection; promoting it into the applied fetch
+   * filters is required because the fetch carries that scope itself.
+   */
+  selectedProjectIds?: () => string[] | null;
 }
 
 /**
- * Promotes the selected date range into the applied fetch filters when the
- * shared DateRangePicker emits. Emissions happen immediately on selection
- * (live-apply: preset click, completed calendar selection, typed parse —
- * Confirm only closes the overlay) and are deduped by the picker, so each
- * emission applies directly and the TanStack Query key change triggers a
- * component-level refetch while previous rows stay visible.
+ * Promotes the selected date range and chosen project scope into the applied
+ * fetch filters when their controls emit. Emissions happen immediately on
+ * selection (live-apply: preset click, completed calendar selection, typed
+ * parse, checkbox toggles — Confirm only closes the overlay) and are deduped
+ * by the controls, so each emission applies directly and the TanStack Query
+ * key change triggers a component-level refetch while previous rows stay
+ * visible for a same-scope refetch.
  */
 export function useReportRefresh({
   applyCurrentFilters,
   dateRange,
   initialLoaded,
   onRefreshScheduled,
+  selectedProjectIds,
 }: UseReportRefreshOptions) {
-  // Only the date range refetches. Grouping is absent by design: it regroups
-  // loaded rows and needs no request.
+  // Date range and project scope refetch. Grouping is absent by design: it
+  // regroups loaded rows and needs no request.
   watch(
     [
       () => dateRange.value?.[0]?.getTime() ?? null,
       () => dateRange.value?.[1]?.getTime() ?? null,
+      () => JSON.stringify(selectedProjectIds?.() ?? null),
     ],
     () => {
       if (!initialLoaded.value) {

@@ -107,7 +107,7 @@ export const reportSetupFiltersSchema = z.object({
     .min(1)
     .max(maxReportGroupingLevels),
   memberId: z.string().nullable(),
-  projectId: z.string().nullable(),
+  projectIds: z.array(z.string()).nullable(),
 });
 export type ReportSetupFilters = z.infer<typeof reportSetupFiltersSchema>;
 
@@ -148,6 +148,6 @@ export const reportTableFiltersSchema = z.object({
   global: z.string(),
   hours: reportHoursFilterSchema,
   memberId: z.string().nullable(),
-  projectId: z.string().nullable(),
+  projectIds: z.array(z.string()).nullable(),
 });
 export type ReportTableFilters = z.infer<typeof reportTableFiltersSchema>;

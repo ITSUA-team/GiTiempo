@@ -10,7 +10,26 @@ import {
   type ReportSetupFilters,
 } from '@/lib/report-view-model';
 
-export function useReportFilters() {
+interface UseReportFiltersOptions {
+  /**
+   * Reads the table's project filter selection at filter-apply and setup
+   * time so the fetch covers only the chosen projects; an empty selection
+   * stays null so the API returns every in-scope project.
+   */
+  selectedProjectIds?: () => string[] | null;
+}
+
+function resolveSelectedProjectIds(
+  readSelection: (() => string[] | null) | undefined,
+): string[] | null {
+  const selected = readSelection?.() ?? null;
+
+  return selected !== null && selected.length > 0 ? selected : null;
+}
+
+export function useReportFilters(
+  { selectedProjectIds }: UseReportFiltersOptions = {},
+) {
   const dateRange = shallowRef<DateRangeValue>(getDefaultReportDateRange());
   const grouping = ref<ReportGrouping>(defaultReportGrouping);
 
@@ -18,9 +37,9 @@ export function useReportFilters() {
    * What the table fetches. Always the finest project-member-task granularity,
    * and the configured grouping path is deliberately absent: every grouping is
    * presented from these same leaf rows, so grouping must not reach the query
-   * key or changing it would refetch identical data. Identity scope is absent
-   * too — the fetch always covers the visible-project loop, and export-time
-   * identity comes from the table's own filters, never from here.
+   * key or changing it would refetch identical data. The member column filter
+   * stays client-side, while the chosen project scope is sent so the API
+   * returns only those projects.
    */
   function getCurrentFetchFilters(): ReportSetupFilters {
     const current = dateRange.value;
@@ -34,7 +53,7 @@ export function useReportFilters() {
       dateRange: start && end ? [start, end] : null,
       groupBy: ['project', 'user', 'task'],
       memberId: null,
-      projectId: null,
+      projectIds: resolveSelectedProjectIds(selectedProjectIds),
       // search is omitted: the table's global search filters loaded rows
       // client-side, so sending it would narrow the fetch and desync the table
       // from its own search box.

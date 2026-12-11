@@ -33,6 +33,8 @@ interface UseReportsDataOptions {
   reportsClient?: AdminReportsClient;
   onError?: (message: string, error: unknown, action: string) => void;
   scope: Ref<AdminServerStateScope> | ComputedRef<AdminServerStateScope>;
+  /** Reads the table's project filter selection for the fetch scope. */
+  selectedProjectIds?: () => string[] | null;
 }
 
 function hasChangedDateRange(
@@ -50,9 +52,10 @@ export function useReportsData({
   reportsClient = adminReportsClient,
   onError,
   scope,
+  selectedProjectIds,
 }: UseReportsDataOptions) {
   const currentAction = ref('load-reports');
-  const filters = useReportFilters();
+  const filters = useReportFilters({ selectedProjectIds });
   const projectsQuery = useAdminProjectsQuery({
     client: projectsClient,
     enabled,
@@ -105,6 +108,7 @@ export function useReportsData({
     onRefreshScheduled() {
       currentAction.value = 'refresh-reports';
     },
+    selectedProjectIds,
   });
 
   useReportLoadErrorNotifications({

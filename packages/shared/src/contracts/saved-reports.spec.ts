@@ -53,7 +53,7 @@ describe('savedReportConfigSchema', () => {
       },
       grouping: ['project'],
       memberId: null,
-      projectId: null,
+      projectIds: null,
     });
     expect(() => savedReportConfigSchema.parse({})).toThrow();
   });
@@ -106,6 +106,36 @@ describe('storedSavedReportConfigSchema', () => {
     expect(() =>
       storedSavedReportConfigSchema.parse({ dateRange, grouping: ['client'] }),
     ).toThrow();
+  });
+
+  it('migrates a legacy single projectId to projectIds array on read', () => {
+    const legacyId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001';
+    const parsed = storedSavedReportConfigSchema.parse({
+      dateRange,
+      projectId: legacyId,
+    });
+
+    expect(parsed.projectIds).toEqual([legacyId]);
+    expect(parsed).not.toHaveProperty('projectId');
+  });
+
+  it('keeps projectIds null when neither projectId nor projectIds is present', () => {
+    const parsed = storedSavedReportConfigSchema.parse({ dateRange });
+
+    expect(parsed.projectIds).toBeNull();
+  });
+
+  it('prefers projectIds over legacy projectId when both are present', () => {
+    const legacyId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001';
+    const newId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002';
+    const parsed = storedSavedReportConfigSchema.parse({
+      dateRange,
+      projectIds: [newId],
+      projectId: legacyId,
+    });
+
+    expect(parsed.projectIds).toEqual([newId]);
+    expect(parsed).not.toHaveProperty('projectId');
   });
 });
 

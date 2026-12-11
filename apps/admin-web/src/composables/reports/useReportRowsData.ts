@@ -22,7 +22,6 @@ import type { AdminReportsClient } from '@/services/admin-reports-client';
 
 import {
   getReportErrorMessage,
-  getVisibleReportProjectsForScope,
   reportPageLimit,
 } from './report-data-helpers';
 
@@ -72,62 +71,44 @@ export function useReportRowsData({
   scope,
 }: UseReportRowsDataOptions) {
   /**
-   * Every grouping path loops the same visible projects so they share one scope. The
-   * backend only filters inactive projects for PMs, so a single unscoped request
-   * would let admins see time the loop hides, and summary totals would shift
-   * purely from changing the grouping path.
+   * One paginated request covers the applied project scope: the selection
+   * reaches the API as projectIds, and with no selection the backend's
+   * workspace/PM-scope conditions limit the single response on their own, so
+   * no client-side per-project scoping happens here.
    */
   async function fetchReportRowsForScope(
-    visibleProjects: ProjectListResponse,
     filters: ReportSetupFilters,
   ): Promise<ReportTableRow[]> {
-    const targetProjects = getVisibleReportProjectsForScope(
-      visibleProjects,
-      filters.projectId,
-      isAdminScope.value,
-    );
     const nextRows: ReportTableRow[] = [];
+    let page = 1;
+    let totalPages = 1;
 
-    for (const project of targetProjects) {
-      let page = 1;
-      let totalPages = 1;
+    while (page <= totalPages) {
+      const response = await reportsClient.getTimeReport(
+        toTimeReportQuery(filters, page, reportPageLimit),
+      );
 
-      while (page <= totalPages) {
-        const response = await reportsClient.getTimeReport(
-          toTimeReportQuery(
-            {
-              dateRange: filters.dateRange,
-              // Always the finest granularity the API offers: every grouping
-              // path the builder can configure is a fold of these leaves.
-              groupBy: ['project', 'user', 'task'],
-              memberId: null,
-              projectId: project.id,
-            },
-            page,
-            reportPageLimit,
-          ),
-        );
-
-        nextRows.push(...toReportTableRows(response, {
-          memberOptions: memberOptions.value,
-          projectOptions: projectOptions.value,
-          selectedMemberId: null,
-          selectedProjectId: project.id,
-        }));
-        totalPages = Math.max(1, response.meta.totalPages);
-        page += 1;
-      }
+      nextRows.push(...toReportTableRows(response, {
+        memberOptions: memberOptions.value,
+        projectOptions: projectOptions.value,
+        selectedMemberId: null,
+        selectedProjectIds: filters.projectIds,
+      }));
+      totalPages = Math.max(1, response.meta.totalPages);
+      page += 1;
     }
 
     return nextRows;
   }
 
+  /**
+   * Bounds which projects rows can come from for reuse and retention: exactly
+   * the applied selection, or every fetched in-scope project when the request
+   * was unscoped (the workspace project list is the frontend's view of that).
+   */
   const visibleProjectIds = computed(() =>
-    getVisibleReportProjectsForScope(
-      projects.value,
-      appliedFilters.value.projectId,
-      isAdminScope.value,
-    ).map((project) => project.id),
+    appliedFilters.value.projectIds ??
+      projects.value.map((project) => project.id),
   );
   const visibilityScopeKey = computed(() =>
     JSON.stringify(reportsKeys.visibility(scope.value, visibleProjectIds.value)),
@@ -152,7 +133,7 @@ export function useReportRowsData({
     ),
     queryFn: ({ queryKey }) => {
       lastStartedFetch.value = { key: JSON.stringify(queryKey) };
-      return fetchReportRowsForScope(projects.value, appliedFilters.value);
+      return fetchReportRowsForScope(appliedFilters.value);
     },
     placeholderData: (previousData, previousQuery) =>
       previousQuery && hasSameReportVisibilityScope(

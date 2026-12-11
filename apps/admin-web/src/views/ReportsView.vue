@@ -44,6 +44,8 @@ const canAccessReports = computed(() =>
   (scope.value.role === 'admin' || scope.value.role === 'pm'),
 );
 
+// Must precede useReportsData: the selectedProjectIds getter is read during its setup.
+const tableFilters = ref(createDefaultReportTableFilters());
 const {
   dateRange,
   exportReportPdf,
@@ -68,9 +70,9 @@ const {
     });
   },
   scope,
+  selectedProjectIds: () => tableFilters.value.projectIds,
 });
 
-const tableFilters = ref(createDefaultReportTableFilters());
 const exporting = ref(false);
 
 const currentSavedReportConfig = computed(() =>
@@ -93,9 +95,23 @@ const savedReports = useSavedReports({
     tableFilters.value = state.filters;
 
     if (fallbacks.length > 0) {
-      errorToast(
-        `This report referenced a ${fallbacks.join(' and ')} you can no longer see. Showing all instead.`,
-      );
+      const messages: string[] = [];
+
+      if (fallbacks.includes('project')) {
+        messages.push(
+          state.filters.projectIds === null
+            ? 'This report referenced projects you can no longer see. Showing all instead.'
+            : 'Some projects in this report are no longer available and were removed from the filter.',
+        );
+      }
+
+      if (fallbacks.includes('member')) {
+        messages.push(
+          'This report referenced a member you can no longer see. Showing all instead.',
+        );
+      }
+
+      errorToast(messages.join(' '));
     }
   },
   resolveOptions: () => ({
@@ -115,7 +131,7 @@ watch(
   () => {
     presetVisit.value += 1;
     savedReports.reset();
-    tableFilters.value.projectId = null;
+    tableFilters.value.projectIds = null;
     tableFilters.value.memberId = null;
     if (canAccessReports.value) {
       void savedReports.refresh();
@@ -173,12 +189,18 @@ const exportDisabled = computed(
     reportDateRangeError.value !== null,
 );
 
-const selectedProjectLabel = computed(
-  () =>
-    projectOptions.value.find(
-      (option) => option.value === tableFilters.value.projectId,
-    )?.label ?? null,
-);
+const selectedProjectLabel = computed(() => {
+  const selectedIds = tableFilters.value.projectIds;
+
+  if (!selectedIds || selectedIds.length === 0) {
+    return null;
+  }
+
+  return projectOptions.value
+    .filter((option) => selectedIds.includes(option.value))
+    .map((option) => option.label)
+    .join(', ');
+});
 const selectedMemberLabel = computed(
   () =>
     memberOptions.value.find(

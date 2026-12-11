@@ -238,9 +238,14 @@ function mountWithQuery(
 function createReportsClientMocks() {
   return {
     exportReportPdf: vi.fn(),
-    getTimeReport: vi.fn(async (query: { projectId?: string }) =>
-      createReportResponse(reportRowsByProject.get(query.projectId ?? '') ?? []),
-    ),
+    getTimeReport: vi.fn(async (query: { projectIds?: string[] }) => {
+      const requestedProjectIds = query.projectIds ?? [...reportRowsByProject.keys()];
+      const rows = requestedProjectIds.flatMap(
+        (projectId) => reportRowsByProject.get(projectId) ?? [],
+      );
+
+      return createReportResponse(rows);
+    }),
   };
 }
 
@@ -311,7 +316,9 @@ describe('useReportsData', () => {
 
     await flushPromises();
 
-    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    // One unscoped request covers every project when nothing is selected.
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
     expect(membersClient.listMembers).toHaveBeenCalledTimes(1);
     expect(reports.memberOptions.value).toEqual([
       { label: 'Alex Admin', value: alexId },
@@ -373,13 +380,13 @@ describe('useReportsData', () => {
 
     const first = mountReports();
     await flushPromises();
-    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
     first.unmount();
 
     await vi.advanceTimersByTimeAsync(29_000);
     const freshReturn = mountReports();
     await flushPromises();
-    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
     expect(reports.rows.value).toHaveLength(3);
     expect(membersClient.listMembers).toHaveBeenCalledTimes(1);
     freshReturn.unmount();
@@ -387,7 +394,7 @@ describe('useReportsData', () => {
     await vi.advanceTimersByTimeAsync(1_001);
     const staleReturn = mountReports();
     await flushPromises();
-    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(4);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
     expect(reports.rows.value).toHaveLength(3);
     staleReturn.unmount();
 
@@ -396,17 +403,20 @@ describe('useReportsData', () => {
     const expiredReturn = mountReports();
     expect(reports.hasRetainedRows.value).toBe(false);
     await flushPromises();
-    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(6);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
     expect(reports.rows.value).toHaveLength(3);
     expiredReturn.unmount();
   });
 
-  it('loads every project and report page once per refresh without truncating totals', async () => {
+  it('loads every report page in one request per refresh without truncating totals', async () => {
+    const allRows = [
+      ...(reportRowsByProject.get(projectOrionId) ?? []),
+      ...(reportRowsByProject.get(projectBillingId) ?? []),
+    ];
     const reportsClient = {
       exportReportPdf: vi.fn(),
-      getTimeReport: vi.fn(async (query: { projectId?: string; page?: number }) => {
-        const allRows = reportRowsByProject.get(query.projectId ?? '') ?? [];
-        const page = query.page ?? 1;
+      getTimeReport: vi.fn(async (query: { page?: number; projectIds?: string[] }) => {
+        const page = query?.page ?? 1;
         const response = createReportResponse(allRows.slice(page - 1, page));
         response.meta = { limit: 100, page, total: allRows.length, totalPages: allRows.length };
         return response;
@@ -427,9 +437,8 @@ describe('useReportsData', () => {
     }));
     await flushPromises();
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
-    expect(reportsClient.getTimeReport.mock.calls.map(([query]) => [query.projectId, query.page])).toEqual(expect.arrayContaining([
-      [projectOrionId, 1], [projectOrionId, 2], [projectBillingId, 1],
-    ]));
+    expect(reportsClient.getTimeReport.mock.calls.map(([query]) => query?.page)).toEqual([1, 2, 3]);
+    expect(reportsClient.getTimeReport.mock.calls.every(([query]) => query?.projectIds === undefined)).toBe(true);
     expect(reports.rows.value).toHaveLength(3);
     expect(reports.summary.value.totalSeconds).toBe(12600);
     expect(reports.summary.value.entryCount).toBe(3);
@@ -443,7 +452,7 @@ describe('useReportsData', () => {
     wrapper.unmount();
   });
 
-  it('refreshes each report input once after dependencies settle and isolates changed project scope', async () => {
+  it('refreshes report inputs once after dependencies settle and keeps the fetch unscoped', async () => {
     const enabled = ref(true);
     const listProjects = vi.fn()
       .mockResolvedValueOnce(projects)
@@ -465,10 +474,8 @@ describe('useReportsData', () => {
     await flushPromises();
 
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: projectOrionId }),
-    );
-    expect(reports.rows.value).toHaveLength(2);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(reports.rows.value).toHaveLength(3);
   });
 
   it('revalidates a fresh cached target after explicit refresh changes project scope', async () => {
@@ -486,7 +493,7 @@ describe('useReportsData', () => {
     await reports.refresh();
     await flushPromises();
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport).toHaveBeenCalledWith(expect.objectContaining({ projectId: projectOrionId }));
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -594,7 +601,7 @@ describe('useReportsData', () => {
     await reports.refresh();
     await flushPromises();
 
-    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
     expect(reports.hasRetainedRows.value).toBe(true);
     expect(reports.rows.value).toHaveLength(3);
     expect(reports.loadError.value).toBe('Temporary outage');
@@ -651,7 +658,7 @@ describe('useReportsData', () => {
     await retry;
   });
 
-  it('keeps active public and assigned private projects in PM-visible report scope', async () => {
+  it('sends one unscoped report request for a PM workspace with project-derived options', async () => {
     const enabled = ref(true);
     const scopedProjects: ProjectListResponse = [
       createProject(projectOrionId, 'Public Roadmap', [
@@ -700,15 +707,12 @@ describe('useReportsData', () => {
       { label: 'Alex Admin', value: alexId },
       { label: 'Nina PM', value: ninaId },
     ]);
-    expect(reportsClient.getTimeReport).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: projectOrionId }),
-    );
-    expect(reportsClient.getTimeReport).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: projectBillingId }),
-    );
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(reports.rows.value).toHaveLength(3);
   });
 
-  it('includes inactive projects in an admin report but keeps them out of PM scope', async () => {
+  it('passes the selected project ids through to the request without client-side scope filtering', async () => {
     const scopedProjects: ProjectListResponse = [
       ...projects,
       createProject(projectInactiveId, 'Archived engagement', [], {
@@ -716,7 +720,7 @@ describe('useReportsData', () => {
       }),
     ];
 
-    async function requestedProjectIds(role: 'admin' | 'pm') {
+    async function requestedProjectIds(selection: string[] | null) {
       const enabled = ref(true);
       const listProjects = vi.fn().mockResolvedValue(scopedProjects);
       const reportsClient = createReportsClientMocks();
@@ -730,7 +734,8 @@ describe('useReportsData', () => {
               membersClient: createMembersClientMocks(),
               projectsClient: { listProjects },
               reportsClient,
-              scope: createScope(role),
+              scope: createScope('pm'),
+              selectedProjectIds: () => selection,
             });
             return () => null;
           },
@@ -741,16 +746,54 @@ describe('useReportsData', () => {
       expect(reports.loadError.value).toBeNull();
 
       return reportsClient.getTimeReport.mock.calls.map(
-        ([query]) => query.projectId,
+        ([query]) => query?.projectIds,
       );
     }
 
-    await expect(requestedProjectIds('admin')).resolves.toEqual(
-      expect.arrayContaining([projectOrionId, projectBillingId, projectInactiveId]),
-    );
-    await expect(requestedProjectIds('pm')).resolves.toEqual(
-      expect.not.arrayContaining([projectInactiveId]),
-    );
+    // A selection is sent verbatim, including ids outside the PM scope: the
+    // backend's workspace and PM conditions silently narrow the rows.
+    await expect(requestedProjectIds([projectInactiveId, projectOrionId])).resolves.toEqual([
+      [projectInactiveId, projectOrionId],
+    ]);
+    // No request may fan out per project anymore.
+  });
+
+  it('applies a changed project selection into the fetch scope', async () => {
+    const selection = ref<string[] | null>(null);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedProjectIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    reportsClient.getTimeReport.mockClear();
+
+    selection.value = [projectOrionId];
+    await flushPromises();
+
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toEqual([projectOrionId]);
+    expect(reports.rows.value).toEqual([
+      expect.objectContaining({
+        memberIds: [alexId],
+        projectName: 'Project Orion',
+        totalSeconds: 7200,
+      }),
+      expect.objectContaining({
+        memberIds: [ninaId],
+        projectName: 'Project Orion',
+        totalSeconds: 3600,
+      }),
+    ]);
   });
 
   it('refetches rows when the date range changes', async () => {
@@ -805,18 +848,7 @@ describe('useReportsData', () => {
         () => new Promise<TimeReportResponse>((resolve) => {
           resolveChangedRange = resolve;
         }),
-      )
-      .mockResolvedValueOnce(createReportResponse([
-        createLeafReportRow({
-          billableSeconds: 19,
-          displayName: 'Nina PM',
-          email: 'nina@example.com',
-          entryCount: 1,
-          project: { id: projectBillingId, name: 'Billing API' },
-          totalSeconds: 19,
-          userId: ninaId,
-        }),
-      ]));
+      );
 
     reports.dateRange.value = [
       new Date('2026-05-01T12:00:00.000Z'),
@@ -847,8 +879,8 @@ describe('useReportsData', () => {
     expect(reports.isShowingPreviousRows.value).toBe(false);
     expect(reports.isDateRangeChangePending.value).toBe(false);
     expect(reports.loading.value).toBe(false);
-    expect(reports.rows.value).toHaveLength(2);
-    expect(reports.summary.value.totalSeconds).toBe(36);
+    expect(reports.rows.value).toHaveLength(1);
+    expect(reports.summary.value.totalSeconds).toBe(17);
   });
 
   it('retains same-scope rows and marks them stale when a changed date range fails', async () => {
@@ -921,7 +953,7 @@ describe('useReportsData', () => {
     });
 
     await flushPromises();
-    expect(reports.rows.value).toHaveLength(2);
+    expect(reports.rows.value).toHaveLength(3);
     reportsClient.getTimeReport.mockImplementationOnce(
       () => new Promise<TimeReportResponse>((resolve) => {
         resolveNewScope = resolve;
@@ -960,7 +992,7 @@ describe('useReportsData', () => {
     await flushPromises();
 
     // Every grouping path is presented from the same leaf rows, so changing it
-    // must not re-walk the project loop for identical data.
+    // must not refetch identical data.
     expect(reportsClient.getTimeReport).not.toHaveBeenCalled();
     expect(reports.rows.value).toHaveLength(3);
     // Regrouping must not move the totals.

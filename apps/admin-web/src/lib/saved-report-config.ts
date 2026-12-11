@@ -96,7 +96,7 @@ export function buildConfigFromState(
     },
     grouping: toApiGrouping(state.grouping),
     memberId: state.filters.memberId,
-    projectId: state.filters.projectId,
+    projectIds: state.filters.projectIds,
   });
 
   if (result.success) return result.data;
@@ -120,23 +120,42 @@ function keepAvailable(
   available: readonly string[] | null | undefined,
 ): { id: string | null; dropped: boolean } {
   if (id === null || available === null || available === undefined) {
-    return { dropped: false, id };
+    return { id, dropped: false };
   }
 
   return available.includes(id)
-    ? { dropped: false, id }
-    : { dropped: true, id: null };
+    ? { id, dropped: false }
+    : { id: null, dropped: true };
+}
+
+function keepAvailableIds(
+  ids: string[] | null,
+  available: readonly string[] | null | undefined,
+): { ids: string[] | null; dropped: boolean } {
+  if (ids === null || available === null || available === undefined) {
+    return { ids, dropped: false };
+  }
+
+  const kept = ids.filter((id) => available.includes(id));
+
+  if (kept.length === ids.length) {
+    return { ids, dropped: false };
+  }
+
+  // A fully dropped selection is the "no filter" state, matching how a preset
+  // whose project left the workspace falls back to all projects.
+  return { ids: kept.length > 0 ? kept : null, dropped: true };
 }
 
 export function applyConfigToState(
   config: SavedReportConfig,
   options: ApplyConfigOptions = {},
 ): AppliedConfig {
-  const project = keepAvailable(config.projectId, options.availableProjectIds);
+  const projects = keepAvailableIds(config.projectIds, options.availableProjectIds);
   const member = keepAvailable(config.memberId, options.availableMemberIds);
 
   const fallbacks: SavedReportFallback[] = [];
-  if (project.dropped) fallbacks.push('project');
+  if (projects.dropped) fallbacks.push('project');
   if (member.dropped) fallbacks.push('member');
 
   const dateRange: ReportDateRange = [
@@ -155,7 +174,7 @@ export function applyConfigToState(
         global: config.filters.global,
         hours: config.filters.hours,
         memberId: member.id,
-        projectId: project.id,
+        projectIds: projects.ids,
       },
       grouping: toUiGrouping(config.grouping),
     },
@@ -191,7 +210,7 @@ function countActiveFilters(config: SavedReportConfig): number {
     filters.billableShare !== 'any',
     filters.hours !== 'any',
     filters.global.trim() !== '',
-    config.projectId !== null,
+    config.projectIds !== null && config.projectIds.length > 0,
     config.memberId !== null,
   ].filter(Boolean).length;
 }
@@ -243,7 +262,7 @@ export function normaliseConfig(config: SavedReportConfig): string {
   return JSON.stringify([
     ['absolute', parsed.dateRange.dateFrom, parsed.dateRange.dateTo],
     parsed.grouping,
-    parsed.projectId ?? '',
+    [...(parsed.projectIds ?? [])].sort(),
     parsed.memberId ?? '',
     parsed.filters.activity,
     parsed.filters.billable,

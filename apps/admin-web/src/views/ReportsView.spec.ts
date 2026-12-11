@@ -92,7 +92,7 @@ const ReportsTableStub = defineComponent({
         emit('update:filters', {
           ...props.filters,
           memberId: (props.memberOptions[0] as { value: string }).value,
-          projectId: (props.projectOptions[0] as { value: string }).value,
+          projectIds: [(props.projectOptions[0] as { value: string }).value],
         });
       },
     };
@@ -284,20 +284,20 @@ describe('ReportsView', () => {
     sourceBar.vm.$emit('select', 'preset-1');
     await flushPromises();
     expect(wrapper.getComponent(ReportsTableStub).props('filters')).toMatchObject({
-      projectId, memberId,
+      projectIds: [projectId], memberId,
     });
     useAuthStore().accessToken = reportToken('workspace-a', 2);
     await flushPromises();
-    expect(wrapper.getComponent(ReportsTableStub).props('filters').projectId).toBe(projectId);
+    expect(wrapper.getComponent(ReportsTableStub).props('filters').projectIds).toEqual([projectId]);
     state.rows.value = [{ ...reportRow, id: 'project-b', projectIds: ['project-b'], memberIds: ['member-b'] }];
     useAuthStore().accessToken = reportToken('workspace-b');
     await flushPromises();
     expect(wrapper.getComponent(ReportsTableStub).props('rows')).toHaveLength(1);
-    expect(wrapper.getComponent(ReportsTableStub).props('filters')).toMatchObject({ projectId: null, memberId: null });
+    expect(wrapper.getComponent(ReportsTableStub).props('filters')).toMatchObject({ projectIds: null, memberId: null });
     wrapper.getComponent({ name: 'SavedReportsBar' }).vm.$emit('saveAsNew', 'Destination report');
     await flushPromises();
     expect(reportMocks.createSavedReport).toHaveBeenLastCalledWith(expect.objectContaining({
-      name: 'Destination report', config: expect.objectContaining({ projectId: null, memberId: null }),
+      name: 'Destination report', config: expect.objectContaining({ projectIds: null, memberId: null }),
     }));
     expect(reportMocks.refresh).not.toHaveBeenCalled();
     wrapper.unmount();

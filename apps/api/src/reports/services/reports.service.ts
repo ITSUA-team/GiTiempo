@@ -176,8 +176,8 @@ export class ReportsService {
         )!,
       );
     }
-    if (query.projectId !== undefined) {
-      conditions.push(eq(projects.id, query.projectId));
+    if (query.projectIds !== undefined && query.projectIds.length > 0) {
+      conditions.push(inArray(projects.id, query.projectIds));
     }
     if (query.userId !== undefined) {
       conditions.push(eq(timeEntries.userId, query.userId));

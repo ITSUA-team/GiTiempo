@@ -30,7 +30,7 @@ describe('admin-web query keys', () => {
         groupBy: ['project'],
         limit: 100,
         page: 2,
-        projectId: 'project-1',
+        projectIds: ['project-1'],
         search: 'reports',
         sortBy: 'lastStartedAt',
         sortOrder: 'desc',
@@ -42,12 +42,22 @@ describe('admin-web query keys', () => {
       groupBy: ['project'],
       limit: 100,
       page: 2,
-      projectId: 'project-1',
+      projectIds: ['project-1'],
       search: 'reports',
       sortBy: 'lastStartedAt',
       sortOrder: 'desc',
       userId: 'member-1',
     });
+  });
+
+  it('normalizes report projectIds order-insensitively', () => {
+    expect(
+      normalizeTimeReportQuery({ projectIds: ['project-b', 'project-a'] }),
+    ).toEqual(normalizeTimeReportQuery({ projectIds: ['project-a', 'project-b'] }));
+  });
+
+  it('normalizes an empty report project selection to null', () => {
+    expect(normalizeTimeReportQuery({ projectIds: [] }).projectIds).toBeNull();
   });
 
   it('includes role/user/workspace scope and report filters in keys', () => {
@@ -64,7 +74,7 @@ describe('admin-web query keys', () => {
         groupBy: ['project'],
         limit: null,
         page: 1,
-        projectId: null,
+        projectIds: null,
         search: null,
         sortBy: null,
         sortOrder: null,

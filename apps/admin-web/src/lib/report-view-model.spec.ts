@@ -87,7 +87,7 @@ describe('report-view-model', () => {
         dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
         groupBy: ['project', 'user'],
         memberId: userId,
-        projectId,
+        projectIds: [projectId],
       },
       1,
       100,
@@ -97,11 +97,28 @@ describe('report-view-model', () => {
       groupBy: ['project', 'user'],
       limit: 100,
       page: 1,
-      projectId,
+      projectIds: [projectId],
       sortBy: 'totalSeconds',
       sortOrder: 'desc',
       userId,
     });
+  });
+
+  it('omits the project filter when the selection is null or empty', () => {
+    const filters = {
+      dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)] as [
+        Date,
+        Date,
+      ],
+      groupBy: ['project'] as ['project'],
+      memberId: null,
+      projectIds: null,
+    };
+
+    expect(toTimeReportQuery(filters, 1, 100).projectIds).toBeUndefined();
+    expect(
+      toTimeReportQuery({ ...filters, projectIds: [] }, 1, 100).projectIds,
+    ).toBeUndefined();
   });
 
   it('keeps report query and export date boundaries aligned', () => {
@@ -112,7 +129,7 @@ describe('report-view-model', () => {
       ],
       groupBy: ['project'] as ['project'],
       memberId: null,
-      projectId,
+      projectIds: [projectId],
     };
     const expectedDateWindow = {
       dateFrom: startOfLocalDayIso(filters.dateRange[0]),
@@ -123,7 +140,7 @@ describe('report-view-model', () => {
       ...expectedDateWindow,
       limit: 50,
       page: 2,
-      projectId,
+      projectIds: [projectId],
     });
   });
 
@@ -134,7 +151,7 @@ describe('report-view-model', () => {
           dateRange: [new Date(2026, 4, 3), new Date(2026, 4, 2)],
           groupBy: ['project'],
           memberId: null,
-          projectId: null,
+          projectIds: null,
         },
         1,
         100,
@@ -149,7 +166,7 @@ describe('report-view-model', () => {
           dateRange: [new Date(Number.NaN), new Date(2026, 4, 2)],
           groupBy: ['project'],
           memberId: null,
-          projectId: null,
+          projectIds: null,
         },
         1,
         100,
@@ -162,7 +179,7 @@ describe('report-view-model', () => {
       memberOptions: [],
       projectOptions: [{ label: 'Project Orion', value: projectId }],
       selectedMemberId: null,
-      selectedProjectId: projectId,
+      selectedProjectIds: [projectId],
     });
 
     expect(rows).toEqual([
@@ -180,6 +197,44 @@ describe('report-view-model', () => {
     ]);
   });
 
+  it('names no project when several projects are selected but the row carries none', () => {
+    const rows = toReportTableRows(response, {
+      memberOptions: [],
+      projectOptions: [
+        { label: 'Project Orion', value: projectId },
+        { label: 'Project Hydra', value: otherProjectId },
+      ],
+      selectedMemberId: null,
+      selectedProjectIds: [projectId, otherProjectId],
+    });
+
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: `all-projects:no-task:${userId}`,
+        memberName: 'Alex Admin',
+        projectIds: [projectId, otherProjectId],
+        projectName: null,
+      }),
+    ]);
+  });
+
+  it('maps an unscoped request without attributing a project', () => {
+    const rows = toReportTableRows(response, {
+      memberOptions: [],
+      projectOptions: [{ label: 'Project Orion', value: projectId }],
+      selectedMemberId: null,
+      selectedProjectIds: null,
+    });
+
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: `all-projects:no-task:${userId}`,
+        projectIds: [],
+        projectName: null,
+      }),
+    ]);
+  });
+
   it('validates table filters before local row filtering', () => {
     const row = makeLeafRow({});
     const invalidFilters = {
@@ -188,6 +243,38 @@ describe('report-view-model', () => {
     } as unknown as ReportTableFilters;
 
     expect(() => filterReportRows([row], invalidFilters)).toThrow();
+  });
+
+  it('filters rows across multiple selected projects', () => {
+    const thirdProjectId = '11111111-1111-4111-8111-111111111113';
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${otherProjectId}:no-task:${userId}`,
+        projectIds: [otherProjectId],
+        projectName: 'Project B',
+      }),
+      makeLeafRow({
+        id: `${thirdProjectId}:no-task:${userId}`,
+        projectIds: [thirdProjectId],
+        projectName: 'Project C',
+      }),
+    ];
+    const filters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      projectIds: [projectId, otherProjectId],
+    };
+
+    const visible = filterReportRows(rows, filters);
+
+    expect(visible.map((row) => row.projectName)).toEqual([
+      'Project A',
+      'Project B',
+    ]);
   });
 
   it('filters groups below the billable-hours threshold, keeping subtrees', () => {
