@@ -12,6 +12,7 @@ import type {
   InvoiceTimeEntrySummary,
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
+import { DateRangePicker } from '@gitiempo/web-shared';
 import { ApiError } from '@gitiempo/web-shared/http';
 
 import { routeNames } from '@/constants/routes';
@@ -228,6 +229,30 @@ describe('InvoiceDetailView', () => {
     testMocks.deleteInvoice.mockResolvedValue(undefined);
     testMocks.moveInvoices.mockResolvedValue(undefined);
     testMocks.listGroups.mockResolvedValue({groups:[{id:'group-a',name:'Retainers',count:1}],allCount:1,ungroupedCount:0});
+  });
+
+  it.each([
+    { mode: 'entries', layout: 'table', mobile: false },
+    { mode: 'entries', layout: 'cards', mobile: true },
+    { mode: 'tasks', layout: 'table', mobile: false },
+    { mode: 'tasks', layout: 'cards', mobile: true },
+  ] as const)('shows Payment instructions for $mode in the $layout layout', async ({ mode, layout, mobile }) => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: mobile,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    testMocks.getInvoice.mockResolvedValue(createInvoice({ timeDisplayMode: mode }));
+
+    const wrapper = mountInvoiceDetailView();
+    await flushPromises();
+
+    const workSection = mode === 'tasks' ? 'invoice-tasks' : 'invoice-time-entries';
+    expect(wrapper.find(`[data-testid="${workSection}-${layout}"]`).exists()).toBe(true);
+    const headings = wrapper.findAll('h2').map((heading) => heading.text());
+    expect(headings.filter((heading) => heading === 'Payment instructions')).toHaveLength(1);
+    expect(headings).not.toContain('How to pay');
+    wrapper.unmount();
   });
 
   it.each([false, true])('renders saved tasks from multiple workers without entry details (mobile=%s)', async mobile => {
@@ -828,6 +853,14 @@ describe('InvoiceDetailView', () => {
     await editor.props('createMutation').createInvoice({title:'Updated',dateFrom:'2026-04-01',dateTo:'2026-04-30',discountPercent:0,timeEntryIds:[]});
     expect(testMocks.updateInvoice).toHaveBeenCalledWith(invoiceId,expect.objectContaining({expectedRevision:3,timeEntryIds:[]}));
   });
+  it('marks the editor billing period input as required',async()=>{
+    const wrapper=mountInvoiceDetailView('admin',true);await flushPromises();
+    await wrapper.findAll('button').find(b=>b.text()==='Edit invoice')!.trigger('click');
+    await flushPromises();
+    const picker=wrapper.getComponent(InvoiceCreateDialog).getComponent(DateRangePicker);
+    expect(picker.props('required')).toBe(true);
+    expect(picker.get('#invoice-create-date-range').attributes('aria-required')).toBe('true');
+  });
   it('moves membership through the dedicated endpoint without a business revision update',async()=>{
     testMocks.getInvoice.mockResolvedValue(createInvoice({revision:7,groupId:null}));
     const wrapper=mountInvoiceDetailView();await flushPromises();
@@ -866,7 +899,7 @@ describe('InvoiceDetailView', () => {
     const copyGroup = dialog.get('#copy-group');
     expect(dialog.get('#' + copyGroup.attributes('aria-labelledby')).text()).toBe('Personal group');
     const period = [new Date(2026, 11, 1), new Date(2026, 11, 31)];
-    wrapper.getComponent(DatePicker).vm.$emit('update:modelValue', period);
+    wrapper.getComponent(DateRangePicker).vm.$emit('update:modelValue', period);
     await wrapper.vm.$nextTick();
 
     const retryResult = createDeferred<{ groups: Array<{ id: string; name: string }> }>();
@@ -877,7 +910,7 @@ describe('InvoiceDetailView', () => {
     retryResult.resolve({ groups: [{ id: 'recovered', name: 'Recovered group' }] });
     await flushPromises();
     expect(dialog.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.getComponent(DatePicker).props('modelValue')).toEqual(period);
+    expect(wrapper.getComponent(DateRangePicker).props('modelValue')).toEqual(period);
     const select = wrapper.findAllComponents(Select).find(field => field.props('inputId') === 'copy-group')!;
     expect(select.props('options')).toContainEqual({id: 'recovered', name: 'Recovered group'});
     expect(detailGroup.attributes('aria-disabled')).toBe('false');
@@ -1077,7 +1110,7 @@ describe('InvoiceDetailView', () => {
     const wrapper = mountInvoiceDetailView('admin', true);
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Create from this invoice')!.trigger('click');
-    const picker = wrapper.getComponent(DatePicker);
+    const picker = wrapper.getComponent(DateRangePicker);
     picker.vm.$emit('update:modelValue', [new Date(2026, 11, 1), new Date(2026, 11, 31)]);
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!.trigger('click');
@@ -1099,23 +1132,43 @@ describe('InvoiceDetailView', () => {
     expect(editor.props('visible')).toBe(false);
     expect(testMocks.updateInvoice).not.toHaveBeenCalled();
   });
-  it('cancels or confirms the copy period before continuing to an independent draft', async () => {
+  it('applies the copy period on Confirm, keeps it across cancel, and continues to the draft', async () => {
     const wrapper = mountInvoiceDetailView();
     await flushPromises();
     await wrapper.findAll('button').find(button => button.text() === 'Create from this invoice')!.trigger('click');
-    const picker = wrapper.getComponent(DatePicker);
+    const picker = wrapper.getComponent(DateRangePicker);
+    const continueButton = () =>
+      wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!;
     const range = [new Date(2026, 11, 1), new Date(2026, 11, 31)];
-    await picker.get('input').trigger('click');
-    picker.vm.$emit('update:modelValue', range);
-    await wrapper.get('[data-testid="date-picker-cancel"]').trigger('click');
-    expect(picker.props('modelValue')).toBeNull();
-    expect(wrapper.find('[data-testid="date-picker-confirm"]').exists()).toBe(false);
-    await picker.get('input').trigger('click');
-    picker.vm.$emit('update:modelValue', range);
-    await wrapper.get('[data-testid="date-picker-confirm"]').trigger('click');
+
+    // A selection only sets the draft: the copy period reaches the parent
+    // through the picker's Confirm button.
+    await picker.getComponent(DatePicker).get('input').trigger('click');
+    // PrimeVue emits show from the overlay transition's enter hook, which
+    // jsdom never schedules; drive it directly so handleShow captures the
+    // snapshot that Cancel later re-emits.
+    picker.getComponent(DatePicker).vm.$emit('show');
+    picker.getComponent(DatePicker).vm.$emit('update:modelValue', range);
+    // The draft render must land first: the Confirm button ships disabled while
+    // the untouched draft keeps the click a no-op.
+    await flushPromises();
+    await picker.get('[data-testid="date-range-confirm"]').trigger('click');
+    await flushPromises();
+    expect(continueButton().attributes('disabled')).toBeUndefined();
+
+    // Cancel reverts the draft to the applied snapshot without emitting: the
+    // confirmed copy period survives and the continue action stays available.
+    await picker.getComponent(DatePicker).get('input').trigger('click');
+    // Without the show event, the snapshot stays null and Cancel would
+    // emit a clear that wipes the confirmed copy period.
+    picker.getComponent(DatePicker).vm.$emit('show');
+    await flushPromises();
+    await picker.get('[data-testid="date-range-cancel"]').trigger('click');
+    await flushPromises();
     expect(picker.props('modelValue')).toEqual(range);
-    expect(wrapper.find('[data-testid="date-picker-confirm"]').exists()).toBe(false);
-    await wrapper.findAll('button').find(button => button.text() === 'Continue to new draft')!.trigger('click');
+    expect(continueButton().attributes('disabled')).toBeUndefined();
+
+    await continueButton().trigger('click');
     expect(wrapper.getComponent(InvoiceCreateDialog).props('source')).toMatchObject({dateFrom:'2026-12-01',dateTo:'2026-12-31'});
     expect(wrapper.getComponent(InvoiceCreateDialog).props('visible')).toBe(true);
   });

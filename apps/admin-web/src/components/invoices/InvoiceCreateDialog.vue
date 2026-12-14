@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { invoiceDatePickerPt, invoiceSelectPt } from './invoice-field-pt';
+import { invoiceSelectPt } from './invoice-field-pt';
 import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import { invoiceLogoSchema, projectInvoicePayment, type InvoicePayment } from '@gitiempo/shared';
@@ -14,15 +14,14 @@ import type {
 } from '@gitiempo/shared';
 import {
   AppDialog,
+  DateRangePicker,
   SurfaceCard,
-  DatePickerButtonBar,
-  useDatePickerConfirmCancel,
+  type DateRangeValue,
 } from '@gitiempo/web-shared';
 import {
   getLocalDateKey,
 } from '@gitiempo/web-shared/time';
 import Button from 'primevue/button';
-import DatePicker from 'primevue/datepicker';
 import InputNumber from 'primevue/inputnumber';
 import InputText from 'primevue/inputtext';
 import Message from 'primevue/message';
@@ -192,8 +191,7 @@ async function useSettings(fields: 'billing' | 'logo' = 'billing') {
 }
 const title = ref('');
 const selectedProjectId = ref<string | null>(null);
-const dateRange = ref<Date[] | null>(null);
-const datePicker = useDatePickerConfirmCancel<Date[] | null>();
+const dateRange = ref<DateRangeValue>(null);
 const hourlyRate = ref<number | null>(null);
 const currency = ref('');
 const discountPercent = ref<number | null>(0);
@@ -771,30 +769,18 @@ async function handleCreate(): Promise<void> {
               for="invoice-create-date-range"
               class="text-text-dark text-[13px] font-medium"
             >Billing period *</label>
-            <DatePicker
-              :ref="datePicker.datePickerRef"
+            <DateRangePicker
               v-model="dateRange"
               input-id="invoice-create-date-range"
-              date-format="dd M yy"
-              icon-display="input"
+              aria-label="Billing period"
+              required
               :invalid="dateRangeError"
-              aria-required="true"
-              :aria-describedby="dateRangeError ? 'invoice-period-error' : undefined"
-              :manual-input="false"
-              selection-mode="range"
-              show-button-bar
-              show-icon
+              :aria-describedby="
+                dateRangeError ? 'invoice-period-error' : undefined
+              "
               class="w-full"
-              :pt="{...invoiceDatePickerPt, pcInputText: {...invoiceDatePickerPt.pcInputText, root: {...invoiceDatePickerPt.pcInputText.root, 'aria-required': true, 'aria-describedby': dateRangeError ? 'invoice-period-error' : undefined}}}"
-              @show="datePicker.handleShow"
-            >
-              <template #buttonbar>
-                <DatePickerButtonBar
-                  @cancel="datePicker.handleCancel"
-                  @confirm="datePicker.handleConfirm"
-                />
-              </template>
-            </DatePicker>
+              data-testid="invoice-create-date-range"
+            />
             <Message
               v-if="dateRangeError"
               id="invoice-period-error"

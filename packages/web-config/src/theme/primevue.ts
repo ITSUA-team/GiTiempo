@@ -383,6 +383,12 @@ export const giTiempoThemePreset = definePreset(Aura, {
 });
 
 export const giTiempoPrimeVueOptions = {
+  // PrimeVue v4 has no firstDayOfWeek prop on DatePicker: the week grid and
+  // its header derive from the locale config alone. Monday aligns the grid
+  // with the DateRangePicker's Monday–Sunday quick-period presets.
+  locale: {
+    firstDayOfWeek: 1,
+  },
   pt: {
     autocomplete: giTiempoAutoCompletePt,
     confirmdialog: giTiempoConfirmDialogPt,

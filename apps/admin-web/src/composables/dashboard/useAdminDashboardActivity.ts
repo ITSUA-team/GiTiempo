@@ -1,36 +1,23 @@
-import { computed, ref, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 
 import { ADMIN_DASHBOARD_ACTIVITY_PREVIEW_LIMIT } from '@/constants/admin-dashboard';
 import type { AdminDashboardActivityRow } from '@/lib/admin-dashboard-view-model';
 
 interface UseAdminDashboardActivityOptions {
-  allActivityRows: Ref<AdminDashboardActivityRow[]>;
-  initialLoaded: Ref<boolean> | ComputedRef<boolean>;
-  loadError: Ref<string | null> | ComputedRef<string | null>;
-  loading: Ref<boolean> | ComputedRef<boolean>;
+  filteredRows: Ref<AdminDashboardActivityRow[]>;
   previewLimit?: number;
 }
 
 export function useAdminDashboardActivity({
-  allActivityRows,
-  initialLoaded,
-  loadError,
-  loading,
+  filteredRows,
   previewLimit = ADMIN_DASHBOARD_ACTIVITY_PREVIEW_LIMIT,
 }: UseAdminDashboardActivityOptions) {
   const showAllActivity = ref(false);
-  const isActivityEmpty = computed(
-    () =>
-      initialLoaded.value &&
-      !loading.value &&
-      loadError.value === null &&
-      allActivityRows.value.length === 0,
-  );
-  const hasMoreActivity = computed(() => allActivityRows.value.length > previewLimit);
+  const hasMoreActivity = computed(() => filteredRows.value.length > previewLimit);
   const activityRows = computed(() =>
     showAllActivity.value
-      ? allActivityRows.value
-      : allActivityRows.value.slice(0, previewLimit),
+      ? filteredRows.value
+      : filteredRows.value.slice(0, previewLimit),
   );
 
   function toggleActivityRows(): void {
@@ -51,7 +38,6 @@ export function useAdminDashboardActivity({
   return {
     activityRows,
     hasMoreActivity,
-    isActivityEmpty,
     showAllActivity,
     toggleActivityRows,
   };

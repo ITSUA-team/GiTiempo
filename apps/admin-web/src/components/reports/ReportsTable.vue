@@ -1,29 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import {
-  giTiempoDatePickerPt,
   giTiempoFieldWidthSelectPt,
 } from '@gitiempo/web-config/theme';
 import {
-  DatePickerButtonBar,
+  DateRangePicker,
   EmptyStateBlock,
   FilterAutoComplete,
   ManagementTableShell,
   MobileRecordCard,
   SectionHeader,
   filterAutocompleteOptions,
-  normalizeReportDateRangeValue,
-  useDatePickerConfirmCancel,
   useIsMobileViewport,
+  type DateRangeValue,
   type ManagementTableColumn,
-  type ReportDatePickerRangeValue,
 } from '@gitiempo/web-shared';
 import {
   formatLocalCalendarDate,
   formatPaddedHoursMinutesDuration,
 } from '@gitiempo/web-shared/time';
 import Column from 'primevue/column';
-import DatePicker from 'primevue/datepicker';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
@@ -47,7 +43,6 @@ import {
   type ReportActivityFilter,
   type ReportBillableFilter,
   type ReportBillableShareFilter,
-  type ReportDateRange,
   type ReportDisplayRow,
   type ReportFilterOption,
   type ReportGrouping,
@@ -69,7 +64,7 @@ const props = defineProps<{
 }>();
 
 const filters = defineModel<ReportTableFilters>('filters', { required: true });
-const dateRange = defineModel<ReportDateRange>('dateRange', { required: true });
+const dateRange = defineModel<DateRangeValue>('dateRange', { required: true });
 const grouping = defineModel<ReportGrouping>('grouping', { required: true });
 const isMobileViewport = useIsMobileViewport();
 const reportDatePickerWidth = useReportDatePickerWidth(dateRange);
@@ -77,12 +72,6 @@ const datePickerStyle = computed(() => {
   if (isMobileViewport.value) return undefined;
   const width = reportDatePickerWidth.value;
   return width ? { width } : undefined;
-});
-const datePicker = useDatePickerConfirmCancel<ReportDatePickerRangeValue>();
-const pendingDateRange = ref<ReportDatePickerRangeValue>(dateRange.value);
-
-watch(dateRange, (value) => {
-  pendingDateRange.value = value;
 });
 const projectFilterSuggestions = ref<ReportFilterOption[]>([]);
 const memberFilterSuggestions = ref<ReportFilterOption[]>([]);
@@ -232,15 +221,6 @@ function handleGlobalSearchUpdate(value: string | null | undefined): void {
   filters.value.global = value ?? '';
 }
 
-function handleDateRangeUpdate(value: ReportDatePickerRangeValue): void {
-  pendingDateRange.value = value;
-}
-
-function handleDateRangeConfirm(): void {
-  dateRange.value = normalizeReportDateRangeValue(pendingDateRange.value);
-  datePicker.handleConfirm();
-}
-
 function handleProjectFilterComplete(event: AutoCompleteCompleteEvent): void {
   projectFilterSuggestions.value = filterAutocompleteOptions(
     props.projectOptions,
@@ -294,31 +274,13 @@ function handleMemberFilterUpdate(
           <div
             class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center"
           >
-            <DatePicker
-              :ref="datePicker.datePickerRef"
-              :model-value="pendingDateRange"
+            <DateRangePicker
+              v-model="dateRange"
               aria-label="Report date range"
               class="w-full sm:w-[220px]"
-              date-format="M d, yy"
               :style="datePickerStyle"
-              icon-display="input"
-              :manual-input="false"
-              placeholder="All dates"
-              :pt="giTiempoDatePickerPt"
-              selection-mode="range"
-              show-button-bar
-              show-clear
-              show-icon
-              @show="datePicker.handleShow"
-              @update:model-value="handleDateRangeUpdate"
-            >
-              <template #buttonbar>
-                <DatePickerButtonBar
-                  @cancel="datePicker.handleCancel"
-                  @confirm="handleDateRangeConfirm"
-                />
-              </template>
-            </DatePicker>
+              placeholder="Select date range"
+            />
 
             <IconField class="w-full sm:w-[240px] md:w-[280px]">
               <InputIcon class="pi pi-search text-text-muted" />

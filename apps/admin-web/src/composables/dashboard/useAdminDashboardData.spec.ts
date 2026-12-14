@@ -12,7 +12,10 @@ import type {
 } from '@gitiempo/shared';
 import { getLocalIsoWeekRange } from '@gitiempo/web-shared/time';
 
-import { ADMIN_DASHBOARD_REPORT_PAGE_LIMIT } from '@/constants/admin-dashboard';
+import {
+  ADMIN_DASHBOARD_ACTIVITY_PREVIEW_LIMIT,
+  ADMIN_DASHBOARD_REPORT_PAGE_LIMIT,
+} from '@/constants/admin-dashboard';
 import { createTestQueryPlugin } from '@/test/query-client';
 import { useAdminDashboardData } from './useAdminDashboardData';
 
@@ -328,5 +331,77 @@ describe('useAdminDashboardData', () => {
 
     expect(dashboard.loadError.value).toBeNull();
     expect(dashboard.allActivityRows.value).toEqual([]);
+  });
+
+  it('exposes fetched members and projects sources for the admin role', async () => {
+    const member = createMember('alex', 'Alex Admin', '2026-05-13T11:58:00.000Z');
+    const project = createProject(
+      'project-1',
+      'Project Orion',
+      '2026-05-13T09:00:00.000Z',
+    );
+    const clients = createDashboardClients({
+      members: [member],
+      projects: [project],
+    });
+    const dashboard = mountDashboard(clients);
+
+    await flushPromises();
+
+    expect(dashboard.members.value).toEqual([member]);
+    expect(dashboard.projects.value).toEqual([project]);
+  });
+
+  it('exposes projects without a member source for the PM role', async () => {
+    const project = createProject(
+      'project-1',
+      'Project Orion',
+      '2026-05-13T09:00:00.000Z',
+    );
+    const clients = createDashboardClients({
+      projects: [project],
+    });
+    const dashboard = mountDashboard({
+      ...clients,
+      role: ref<WorkspaceRole | null>('pm'),
+    });
+
+    await flushPromises();
+
+    expect(clients.membersClient.listMembers).not.toHaveBeenCalled();
+    expect(dashboard.members.value).toBeUndefined();
+    expect(dashboard.projects.value).toEqual([project]);
+  });
+
+  it('derives more activity rows than the view-model preview limit', async () => {
+    const clients = createDashboardClients({
+      invites: [
+        createInvite('invite-1', '2026-05-13T10:00:00.000Z'),
+        createInvite('invite-2', '2026-05-13T09:30:00.000Z'),
+        createInvite('invite-3', '2026-05-13T09:00:00.000Z'),
+      ],
+      members: [
+        createMember('member-1', 'Member One', '2026-05-13T11:58:00.000Z'),
+        createMember('member-2', 'Member Two', '2026-05-13T11:50:00.000Z'),
+        createMember('member-3', 'Member Three', '2026-05-13T11:40:00.000Z'),
+      ],
+    });
+    const dashboard = mountDashboard(clients);
+
+    await flushPromises();
+
+    expect(dashboard.allActivityRows.value.map((row) => row.id)).toEqual([
+      'member:member-1:last-active',
+      'member:member-2:last-active',
+      'time:Project Orion:2026-05-13T11:42:00.000Z',
+      'member:member-3:last-active',
+      'invite:invite-1:created',
+      'invite:invite-2:created',
+      'invite:invite-3:created',
+      'project:project-1:updated',
+    ]);
+    expect(dashboard.allActivityRows.value.length).toBeGreaterThan(
+      ADMIN_DASHBOARD_ACTIVITY_PREVIEW_LIMIT,
+    );
   });
 });

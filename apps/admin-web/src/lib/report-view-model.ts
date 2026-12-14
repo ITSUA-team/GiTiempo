@@ -13,6 +13,7 @@ import {
   nextLocalDayStartIso,
   startOfLocalDayIso,
 } from '@gitiempo/web-shared/time';
+import type { DateRangeValue } from '@gitiempo/web-shared';
 import {
   reportDateRangeErrorMessage,
   reportDateRangeSchema,
@@ -114,7 +115,7 @@ export function createDefaultReportTableFilters(): ReportTableFilters {
 }
 
 export function getReportDateRangeError(
-  dateRange: ReportDateRange,
+  dateRange: DateRangeValue,
 ): string | null {
   const [start, end] = dateRange ?? [];
 
@@ -125,7 +126,7 @@ export function getReportDateRangeError(
   return null;
 }
 
-export function isReportDateRangeValid(dateRange: ReportDateRange): boolean {
+export function isReportDateRangeValid(dateRange: DateRangeValue): boolean {
   return getReportDateRangeError(dateRange) === null;
 }
 

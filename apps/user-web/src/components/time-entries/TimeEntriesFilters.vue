@@ -1,12 +1,9 @@
 <script setup lang="ts">
-import DatePicker from "primevue/datepicker";
 import type { ProjectResponse } from "@gitiempo/shared";
-import { giTiempoDatePickerPt } from "@gitiempo/web-config/theme";
 import {
-  DatePickerButtonBar,
+  DateRangePicker,
   FilterAutoComplete,
   SurfaceCard,
-  useDatePickerConfirmCancel,
 } from "@gitiempo/web-shared";
 import { shallowRef, watch } from "vue";
 
@@ -14,10 +11,7 @@ import type {
   TaskLookupOption,
   TaskLookupValue,
 } from "@/composables/time-entries/time-entry-task-lookup";
-import type {
-  TimeEntryDatePickerRangeValue,
-  TimeEntryDateRange,
-} from "@/composables/time-entries/useTimeEntryFilters";
+import type { TimeEntryDateRange } from "@/composables/time-entries/useTimeEntryFilters";
 
 interface TimeEntriesFiltersProps {
   isLoadingProjects: boolean;
@@ -33,12 +27,10 @@ const props = defineProps<TimeEntriesFiltersProps>();
 
 const projectModel = shallowRef<ProjectResponse | string | null>(null);
 
-const datePicker = useDatePickerConfirmCancel<TimeEntryDatePickerRangeValue>();
-
 const emit = defineEmits<{
   projectComplete: [query: string];
   taskSearch: [query: string];
-  "update:dateRange": [value: TimeEntryDatePickerRangeValue];
+  "update:dateRange": [value: TimeEntryDateRange];
   "update:projectValue": [value: ProjectResponse | string | null];
   "update:taskValue": [value: TaskLookupValue];
 }>();
@@ -59,7 +51,7 @@ function emitTaskSearch(event: { query: string }): void {
   emit("taskSearch", event.query);
 }
 
-function updateDateRange(value: TimeEntryDatePickerRangeValue): void {
+function updateDateRange(value: TimeEntryDateRange): void {
   emit("update:dateRange", value);
 }
 
@@ -112,31 +104,12 @@ function updateTaskValue(value: TaskLookupValue | undefined): void {
         >
           Date range
         </label>
-        <DatePicker
-          :ref="datePicker.datePickerRef"
-          date-format="M d, yy"
-          icon-display="input"
-          input-class="max-[360px]:text-xs"
+        <DateRangePicker
           input-id="time-entries-date-range"
           placeholder="Select date range"
-          :manual-input="false"
           :model-value="selectedDateRange"
-          selection-mode="range"
-          fluid
-          show-button-bar
-          show-clear
-          show-icon
-          :pt="giTiempoDatePickerPt"
-          @show="datePicker.handleShow"
           @update:model-value="updateDateRange"
-        >
-          <template #buttonbar>
-            <DatePickerButtonBar
-              @cancel="datePicker.handleCancel"
-              @confirm="datePicker.handleConfirm"
-            />
-          </template>
-        </DatePicker>
+        />
       </div>
 
       <div class="flex flex-col gap-1">

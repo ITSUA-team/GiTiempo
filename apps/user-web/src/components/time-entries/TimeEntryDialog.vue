@@ -18,6 +18,7 @@ import {
   InlineRequestMessage,
   LabeledCheckbox,
   useDatePickerConfirmCancel,
+  useTimePickerKeyboard,
 } from "@gitiempo/web-shared";
 import { computed, shallowRef, watch } from "vue";
 
@@ -101,6 +102,8 @@ const endedAtModel = computed({
 
 const startedAtPicker = useDatePickerConfirmCancel<Date | null>();
 const endedAtPicker = useDatePickerConfirmCancel<Date | null>();
+const startedAtKeyboard = useTimePickerKeyboard(startedAtPicker.datePickerRef);
+const endedAtKeyboard = useTimePickerKeyboard(endedAtPicker.datePickerRef);
 
 const descriptionModel = computed({
   get: () => props.valueDescription,
@@ -401,7 +404,7 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
             :disabled="isDialogMutating"
             :invalid="!!props.errors.startedAt"
             :manual-input="false"
-            :pt="giTiempoDatePickerPt"
+            :pt="{ ...giTiempoDatePickerPt, ...startedAtKeyboard.timePickerPt }"
             show-button-bar
             show-time
             @show="startedAtPicker.handleShow"
@@ -438,7 +441,7 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
             :disabled="isDialogMutating"
             :invalid="!!props.errors.endedAt"
             :manual-input="false"
-            :pt="giTiempoDatePickerPt"
+            :pt="{ ...giTiempoDatePickerPt, ...endedAtKeyboard.timePickerPt }"
             show-button-bar
             show-time
             @show="endedAtPicker.handleShow"

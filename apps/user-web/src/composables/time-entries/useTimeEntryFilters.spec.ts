@@ -1,7 +1,11 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { h, defineComponent, nextTick } from "vue";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { nextLocalDay, startOfLocalDay } from "@gitiempo/web-shared/time";
+import {
+  addLocalDays,
+  nextLocalDay,
+  startOfLocalDay,
+} from "@gitiempo/web-shared/time";
 import {
   createMemoryHistory,
   createRouter,
@@ -179,6 +183,15 @@ describe("useTimeEntryFilters URL hydration and sync", () => {
     ]);
     expect(filters.selectedTaskId.value).toBe(TEST_IDS.taskOne);
 
+    // A complete range keeps both API bounds in the outgoing list query.
+    const listQuery = filters.entryListQuery.value;
+    expect(listQuery.dateFrom).toBe(
+      startOfLocalDay(new Date("2026-04-01T00:00:00.000Z")).toISOString(),
+    );
+    expect(listQuery.dateTo).toBe(
+      nextLocalDay(new Date("2026-04-21T00:00:00.000Z")).toISOString(),
+    );
+
     await nextTick();
   });
 
@@ -192,6 +205,64 @@ describe("useTimeEntryFilters URL hydration and sync", () => {
     expect(session.filters.selectedProjectId.value).toBeNull();
     expect(session.filters.selectedDateRange.value).toBeNull();
     expect(session.filters.selectedTaskId.value).toBeNull();
+  });
+
+  it("keeps a lone dateFrom URL as an open-ended lower bound", async () => {
+    const session = await mountFilters(
+      urlWith({ dateFrom: "2026-04-10T00:00:00.000Z" }),
+    );
+    mounted.push(session.unmount);
+
+    await flushPromises();
+
+    const { filters, history } = session;
+
+    expect(filters.selectedDateRange.value).toEqual([
+      new Date("2026-04-10T00:00:00.000Z"),
+      null,
+    ]);
+
+    // The first outgoing list query carries only the lower bound so entries
+    // on subsequent days stay visible.
+    const listQuery = filters.entryListQuery.value;
+    expect(listQuery.dateFrom).toBe(
+      startOfLocalDay(new Date("2026-04-10T00:00:00.000Z")).toISOString(),
+    );
+    expect(listQuery.dateTo).toBeUndefined();
+    expect(history.currentRoute.value.query).toEqual({
+      dateFrom: "2026-04-10T00:00:00.000Z",
+    });
+  });
+
+  it("keeps a lone dateTo URL as an open-ended upper bound", async () => {
+    const session = await mountFilters(
+      urlWith({ dateTo: "2026-04-22T00:00:00.000Z" }),
+    );
+    mounted.push(session.unmount);
+
+    await flushPromises();
+
+    const { filters, history } = session;
+
+    // dateTo is the exclusive next-day boundary, so the stored upper bound
+    // resolves to the inclusive final day 2026-04-21 without a lower bound.
+    expect(filters.selectedDateRange.value).toEqual([
+      null,
+      addLocalDays(new Date("2026-04-22T00:00:00.000Z"), -1),
+    ]);
+
+    // The first outgoing list query carries only the upper bound so entries
+    // on earlier days stay visible.
+    const listQuery = filters.entryListQuery.value;
+    expect(listQuery.dateTo).toBe(
+      nextLocalDay(
+        addLocalDays(new Date("2026-04-22T00:00:00.000Z"), -1),
+      ).toISOString(),
+    );
+    expect(listQuery.dateFrom).toBeUndefined();
+    expect(history.currentRoute.value.query).toEqual({
+      dateTo: "2026-04-22T00:00:00.000Z",
+    });
   });
 
   it("updates the URL with replace for control-driven filter changes", async () => {
@@ -303,6 +374,12 @@ describe("useTimeEntryFilters URL hydration and sync", () => {
     expect(filters.selectedDateRange.value?.[1]?.getFullYear()).toBe(2026);
     expect(filters.selectedDateRange.value?.[1]?.getMonth()).toBe(3);
     expect(filters.selectedDateRange.value?.[1]?.getDate()).toBe(12);
+
+    filters.setDateRange(null);
+
+    await flushPromises();
+
+    expect(history.currentRoute.value.query).toEqual({});
   });
 });
 
