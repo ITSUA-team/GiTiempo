@@ -38,7 +38,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  create: [];
+  create: [event: MouseEvent];
   retry: [];
   select: [id: string | null];
 }>();
@@ -128,7 +128,7 @@ function select(id: string | null): void {
       rounded
       severity="secondary"
       text
-      @click="emit('create')"
+      @click="emit('create', $event)"
     >
       <template #icon>
         <PlusIcon

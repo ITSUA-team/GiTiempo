@@ -3,10 +3,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
 import Tag from 'primevue/tag';
 import type * as VueRouter from 'vue-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   OrganizationSummary,
   WorkspaceSettingsResponse,
+  WorkspaceGitHubInstallation,
+  WorkspaceGitHubOrganizationResponse,
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
@@ -14,9 +16,11 @@ import { createTestQueryPlugin } from '@/test/query-client';
 import { useAuthStore } from '@/stores/auth';
 
 const testMocks = vi.hoisted(() => ({
+  addWorkspaceGitHubOrganization: vi.fn(),
   archiveOrganization: vi.fn(),
   assignMember: vi.fn(),
   backfillProjectBillableDefault: vi.fn(),
+  completeWorkspaceGitHubInstallation: vi.fn(),
   convertToAllowed: vi.fn(),
   createOrganization: vi.fn(),
   deleteOrganization: vi.fn(),
@@ -24,17 +28,23 @@ const testMocks = vi.hoisted(() => ({
   getGitHubConnectionStatus: vi.fn(),
   getManagementSummary: vi.fn(),
   getWorkspaceSettings: vi.fn(),
+  listAvailableGitHubOrganizations: vi.fn(),
   listMembers: vi.fn(),
   listOrganizations: vi.fn(),
   listProjectTasks: vi.fn(),
   listProjectTimeEntries: vi.fn(),
   listProjects: vi.fn(),
+  listWorkspaceGitHubInstallations: vi.fn(),
+  listWorkspaceGitHubOrganizations: vi.fn(),
   navigateToExternalHref: vi.fn(),
   removeAssignment: vi.fn(),
+  removeWorkspaceGitHubOrganization: vi.fn(),
   renameOrganization: vi.fn(),
   requireConfirmation: vi.fn(),
+  reverifyWorkspaceGitHubInstallation: vi.fn(),
   routeQuery: {} as Record<string, unknown>,
   routerPush: vi.fn(),
+  setupWorkspaceGitHubInstallation: vi.fn(),
   successToast: vi.fn(),
   unlinkFromAllowList: vi.fn(),
   updateProject: vi.fn(),
@@ -70,8 +80,24 @@ vi.mock('@/services/admin-organizations-client', () => ({
 
 vi.mock('@/services/admin-settings-client', () => ({
   getAdminSettingsClient: () => ({
+    addWorkspaceGitHubOrganization:
+      testMocks.addWorkspaceGitHubOrganization,
+    completeWorkspaceGitHubInstallation:
+      testMocks.completeWorkspaceGitHubInstallation,
     getGitHubConnectionStatus: testMocks.getGitHubConnectionStatus,
     getWorkspaceSettings: testMocks.getWorkspaceSettings,
+    listAvailableGitHubOrganizations:
+      testMocks.listAvailableGitHubOrganizations,
+    listWorkspaceGitHubInstallations:
+      testMocks.listWorkspaceGitHubInstallations,
+    listWorkspaceGitHubOrganizations:
+      testMocks.listWorkspaceGitHubOrganizations,
+    removeWorkspaceGitHubOrganization:
+      testMocks.removeWorkspaceGitHubOrganization,
+    reverifyWorkspaceGitHubInstallation:
+      testMocks.reverifyWorkspaceGitHubInstallation,
+    setupWorkspaceGitHubInstallation:
+      testMocks.setupWorkspaceGitHubInstallation,
   }),
 }));
 
@@ -225,6 +251,36 @@ const connectedGitHubStatus = {
   status: 'connected',
 } as const;
 
+const WORKSPACE_GITHUB_ORGANIZATION_ID = '55555555-5555-4555-8555-555555555555';
+const WORKSPACE_GITHUB_INSTALLATION_ID =
+  '00000000-0000-4000-8000-000000000007';
+
+function createWorkspaceGitHubOrganizationFixture(
+  organizationLogin = 'acme-corp',
+): WorkspaceGitHubOrganizationResponse {
+  return {
+    createdAt: '2026-06-01T10:00:00.000Z',
+    createdByUserId: '22222222-2222-4222-8222-222222222222',
+    id: WORKSPACE_GITHUB_ORGANIZATION_ID,
+    organizationLogin,
+    workspaceId: '33333333-3333-4333-8333-333333333333',
+  };
+}
+
+function createInstallationFixture(
+  status: WorkspaceGitHubInstallation['status'],
+): WorkspaceGitHubInstallation {
+  return {
+    id: WORKSPACE_GITHUB_INSTALLATION_ID,
+    installationId: '4',
+    organizationId: '1',
+    organizationLogin: 'acme-corp',
+    recoveryReason: null,
+    status,
+    verifiedAt: status === 'verified' ? '2026-06-01T00:00:00.000Z' : null,
+  };
+}
+
 function createWorkspaceSettingsFixture(
   overrides: Partial<WorkspaceSettingsResponse> = {},
 ): WorkspaceSettingsResponse {
@@ -370,6 +426,48 @@ const BillableDefaultBackfillDialogStub = {
   `,
 };
 
+const OrganizationAddGitHubDialogStub = {
+  name: 'OrganizationAddGitHubDialog',
+  emits: ['add', 'close', 'retry', 'retryAvailable'],
+  props: {
+    availableOrganizations: { type: Array, default: () => [] },
+    availableOrganizationsEmptyMessage: { default: null },
+    availableOrganizationsInitialLoading: { type: Boolean, default: false },
+    availableOrganizationsLoading: { type: Boolean, default: false },
+    availableOrganizationsRequestError: { default: null },
+    busy: { type: Boolean, default: false },
+    canAdd: { type: Boolean, default: false },
+    error: { type: String, default: '' },
+    gateMessage: { default: null },
+    isOpen: { type: Boolean, required: true },
+    recoveryChecklist: { default: null },
+  },
+  template: `
+    <div v-if="isOpen" data-testid="organization-add-github-dialog">
+      OrganizationAddGitHubDialog busy={{ busy }} error={{ error }} canAdd={{ canAdd }} gate={{ gateMessage }}
+      <button data-testid="organization-add-github-dialog-add" @click="$emit('add', 'acme-corp')" />
+      <button data-testid="organization-add-github-dialog-close" @click="$emit('close')" />
+    </div>
+  `,
+};
+
+const OrganizationInstallStatusStub = {
+  name: 'OrganizationInstallStatus',
+  emits: ['install'],
+  props: {
+    status: { default: null },
+  },
+  template: `
+    <span data-testid="organization-install-status" :data-status="status">
+      <button
+        v-if="status === 'needs-install'"
+        data-testid="organization-install-status-install"
+        @click="$emit('install')"
+      />
+    </span>
+  `,
+};
+
 const SkeletonStub = {
   name: 'Skeleton',
   template: '<div data-testid="skeleton" />',
@@ -472,10 +570,12 @@ function mountProjectsView(
       ],
       stubs: {
         BillableDefaultBackfillDialog: BillableDefaultBackfillDialogStub,
+        OrganizationAddGitHubDialog: OrganizationAddGitHubDialogStub,
         OrganizationArchiveConfirm: OrganizationArchiveConfirmStub,
         OrganizationConvertDialog: OrganizationConvertDialogStub,
         OrganizationCreateDialog: OrganizationCreateDialogStub,
         OrganizationDeleteConfirm: OrganizationDeleteConfirmStub,
+        OrganizationInstallStatus: OrganizationInstallStatusStub,
         OrganizationRenameDialog: OrganizationRenameDialogStub,
         OrganizationUnlinkConfirm: OrganizationUnlinkConfirmStub,
         ProjectEditForm: ProjectEditFormStub,
@@ -506,27 +606,75 @@ function scopeProjectDataByOrganization(
   );
 }
 
-function manageMenuItem(
-  wrapper: ReturnType<typeof mountProjectsView>,
-  label: string,
-): { command?: () => void; label: string } {
-  const menu = wrapper.getComponent({ name: 'Menu' });
-  const items = menu.props('model') as {
-    command?: () => void;
-    label: string;
-  }[];
+interface MenuItemModel {
+  command?: () => void;
+  disabled?: boolean;
+  label: string;
+}
 
+// There are two popup menus in the template, and PrimeVue does not inherit
+// aria-label onto the component root, so menus are identified by their model.
+function menuItemsFrom(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  matches: (items: MenuItemModel[]) => boolean,
+): MenuItemModel[] {
+  const menu = wrapper
+    .findAllComponents({ name: 'Menu' })
+    .find((candidate) =>
+      matches(candidate.props('model') as MenuItemModel[]),
+    );
+  if (!menu) throw new Error('Organization menu not found');
+
+  return menu.props('model') as MenuItemModel[];
+}
+
+function createMenuItems(
+  wrapper: ReturnType<typeof mountProjectsView>,
+): MenuItemModel[] {
+  return menuItemsFrom(wrapper, (items) =>
+    items.some((item) => item.label === 'Manual organization'),
+  );
+}
+
+function manageMenuItems(
+  wrapper: ReturnType<typeof mountProjectsView>,
+): MenuItemModel[] {
+  return menuItemsFrom(wrapper, (items) =>
+    items.length === 0 || items[0]!.label !== 'Manual organization',
+  );
+}
+
+function menuItemIn(
+  items: MenuItemModel[],
+  label: string,
+): MenuItemModel {
   const item = items.find((entry) => entry.label === label);
-  if (!item) throw new Error(`Manage menu item ${label} not found`);
+  if (!item) throw new Error(`Menu item ${label} not found`);
 
   return item;
 }
 
+function manageMenuItem(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  label: string,
+): MenuItemModel {
+  return menuItemIn(manageMenuItems(wrapper), label);
+}
+
+function createMenuItem(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  label: string,
+): MenuItemModel {
+  return menuItemIn(createMenuItems(wrapper), label);
+}
+
 describe('ProjectsView', () => {
   beforeEach(() => {
+    testMocks.addWorkspaceGitHubOrganization.mockReset();
     testMocks.archiveOrganization.mockReset();
     testMocks.assignMember.mockReset();
     testMocks.backfillProjectBillableDefault.mockReset();
+    testMocks.completeWorkspaceGitHubInstallation.mockReset();
     testMocks.convertToAllowed.mockReset();
     testMocks.createOrganization.mockReset();
     testMocks.deleteOrganization.mockReset();
@@ -534,20 +682,50 @@ describe('ProjectsView', () => {
     testMocks.getGitHubConnectionStatus.mockReset();
     testMocks.getManagementSummary.mockReset();
     testMocks.getWorkspaceSettings.mockReset();
+    testMocks.listAvailableGitHubOrganizations.mockReset();
     testMocks.listMembers.mockReset();
     testMocks.listOrganizations.mockReset();
     testMocks.listProjectTasks.mockReset();
     testMocks.listProjectTimeEntries.mockReset();
     testMocks.listProjects.mockReset();
+    testMocks.listWorkspaceGitHubInstallations.mockReset();
+    testMocks.listWorkspaceGitHubOrganizations.mockReset();
     testMocks.navigateToExternalHref.mockReset();
     testMocks.removeAssignment.mockReset();
+    testMocks.removeWorkspaceGitHubOrganization.mockReset();
     testMocks.renameOrganization.mockReset();
     testMocks.requireConfirmation.mockReset();
+    testMocks.reverifyWorkspaceGitHubInstallation.mockReset();
     testMocks.routeQuery = {};
     testMocks.routerPush.mockReset();
+    testMocks.setupWorkspaceGitHubInstallation.mockReset();
     testMocks.successToast.mockReset();
     testMocks.unlinkFromAllowList.mockReset();
     testMocks.updateProject.mockReset();
+
+    testMocks.addWorkspaceGitHubOrganization.mockResolvedValue(
+      createWorkspaceGitHubOrganizationFixture(),
+    );
+    testMocks.completeWorkspaceGitHubInstallation.mockResolvedValue(
+      createInstallationFixture('verified'),
+    );
+    testMocks.listWorkspaceGitHubOrganizations.mockResolvedValue({
+      items: [],
+    });
+    testMocks.listAvailableGitHubOrganizations.mockResolvedValue({
+      items: [],
+    });
+    testMocks.listWorkspaceGitHubInstallations.mockResolvedValue({
+      items: [],
+    });
+    testMocks.reverifyWorkspaceGitHubInstallation.mockResolvedValue(
+      createInstallationFixture('verified'),
+    );
+    testMocks.setupWorkspaceGitHubInstallation.mockResolvedValue({
+      expiresAt: '2026-06-01T10:30:00.000Z',
+      installationUrl: 'https://github.com/apps/example/installations/new',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    });
 
     testMocks.getWorkspaceSettings.mockResolvedValue(
       createWorkspaceSettingsFixture(),
@@ -752,11 +930,18 @@ describe('ProjectsView', () => {
     expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(true);
   });
 
-  it('opens the create dialog from New Organization and submits through the composable', async () => {
+  it('opens the manual create dialog from the organization type menu and submits through the composable', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
 
-    await wrapper.get('[data-testid="organizations-create"]').trigger('click');
+    expect(createMenuItems(wrapper).map((item) => item.label)).toEqual([
+      'Manual organization',
+      'GitHub organization',
+    ]);
+
+    createMenuItem(wrapper, 'Manual organization').command?.();
+    await flushPromises();
+
     expect(
       wrapper.find('[data-testid="organization-create-dialog"]').exists(),
     ).toBe(true);
@@ -772,6 +957,63 @@ describe('ProjectsView', () => {
     expect(
       wrapper.find('[data-testid="organization-create-dialog"]').exists(),
     ).toBe(false);
+  });
+
+  it('offers the GitHub organization create option and adds it through the composable', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    const items = createMenuItems(wrapper);
+    const githubItem = items.find((item) => item.label === 'GitHub organization');
+    expect(githubItem?.disabled).toBe(false);
+
+    createMenuItem(wrapper, 'GitHub organization').command?.();
+    await flushPromises();
+
+    const dialog = wrapper.get('[data-testid="organization-add-github-dialog"]');
+    expect(dialog.text()).toContain('canAdd=true');
+
+    await dialog
+      .get('[data-testid="organization-add-github-dialog-add"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.addWorkspaceGitHubOrganization).toHaveBeenCalledWith({
+      organizationLogin: 'acme-corp',
+    });
+    expect(
+      wrapper.find('[data-testid="organization-add-github-dialog"]').exists(),
+    ).toBe(false);
+  });
+
+  it('keeps the GitHub organization dialog open when the add is rejected', async () => {
+    testMocks.addWorkspaceGitHubOrganization.mockRejectedValueOnce(
+      new Error('GitHub organization access is required'),
+    );
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    createMenuItem(wrapper, 'GitHub organization').command?.();
+    await flushPromises();
+    await wrapper
+      .get('[data-testid="organization-add-github-dialog-add"]')
+      .trigger('click');
+    await flushPromises();
+
+    const dialog = wrapper.get('[data-testid="organization-add-github-dialog"]');
+    expect(dialog.text()).toContain(
+      'Unable to add this organization. Check the connection error above and try again.',
+    );
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'GitHub organization access is required',
+      expect.objectContaining({
+        logContext: {
+          action: 'add-workspace-github-organization',
+          feature: 'organizations',
+        },
+      }),
+    );
   });
 
   it('opens the rename dialog from the Manage menu and submits through the composable', async () => {
@@ -948,6 +1190,69 @@ describe('ProjectsView', () => {
     expect(
       wrapper.find('[data-testid="organization-unlink-confirm"]').exists(),
     ).toBe(false);
+  });
+
+  it('offers Install App for an allowed organization and walks the setup flow', async () => {
+    testMocks.setupWorkspaceGitHubInstallation.mockResolvedValue({
+      existingInstallationId: '4',
+      expiresAt: '2026-06-01T10:30:00.000Z',
+      installationUrl: 'https://github.com/apps/example/installations/new',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    });
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    expect(
+      wrapper
+        .get('[data-testid="organization-install-status"]')
+        .attributes('data-status'),
+    ).toBe('needs-install');
+
+    manageMenuItem(wrapper, 'Install App').command?.();
+    await flushPromises();
+
+    expect(testMocks.setupWorkspaceGitHubInstallation).toHaveBeenCalledWith({
+      organizationLogin: 'acme-corp',
+    });
+    expect(
+      testMocks.completeWorkspaceGitHubInstallation,
+    ).toHaveBeenCalledWith({
+      installationId: '4',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    });
+  });
+
+  it('offers Reverify App and rechecks a suspended installation', async () => {
+    testMocks.listWorkspaceGitHubInstallations.mockResolvedValue({
+      items: [createInstallationFixture('suspended')],
+    });
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    expect(
+      wrapper
+        .get('[data-testid="organization-install-status"]')
+        .attributes('data-status'),
+    ).toBe('suspended');
+
+    manageMenuItem(wrapper, 'Reverify App').command?.();
+    await flushPromises();
+
+    expect(
+      testMocks.reverifyWorkspaceGitHubInstallation,
+    ).toHaveBeenCalledWith(WORKSPACE_GITHUB_INSTALLATION_ID);
   });
 
   it('keeps the rename dialog open with an inline error when the mutation fails', async () => {
@@ -2119,18 +2424,17 @@ describe('ProjectsView', () => {
     );
     expect(manageButton.attributes('aria-label')).toBe('Manage Acme Corp');
 
-    const menu = wrapper.getComponent({ name: 'Menu' });
-    const items = menu.props('model') as {
-      command?: () => void;
-      label: string;
-    }[];
-    expect(items.map((item) => item.label)).toEqual([
+    const menu = manageMenuItems(wrapper);
+    expect(menu.map((item) => item.label)).toEqual([
       'Rename',
       'Archive',
       'Unlink',
+      'Install App',
     ]);
 
-    items.find((item) => item.label === 'Archive')!.command!();
+    menu
+      .find((item) => item.label === 'Archive')!
+      .command!();
     await flushPromises();
     const dialog = wrapper.getComponent({
       name: 'OrganizationArchiveConfirm',
@@ -2186,8 +2490,87 @@ describe('ProjectsView', () => {
       'Rename',
       'Archive',
       'Unlink',
+      'Install App',
     ]);
 
     wrapper.unmount();
+  });
+
+  it('gates the GitHub organization create option behind a ready connection', async () => {
+    testMocks.getGitHubConnectionStatus.mockResolvedValue({
+      status: 'disconnected',
+      account: null,
+      oauth: { status: 'not_authorized', missingScopes: [] },
+      capabilities: {
+        organizationDiscovery: 'authorization_required',
+        personalData: 'authorization_required',
+      },
+      disconnect: 'allowed',
+    });
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    const items = createMenuItems(wrapper);
+    expect(items.map((item) => item.label)).toEqual([
+      'Manual organization',
+      'GitHub organization',
+    ]);
+    expect(menuItemIn(items, 'GitHub organization').disabled).toBe(true);
+    expect(menuItemIn(items, 'Manual organization').disabled).toBeFalsy();
+    wrapper.unmount();
+  });
+
+  describe('GitHub App installation callback', () => {
+    const installCallbackState = '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d';
+    const originalHref = window.location.href;
+
+    afterEach(() => {
+      const restored = new URL(originalHref);
+      window.history.replaceState(
+        {},
+        '',
+        `${restored.pathname}${restored.search}${restored.hash}`,
+      );
+    });
+
+    it('completes the installation setup from the URL params and cleans them up', async () => {
+      window.history.replaceState(
+        {},
+        '',
+        `/?state=${installCallbackState}&installation_id=456`,
+      );
+
+      const wrapper = mountProjectsView();
+      await flushPromises();
+      await flushPromises();
+
+      expect(
+        testMocks.completeWorkspaceGitHubInstallation,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        testMocks.completeWorkspaceGitHubInstallation,
+      ).toHaveBeenCalledWith({
+        state: installCallbackState,
+        installationId: '456',
+      });
+      expect(window.location.search).not.toContain('state');
+      expect(window.location.search).not.toContain('installation_id');
+      expect(window.location.pathname).toBe('/');
+      wrapper.unmount();
+    });
+
+    it('leaves the URL untouched when the installation callback has no state param', async () => {
+      window.history.replaceState({}, '', '/?installation_id=456');
+
+      const wrapper = mountProjectsView();
+      await flushPromises();
+
+      expect(
+        testMocks.completeWorkspaceGitHubInstallation,
+      ).not.toHaveBeenCalled();
+      expect(window.location.search).toContain('installation_id=456');
+      wrapper.unmount();
+    });
   });
 });

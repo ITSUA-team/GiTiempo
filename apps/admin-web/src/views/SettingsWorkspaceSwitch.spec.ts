@@ -29,9 +29,7 @@ const pmWorkspace = {
 };
 const timestamp = '2026-05-01T10:00:00.000Z';
 const settingsPath = '/workspace/settings';
-const organizationsPath = '/workspace/github/organizations';
-const installationsPath = '/workspace/github/installations';
-const adminOnlyPaths = [settingsPath, organizationsPath, installationsPath];
+const adminOnlyPaths = [settingsPath];
 const forbiddenMessage = 'Forbidden';
 
 function tokenPair(workspace: typeof adminWorkspace) {
@@ -122,9 +120,6 @@ it('leaves Settings for the admin dashboard without requesting admin data as PM'
           createdAt: timestamp,
           updatedAt: timestamp,
         });
-      case `GET ${organizationsPath}`:
-      case `GET ${installationsPath}`:
-        return Response.json({ items: [] });
       case 'GET /github/connection':
         return Response.json({
           account: null,

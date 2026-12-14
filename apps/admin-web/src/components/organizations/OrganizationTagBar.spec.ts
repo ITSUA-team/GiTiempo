@@ -261,12 +261,13 @@ describe('OrganizationTagBar', () => {
     }
   });
 
-  it('emits create from the New organization trigger', async () => {
+  it('emits create with the click event from the New organization trigger', async () => {
     const wrapper = mountTagBar();
 
     await wrapper.get('[data-testid="organizations-create"]').trigger('click');
 
-    expect(wrapper.emitted('create')).toEqual([[]]);
+    const [payload] = wrapper.emitted('create') ?? [];
+    expect(payload?.[0]).toBeInstanceOf(Event);
   });
 
   it('renders archived organizations dimmed with strikethrough names', () => {

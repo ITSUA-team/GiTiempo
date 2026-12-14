@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { WorkspaceRoles } from '@gitiempo/shared';
-import { computed, shallowRef, watch } from 'vue';
+import { computed, watch } from 'vue';
+import { RouterLink } from 'vue-router';
 
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
 import SettingsInvoiceDefaults from '@/components/settings/SettingsInvoiceDefaults.vue';
 import SettingsForm from '@/components/settings/SettingsForm.vue';
 import SettingsGitHubAccountCard from '@/components/settings/SettingsGitHubAccountCard.vue';
-import SettingsGitHubWorkspaceAccessCard from '@/components/settings/SettingsGitHubWorkspaceAccessCard.vue';
 import SettingsPageSkeleton from '@/components/settings/SettingsPageSkeleton.vue';
 import {
   buildGitHubProfileHref,
@@ -16,10 +16,9 @@ import { useToasts } from '@/composables/feedback/useToasts';
 import { useAdminSettingsData } from '@/composables/settings/useAdminSettingsData';
 import { useAdminSettingsForm } from '@/composables/settings/useAdminSettingsForm';
 import { useAdminSettingsGitHubConnection } from '@/composables/settings/useAdminSettingsGitHubConnection';
-import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
-import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/useAdminWorkspaceGitHubInstallations';
 import { useAdminSettingsPersistence } from '@/composables/settings/useAdminSettingsPersistence';
 import { toAdminSettingsFormValues } from '@/composables/settings/admin-settings-form';
+import { routeNames } from '@/constants/routes';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import { useAuthStore } from '@/stores/auth';
 
@@ -60,47 +59,6 @@ const githubConnection = useAdminSettingsGitHubConnection({
   },
   scope,
 });
-const canAddGitHubOrganization = computed(
-  () =>
-    canManageSettings.value &&
-    githubConnection.isConnected.value &&
-    githubConnection.connection.value?.capabilities?.organizationDiscovery === 'ready' &&
-    !githubConnection.loading.value &&
-    !githubConnection.requestError.value,
-);
-const canLoadAvailableGitHubOrganizations = computed(
-  () =>
-    canManageSettings.value &&
-    githubConnection.isConnected.value &&
-    githubConnection.connection.value?.capabilities?.organizationDiscovery ===
-      'ready' &&
-    !githubConnection.requestError.value,
-);
-const workspaceGitHubOrganizations = useAdminWorkspaceGitHubOrganizations({
-  availableOrganizationsEnabled: canLoadAvailableGitHubOrganizations,
-  enabled: canManageSettings,
-  onError(message, error, action) {
-    errorToast(message, {
-      error,
-      logContext: { action, feature: 'settings-github-workspace-access' },
-    });
-  },
-  refetchGitHubConnectionStatus: githubConnection.retryLoad,
-  scope,
-  userAppUrl: appEnv.userAppUrl,
-});
-const workspaceGitHubInstallations = useAdminWorkspaceGitHubInstallations({
-  organizations: workspaceGitHubOrganizations.items,
-  canConfigure: canAddGitHubOrganization,
-  enabled: canManageSettings,
-  onError(message, error, action) {
-    errorToast(message, {
-      error,
-      logContext: { action, feature: 'settings-github-installations' },
-    });
-  },
-  scope,
-});
 const {
   currencyOptions,
   fieldErrors,
@@ -121,36 +79,6 @@ const {
 const { saveSettings: persistSettings, saving } = settingsPersistence;
 const canSave = computed(() => isDirty.value && !saving.value && !loading.value);
 const githubProfileHref = computed(() => buildGitHubProfileHref(appEnv.userAppUrl));
-const gitHubAddGateMessage = computed(() => {
-  if (githubConnection.loading.value) {
-    return 'Confirming your GitHub account connection before organization setup.';
-  }
-
-  if (githubConnection.requestError.value) {
-    return 'Reload your GitHub account status before adding workspace organizations.';
-  }
-
-  if (!githubConnection.isConnected.value) {
-    return 'Connect your GitHub account before adding workspace organizations.';
-  }
-
-  if (
-    githubConnection.connection.value?.capabilities?.organizationDiscovery ===
-    'authorization_required'
-  ) {
-    return 'Reconnect GitHub from your profile before adding workspace organizations.';
-  }
-
-  if (
-    githubConnection.connection.value?.capabilities?.organizationDiscovery ===
-    'permission_required'
-  ) {
-    return 'Grant GitHub organization permission from your profile before adding workspace organizations.';
-  }
-
-  return null;
-});
-const handledInstallationCallback = shallowRef(false);
 
 function syncWorkspaceName(values = persisted.value): void {
   if (!values) return;
@@ -198,33 +126,6 @@ watch(
     const values = toAdminSettingsFormValues(nextData.workspace, nextData.settings);
     settingsForm.applyPersistedValues(values);
     syncWorkspaceName(values);
-  },
-  { immediate: true },
-);
-
-watch(
-  canManageSettings,
-  async (canManage) => {
-    const callbackUrl = new URL(window.location.href);
-    const state = callbackUrl.searchParams.get('state');
-    const installationId = callbackUrl.searchParams.get('installation_id');
-    if (
-      handledInstallationCallback.value ||
-      !canManage ||
-      !state ||
-      !installationId
-    ) {
-      return;
-    }
-
-    handledInstallationCallback.value = true;
-    try {
-      await workspaceGitHubInstallations.completeSetup(state, installationId);
-    } finally {
-      callbackUrl.searchParams.delete('state');
-      callbackUrl.searchParams.delete('installation_id');
-      window.history.replaceState({}, '', `${callbackUrl.pathname}${callbackUrl.search}${callbackUrl.hash}`);
-    }
   },
   { immediate: true },
 );
@@ -276,36 +177,14 @@ watch(
             @retry="githubConnection.retryLoad"
           />
 
-          <SettingsGitHubWorkspaceAccessCard
-            v-model:selected-organization="workspaceGitHubOrganizations.selectedOrganization.value"
-            :add-organization-gate-message="gitHubAddGateMessage"
-            :adding="workspaceGitHubOrganizations.adding.value"
-            :available-organization-empty-message="workspaceGitHubOrganizations.availableOrganizationsEmptyMessage.value"
-            :available-organizations="workspaceGitHubOrganizations.selectableOrganizations.value"
-            :available-organizations-initial-loading="workspaceGitHubOrganizations.availableOrganizationsInitialLoading.value"
-            :available-organizations-loading="workspaceGitHubOrganizations.availableOrganizationsLoading.value"
-            :available-organizations-request-error="workspaceGitHubOrganizations.availableOrganizationsRequestError.value"
-            :can-add-organization="canAddGitHubOrganization"
-            :is-initial-loading="workspaceGitHubOrganizations.isInitialLoading.value"
-            :installing-organization-login="workspaceGitHubInstallations.installingOrganizationLogin.value"
-            :installations="workspaceGitHubInstallations.items.value"
-            :installations-loaded="workspaceGitHubInstallations.isLoaded.value"
-            :installations-loading="workspaceGitHubInstallations.loading.value"
-            :installations-request-error="workspaceGitHubInstallations.requestError.value"
-            :checking-organization-logins="workspaceGitHubInstallations.checkingOrganizationLogins.value"
-            :items="workspaceGitHubOrganizations.items.value"
-            :organization-login-error="workspaceGitHubOrganizations.organizationLoginError.value"
-            :recovery-checklist="workspaceGitHubOrganizations.recoveryChecklist.value"
-            :removing-organization-id="workspaceGitHubOrganizations.removingOrganizationId.value"
-            :request-error="workspaceGitHubOrganizations.requestError.value"
-            @add="workspaceGitHubOrganizations.addOrganization"
-            @install="workspaceGitHubInstallations.beginInstallation"
-            @remove="workspaceGitHubOrganizations.removeOrganization"
-            @retry="workspaceGitHubOrganizations.retryLoad"
-            @retry-add="workspaceGitHubOrganizations.addOrganization"
-            @retry-installations="workspaceGitHubInstallations.retryLoad"
-            @retry-available-organizations="workspaceGitHubOrganizations.retryAvailableOrganizations"
-          />
+          <p class="text-text-muted px-6 text-xs">
+            Manage workspace organizations from the
+            <RouterLink
+              :to="{ name: routeNames.projects }"
+              class="text-brand underline"
+              data-testid="settings-github-workspace-projects-link"
+            >Projects page</RouterLink>.
+          </p>
         </template>
       </SettingsForm>
     </template>

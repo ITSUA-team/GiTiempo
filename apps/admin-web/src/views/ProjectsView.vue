@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { EllipsisHorizontalIcon } from '@heroicons/vue/24/outline';
 import type { ProjectResponse } from '@gitiempo/shared';
@@ -18,6 +18,8 @@ import ManagementPageSkeleton from '@/components/loading/ManagementPageSkeleton.
 import ProjectEditForm from '@/components/forms/ProjectEditForm.vue';
 import ProjectsTable from '@/components/ProjectsTable.vue';
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
+import OrganizationAddGitHubDialog from '@/components/organizations/OrganizationAddGitHubDialog.vue';
+import OrganizationInstallStatus, { type OrganizationInstallStatusValue } from '@/components/organizations/OrganizationInstallStatus.vue';
 import OrganizationTagBar from '@/components/organizations/OrganizationTagBar.vue';
 import OrganizationArchiveConfirm from '@/components/organizations/OrganizationArchiveConfirm.vue';
 import OrganizationConvertDialog from '@/components/organizations/OrganizationConvertDialog.vue';
@@ -51,6 +53,9 @@ import { useProjectBillableBackfillFlow } from '@/composables/projects/useProjec
 import { useProjectEditActions } from '@/composables/projects/useProjectEditActions';
 import { useProjectsTableState } from '@/composables/useProjectsTableState';
 import { useAdminSettingsGitHubConnection } from '@/composables/settings/useAdminSettingsGitHubConnection';
+import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/useAdminWorkspaceGitHubInstallations';
+import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
+import { appEnv } from '@/config/env';
 import { useWorkspaceRoundingSettings } from '@/composables/useWorkspaceRoundingSettings';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import { navigateToExternalHref } from '@/services/external-navigation';
@@ -166,6 +171,7 @@ watch(
 );
 
 const {
+  connection: gitHubConnection,
   isConnected: gitHubConnected,
   loading: gitHubStatusLoading,
   requestError: gitHubStatusError,
@@ -174,6 +180,118 @@ const {
   enabled: canAccessProjects,
   onError: notifyOrganizationsError,
   scope,
+});
+
+const canAddGitHubOrganization = computed(
+  () =>
+    canAccessProjects.value &&
+    gitHubConnected.value &&
+    gitHubConnection.value?.capabilities?.organizationDiscovery === 'ready' &&
+    !gitHubStatusLoading.value &&
+    !gitHubStatusError.value,
+);
+
+const canLoadAvailableGitHubOrganizations = computed(() =>
+  canAccessProjects.value &&
+  gitHubConnected.value &&
+  gitHubConnection.value?.capabilities?.organizationDiscovery === 'ready' &&
+  !gitHubStatusError.value,
+);
+
+const workspaceGitHubOrganizations = useAdminWorkspaceGitHubOrganizations({
+  availableOrganizationsEnabled: canLoadAvailableGitHubOrganizations,
+  enabled: canAccessProjects,
+  onError: notifyOrganizationsError,
+  refetchGitHubConnectionStatus: retryGitHubConnectionLoad,
+  scope,
+  userAppUrl: appEnv.userAppUrl,
+});
+
+const workspaceGitHubInstallations = useAdminWorkspaceGitHubInstallations({
+  canConfigure: canAddGitHubOrganization,
+  enabled: canAccessProjects,
+  onError: notifyOrganizationsError,
+  organizations: workspaceGitHubOrganizations.items,
+  scope,
+});
+
+const selectedOrgInstallStatus = computed<OrganizationInstallStatusValue>(() => {
+  const organization = selectedOrganization.value;
+  if (!organization || !organization.canonicalLogin) return null;
+
+  const canonicalLogin = organization.canonicalLogin.toLowerCase();
+
+  if (
+    workspaceGitHubInstallations.checkingOrganizationLogins.value.includes(
+      canonicalLogin,
+    )
+  ) {
+    return 'checking';
+  }
+
+  // An installation row is only trustworthy once the installations request
+  // has finished without an error.
+  if (workspaceGitHubInstallations.requestError.value) {
+    return null;
+  }
+
+  if (
+    workspaceGitHubInstallations.loading.value ||
+    !workspaceGitHubInstallations.isLoaded.value
+  ) {
+    return 'checking';
+  }
+
+  const installation = workspaceGitHubInstallations.items.value.find(
+    (item) => item.organizationLogin.toLowerCase() === canonicalLogin,
+  );
+
+  if (!installation) {
+    return organization.classification === 'allowed' ? 'needs-install' : null;
+  }
+
+  switch (installation.status) {
+    case 'verified':
+      return 'verified';
+    case 'suspended':
+      return 'suspended';
+    case 'unavailable':
+      return 'unavailable';
+    case 'disconnected':
+      return null;
+    default:
+      return 'needs-install';
+  }
+});
+
+const gitHubAddGateMessage = computed(() => {
+  if (gitHubStatusLoading.value) {
+    return 'Confirming your GitHub account connection before organization setup.';
+  }
+
+  if (gitHubStatusError.value) {
+    return 'Reload your GitHub account status before adding workspace organizations.';
+  }
+
+  if (!gitHubConnected.value) {
+    return 'Connect your GitHub account before adding workspace organizations.';
+  }
+
+  if (
+    gitHubConnection.value?.capabilities?.organizationDiscovery ===
+    'authorization_required'
+  ) {
+    return 'Reconnect GitHub from your profile before adding workspace organizations.';
+  }
+
+  if (
+    gitHubConnection.value?.capabilities?.organizationDiscovery ===
+    'permission_required'
+  ) {
+    return 'Grant GitHub organization permission from your profile before adding workspace organizations.';
+  }
+
+  return null;
 });
 
 const { workspaceRoundingStepMinutes } = useWorkspaceRoundingSettings({
@@ -294,6 +412,7 @@ type OrganizationDialogKind =
   | 'archive'
   | 'convert'
   | 'create'
+  | 'create-github'
   | 'delete'
   | 'rename'
   | 'unlink';
@@ -354,11 +473,37 @@ function closeOrganizationDialog(): void {
   openOrganizationDialogKind.value = null;
   organizationDialogTargetId.value = null;
   organizationDialogError.value = '';
+  workspaceGitHubOrganizations.selectedOrganization.value = null;
 }
+
+// The composable clears its validation error on organization selection change;
+// keep the copied dialog error in sync so it never goes stale.
+watch(
+  () => workspaceGitHubOrganizations.selectedOrganization.value,
+  () => {
+    if (openOrganizationDialogKind.value === 'create-github') {
+      organizationDialogError.value = '';
+    }
+  },
+);
 
 function selectOrganization(id: string | null): void {
   selectedOrgId.value = id;
 }
+
+const createMenu = ref<InstanceType<typeof Menu>>();
+
+const createMenuItems = computed<MenuItem[]>(() => [
+  {
+    label: 'Manual organization',
+    command: () => openOrganizationDialog('create'),
+  },
+  {
+    label: 'GitHub organization',
+    command: () => openOrganizationDialog('create-github'),
+    disabled: !canAddGitHubOrganization.value,
+  },
+]);
 
 const manageMenu = ref<InstanceType<typeof Menu>>();
 
@@ -395,6 +540,37 @@ const manageMenuItems = computed<MenuItem[]>(() => {
       label: 'Unlink',
       command: () => openOrganizationDialog('unlink', organization.id),
     });
+  }
+
+  if (
+    organization.classification === 'allowed' &&
+    !organization.isArchived &&
+    organization.canonicalLogin
+  ) {
+    const canonicalLogin = organization.canonicalLogin.toLowerCase();
+    const installStatus = selectedOrgInstallStatus.value;
+
+    if (installStatus === 'needs-install') {
+      items.push({
+        label: 'Install App',
+        command: () =>
+          void workspaceGitHubInstallations.beginInstallation(canonicalLogin),
+      });
+    } else if (installStatus === 'suspended' || installStatus === 'unavailable') {
+      const installation = workspaceGitHubInstallations.items.value.find(
+        (item) => item.organizationLogin.toLowerCase() === canonicalLogin,
+      );
+
+      if (installation) {
+        items.push({
+          label: 'Reverify App',
+          command: () =>
+            void workspaceGitHubInstallations.reverifyInstallation(
+              installation.id,
+            ),
+        });
+      }
+    }
   }
 
   return items;
@@ -476,6 +652,82 @@ async function submitConvertOrganization(): Promise<void> {
   }
 }
 
+async function submitAddGitHubOrganization(login: string): Promise<void> {
+  workspaceGitHubOrganizations.selectedOrganization.value = login;
+  organizationDialogError.value = '';
+
+  await workspaceGitHubOrganizations.addOrganization();
+
+  // The composable clears its selection on success and keeps it, with either
+  // a validation message or a recovery checklist, when GitHub rejects the add.
+  const validationError =
+    workspaceGitHubOrganizations.organizationLoginError.value;
+  if (validationError) {
+    organizationDialogError.value = validationError;
+    return;
+  }
+
+  if (workspaceGitHubOrganizations.selectedOrganization.value === null) {
+    closeOrganizationDialog();
+    return;
+  }
+
+  if (!workspaceGitHubOrganizations.recoveryChecklist.value) {
+    organizationDialogError.value =
+      'Unable to add this organization. Check the connection error above and try again.';
+  }
+}
+
+async function retryAddGitHubOrganization(): Promise<void> {
+  const selected = workspaceGitHubOrganizations.selectedOrganization.value;
+  const login =
+    typeof selected === 'string' ? selected : (selected?.login ?? '');
+
+  if (!login) return;
+
+  await submitAddGitHubOrganization(login);
+}
+
+function beginSelectedOrganizationInstallation(): void {
+  const canonicalLogin = selectedOrganization.value?.canonicalLogin;
+  if (!canonicalLogin) return;
+
+  void workspaceGitHubInstallations.beginInstallation(canonicalLogin);
+}
+
+const handledInstallationCallback = shallowRef(false);
+
+watch(
+  canAccessProjects,
+  async (canAccess) => {
+    const callbackUrl = new URL(window.location.href);
+    const state = callbackUrl.searchParams.get('state');
+    const installationId = callbackUrl.searchParams.get('installation_id');
+    if (
+      handledInstallationCallback.value ||
+      !canAccess ||
+      !state ||
+      !installationId
+    ) {
+      return;
+    }
+
+    handledInstallationCallback.value = true;
+    try {
+      await workspaceGitHubInstallations.completeSetup(state, installationId);
+    } finally {
+      callbackUrl.searchParams.delete('state');
+      callbackUrl.searchParams.delete('installation_id');
+      window.history.replaceState(
+        {},
+        '',
+        `${callbackUrl.pathname}${callbackUrl.search}${callbackUrl.hash}`,
+      );
+    }
+  },
+  { immediate: true },
+);
+
 async function fetchAll(): Promise<void> {
   await loadProjectsData({
     errorAction: 'load-projects',
@@ -508,6 +760,7 @@ watch(
     dismissConfirmation?.();
     resetProjectsData();
     closeOrganizationDialog();
+    handledInstallationCallback.value = false;
     projectTableFilters.memberIds = [];
     setProjectTableExpandedRows({});
     projectBackfillDialog.value = null;
@@ -538,7 +791,7 @@ onScopeDispose(() => {
       :organizations="organizations"
       :selected-id="selectedOrgId"
       :ungrouped-count="ungroupedProjectCount"
-      @create="openOrganizationDialog('create')"
+      @create="createMenu?.toggle($event)"
       @retry="retryOrganizations"
       @select="selectOrganization"
     />
@@ -613,6 +866,12 @@ onScopeDispose(() => {
                 :pt="{ root: selectedPanelBadge.class }"
                 :value="selectedPanelBadge.label"
               />
+              <OrganizationInstallStatus
+                v-if="selectedOrgInstallStatus"
+                class="shrink-0"
+                :status="selectedOrgInstallStatus"
+                @install="beginSelectedOrganizationInstallation"
+              />
               <Button
                 v-if="selectedOrganization"
                 :aria-label="`Manage ${selectedOrganization.displayName}`"
@@ -651,6 +910,13 @@ onScopeDispose(() => {
     </div>
 
     <Menu
+      ref="createMenu"
+      aria-label="Create organization"
+      :model="createMenuItems"
+      popup
+    />
+
+    <Menu
       ref="manageMenu"
       aria-label="Organization actions"
       :model="manageMenuItems"
@@ -677,6 +943,23 @@ onScopeDispose(() => {
       :is-open="openOrganizationDialogKind === 'create'"
       @close="closeOrganizationDialog"
       @create="submitCreateOrganization"
+    />
+    <OrganizationAddGitHubDialog
+      :available-organizations="workspaceGitHubOrganizations.selectableOrganizations.value"
+      :available-organizations-empty-message="workspaceGitHubOrganizations.availableOrganizationsEmptyMessage.value"
+      :available-organizations-initial-loading="workspaceGitHubOrganizations.availableOrganizationsInitialLoading.value"
+      :available-organizations-loading="workspaceGitHubOrganizations.availableOrganizationsLoading.value"
+      :available-organizations-request-error="workspaceGitHubOrganizations.availableOrganizationsRequestError.value"
+      :busy="workspaceGitHubOrganizations.adding.value"
+      :can-add="canAddGitHubOrganization"
+      :error="organizationDialogError"
+      :gate-message="gitHubAddGateMessage"
+      :is-open="openOrganizationDialogKind === 'create-github'"
+      :recovery-checklist="workspaceGitHubOrganizations.recoveryChecklist.value"
+      @add="submitAddGitHubOrganization"
+      @close="closeOrganizationDialog"
+      @retry="retryAddGitHubOrganization"
+      @retry-available="workspaceGitHubOrganizations.retryAvailableOrganizations"
     />
     <OrganizationRenameDialog
       :busy="organizationMutating"
