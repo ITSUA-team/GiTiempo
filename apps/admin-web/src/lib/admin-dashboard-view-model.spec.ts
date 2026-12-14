@@ -19,7 +19,7 @@ const now = new Date('2026-05-13T12:00:00.000Z');
 
 function createMember(
   id: string,
-  displayName: string,
+  displayName: string | null,
   lastActiveAt: string | null,
 ): WorkspaceMemberResponse {
   return {
@@ -87,6 +87,10 @@ function createReportRow(
   name: string,
   lastStartedAt: string | null,
   totalSeconds = 7200,
+  options: {
+    project?: TimeReportRow['project'];
+    user?: TimeReportRow['user'];
+  } = {},
 ): TimeReportRow {
   return {
     billable: null,
@@ -96,10 +100,23 @@ function createReportRow(
     firstStartedAt: lastStartedAt,
     lastStartedAt,
     nonBillableSeconds: 0,
-    project: { id: projectId, name },
+    project: options.project === undefined ? { id: projectId, name } : options.project,
     task: null,
     totalSeconds,
-    user: null,
+    user: options.user === undefined ? null : options.user,
+  };
+}
+
+function createReportUser(
+  id: string,
+  email: string,
+  displayName: string | null,
+): NonNullable<TimeReportRow['user']> {
+  return {
+    avatarUrl: null,
+    displayName,
+    email,
+    id,
   };
 }
 
@@ -252,6 +269,157 @@ describe('admin dashboard view model', () => {
     );
 
     expect(rows.map((row) => row.type)).toEqual(['time', 'project']);
+  });
+
+  it('enriches project rows with project identity fields', () => {
+    const rows = deriveDashboardActivityRows(
+      {
+        projectSummary,
+        projects: [
+          createProject('project-1', 'Project Orion', '2026-05-13T09:00:00.000Z'),
+        ],
+        report: createReport([]),
+      },
+      now,
+    );
+
+    expect(rows.map((row) => row.type)).toEqual(['project']);
+    expect(rows[0]).toEqual(
+      expect.objectContaining({
+        projectId: 'project-1',
+        projectName: 'Project Orion',
+      }),
+    );
+    expect(rows[0]?.userDisplayName).toBeUndefined();
+    expect(rows[0]?.userEmail).toBeUndefined();
+    expect(rows[0]?.userId).toBeUndefined();
+  });
+
+  it('enriches member rows with user identity fields', () => {
+    const rows = deriveDashboardActivityRows(
+      {
+        invites: [],
+        members: [
+          createMember('alex', 'Alex Admin', '2026-05-13T11:58:00.000Z'),
+          createMember('nina', null, '2026-05-13T11:40:00.000Z'),
+        ],
+        projectSummary,
+        projects: [],
+        report: createReport([]),
+      },
+      now,
+    );
+
+    expect(rows.map((row) => row.type)).toEqual(['member', 'member']);
+    expect(rows[0]).toEqual(
+      expect.objectContaining({
+        userDisplayName: 'Alex Admin',
+        userEmail: 'alex@example.com',
+        userId: 'alex-user',
+      }),
+    );
+    expect(rows[1]).toEqual(
+      expect.objectContaining({
+        activity: 'nina@example.com was active in the workspace',
+      }),
+    );
+    expect(rows[1]?.userDisplayName).toBeUndefined();
+    expect(rows[1]?.userEmail).toBe('nina@example.com');
+    expect(rows[1]?.userId).toBe('nina-user');
+  });
+
+  it('enriches invite rows with user email only', () => {
+    const rows = deriveDashboardActivityRows(
+      {
+        invites: [createInvite('invite-1', '2026-05-13T10:00:00.000Z')],
+        members: [],
+        projectSummary,
+        projects: [],
+        report: createReport([]),
+      },
+      now,
+    );
+
+    expect(rows.map((row) => row.type)).toEqual(['invite']);
+    expect(rows[0]).toEqual(
+      expect.objectContaining({ userEmail: 'invite-1@example.com' }),
+    );
+    expect(rows[0]?.projectId).toBeUndefined();
+    expect(rows[0]?.projectName).toBeUndefined();
+    expect(rows[0]?.userDisplayName).toBeUndefined();
+    expect(rows[0]?.userId).toBeUndefined();
+  });
+
+  it('enriches time rows with project and user identity when the report provides them', () => {
+    const rows = deriveDashboardActivityRows(
+      {
+        projectSummary,
+        projects: [],
+        report: createReport([
+          createReportRow('project-1', 'Project Orion', '2026-05-13T11:42:00.000Z', 3600, {
+            user: createReportUser('user-1', 'alexey@example.com', 'Alexey T.'),
+          }),
+          createReportRow('project-1', 'Project Orion', '2026-05-13T10:42:00.000Z', 7200),
+          createReportRow('scope', 'Workspace', '2026-05-13T09:42:00.000Z', 5400, {
+            project: null,
+            user: createReportUser('user-1', 'alexey@example.com', 'Alexey T.'),
+          }),
+        ]),
+      },
+      now,
+    );
+
+    expect(rows.map((row) => row.type)).toEqual(['time', 'time', 'time']);
+    expect(rows[0]).toEqual(
+      expect.objectContaining({
+        projectId: 'project-1',
+        projectName: 'Project Orion',
+        userDisplayName: 'Alexey T.',
+        userEmail: 'alexey@example.com',
+        userId: 'user-1',
+      }),
+    );
+    expect(rows[1]).toEqual(
+      expect.objectContaining({
+        projectId: 'project-1',
+        projectName: 'Project Orion',
+      }),
+    );
+    expect(rows[1]?.userId).toBeUndefined();
+    expect(rows[1]?.userEmail).toBeUndefined();
+    expect(rows[1]?.userDisplayName).toBeUndefined();
+    expect(rows[2]).toEqual(
+      expect.objectContaining({
+        userDisplayName: 'Alexey T.',
+        userEmail: 'alexey@example.com',
+        userId: 'user-1',
+      }),
+    );
+    expect(rows[2]?.projectId).toBeUndefined();
+    expect(rows[2]?.projectName).toBeUndefined();
+  });
+
+  it('sorts activity rows newest first and honors the requested limit', () => {
+    const rows = deriveDashboardActivityRows(
+      {
+        invites: [],
+        members: [],
+        projectSummary,
+        projects: [
+          createProject('project-1', 'Project Orion', '2026-05-13T11:00:00.000Z'),
+          createProject('project-2', 'Billing API', '2026-05-13T10:00:00.000Z'),
+          createProject('project-3', 'Invoices', '2026-05-13T09:00:00.000Z'),
+        ],
+        report: createReport([]),
+      },
+      now,
+      2,
+    );
+
+    expect(rows.map((row) => row.id)).toEqual([
+      'project:project-1:updated',
+      'project:project-2:updated',
+    ]);
   });
 
   it('formats relative time labels compactly', () => {

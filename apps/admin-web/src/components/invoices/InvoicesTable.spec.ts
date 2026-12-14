@@ -4,12 +4,15 @@ import { mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { routeNames } from '@/constants/routes';
 import type { InvoiceListItem } from '@gitiempo/shared';
-import { MobileRecordCard } from '@gitiempo/web-shared';
+import {
+  DateRangePicker,
+  MobileRecordCard,
+  type DateRange,
+} from '@gitiempo/web-shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 import PrimeVue from 'primevue/config';
 import DataTable from 'primevue/datatable';
 import Skeleton from 'primevue/skeleton';
-import DatePicker from 'primevue/datepicker';
 import Checkbox from 'primevue/checkbox';
 import Select from 'primevue/select';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -404,9 +407,9 @@ describe('InvoicesTable', () => {
     expect(combobox.attributes('aria-labelledby')).toBe(label.attributes('id'));
   });
 
-  it('emits date range filter updates from the period picker only for complete ranges', async () => {
+  it('applies a selected range to the filter and clears it from the period picker', async () => {
     const wrapper = mountInvoicesTable();
-    const periodFilter = wrapper.getComponent(DatePicker);
+    const periodFilter = wrapper.getComponent(DateRangePicker);
 
     await periodFilter.vm.$emit('update:modelValue', [
       new Date('2026-04-01T00:00:00'),
@@ -415,14 +418,6 @@ describe('InvoicesTable', () => {
     expect(wrapper.emitted('update:filters')).toEqual([
       [{ dateFrom: '2026-04-01', dateTo: '2026-04-21' }],
     ]);
-
-    // Mid-selection never sends a filter update — the partial range stays
-    // local until the user completes or clears it.
-    await periodFilter.vm.$emit('update:modelValue', [
-      new Date('2026-04-01T00:00:00'),
-      null,
-    ]);
-    expect(wrapper.emitted('update:filters')).toHaveLength(1);
 
     await periodFilter.vm.$emit('update:modelValue', null);
     expect(wrapper.emitted('update:filters')?.at(-1)).toEqual([
@@ -430,44 +425,7 @@ describe('InvoicesTable', () => {
     ]);
   });
 
-  it('keeps the partial date selection in the picker without emitting a filter update', async () => {
-    const wrapper = mountInvoicesTable();
-    const periodFilter = wrapper.getComponent(DatePicker);
-
-    await periodFilter.vm.$emit('update:modelValue', [
-      new Date('2026-04-01T00:00:00'),
-      null,
-    ]);
-
-    expect(wrapper.emitted('update:filters')).toBeUndefined();
-
-    const modelValue = periodFilter.props(
-      'modelValue',
-    ) as Array<Date | null> | null;
-    expect(modelValue?.[0]).toEqual(new Date('2026-04-01T00:00:00'));
-    expect(modelValue?.[1]).toBeNull();
-  });
-
-  it('completes the range in two clicks without losing the first selected date', async () => {
-    const wrapper = mountInvoicesTable();
-    const periodFilter = wrapper.getComponent(DatePicker);
-
-    await periodFilter.vm.$emit('update:modelValue', [
-      new Date('2026-04-01T00:00:00'),
-      null,
-    ]);
-    expect(wrapper.emitted('update:filters')).toBeUndefined();
-
-    await periodFilter.vm.$emit('update:modelValue', [
-      new Date('2026-04-01T00:00:00'),
-      new Date('2026-04-21T00:00:00'),
-    ]);
-    expect(wrapper.emitted('update:filters')).toEqual([
-      [{ dateFrom: '2026-04-01', dateTo: '2026-04-21' }],
-    ]);
-  });
-
-  it('syncs the local picker state when the parent filter is reset externally', async () => {
+  it('syncs the picker when the parent filter is reset externally', async () => {
     const wrapper = mountInvoicesTable({
       filters: {
         dateFrom: '2026-04-01',
@@ -478,9 +436,9 @@ describe('InvoicesTable', () => {
       },
     });
 
-    let modelValue = wrapper
-      .getComponent(DatePicker)
-      .props('modelValue') as Array<Date | null> | null;
+    let modelValue = wrapper.getComponent(DateRangePicker).props(
+      'modelValue',
+    ) as DateRange | null;
     expect(modelValue?.[0]).toEqual(new Date('2026-04-01T00:00:00'));
     expect(modelValue?.[1]).toEqual(new Date('2026-04-21T00:00:00'));
 
@@ -488,9 +446,9 @@ describe('InvoicesTable', () => {
       filters: { ...defaultFilters },
     });
 
-    modelValue = wrapper
-      .getComponent(DatePicker)
-      .props('modelValue') as Array<Date | null> | null;
+    modelValue = wrapper.getComponent(DateRangePicker).props(
+      'modelValue',
+    ) as DateRange | null;
     expect(modelValue).toBeNull();
   });
 
@@ -581,8 +539,8 @@ describe('InvoicesTable', () => {
     expect(getFilterSelect(wrapper, 'value').props('modelValue')).toBe('sent');
 
     const range = wrapper
-      .getComponent(DatePicker)
-      .props('modelValue') as Date[];
+      .getComponent(DateRangePicker)
+      .props('modelValue') as DateRange;
     expect(range[0]).toEqual(new Date('2026-02-01T00:00:00'));
     expect(range[1]).toEqual(new Date('2026-02-28T00:00:00'));
   });
