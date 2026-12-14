@@ -38936,7 +38936,7 @@
                           "type": "frame",
                           "id": "rXn8j",
                           "name": "savedReportsBar",
-                          "context": "Replace the saved reports bar above the summary cards. Expose management controls for the selected saved report. The grouping builder remains with the results table.",
+                          "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                           "width": "fill_container",
                           "height": 56,
                           "stroke": "$color-divider",
@@ -38951,7 +38951,8 @@
                             {
                               "type": "frame",
                               "id": "L2EXWp",
-                              "name": "Tags and add control",
+                              "name": "Saved reports switcher",
+                              "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                               "width": "fill_container",
                               "height": 32,
                               "gap": 8,
@@ -38959,21 +38960,28 @@
                               "children": [
                                 {
                                   "type": "frame",
-                                  "id": "D9prr",
-                                  "name": "Saved reports",
-                                  "width": 102,
+                                  "id": "X8Mfy",
+                                  "name": "New report",
+                                  "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                                  "width": 32,
                                   "height": 32,
+                                  "stroke": "$color-divider",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-surface",
+                                  "cornerRadius": 16,
+                                  "justifyContent": "center",
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "kS0eJ",
-                                      "name": "Saved reports",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "600",
-                                      "content": "Saved reports"
+                                      "type": "icon",
+                                      "id": "PVB6D",
+                                      "name": "plus",
+                                      "width": 14,
+                                      "height": 14,
+                                      "library": "lucide",
+                                      "icon": "plus",
+                                      "fill": "$color-text-dark"
                                     }
                                   ]
                                 },
@@ -38981,7 +38989,7 @@
                                   "type": "frame",
                                   "id": "NF8XL",
                                   "name": "Scrollable tags",
-                                  "context": "Single horizontal scroll region when tags overflow. Scroll the active tag into view after selection. Keep the add and action controls outside this region.",
+                                  "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                                   "width": "fill_container",
                                   "height": 32,
                                   "gap": 8,
@@ -39093,240 +39101,6 @@
                                           "content": "Client hours"
                                         }
                                       ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "X8Mfy",
-                                  "name": "New report",
-                                  "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                                  "width": 113,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 16,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "PVB6D",
-                                      "name": "plus",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "plus",
-                                      "fill": "$color-text-dark"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "K1Whs",
-                                      "name": "New report",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "New report"
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "W7sgS",
-                              "name": "Selected item actions",
-                              "context": "Right-aligned actions.",
-                              "width": 371,
-                              "height": 32,
-                              "gap": 4,
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "ubrkS",
-                                  "name": "Rename",
-                                  "context": "Rename the selected saved report.",
-                                  "width": 85,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "p8rde",
-                                      "name": "pencil",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "pencil",
-                                      "fill": "$color-text-dark"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "IGRCB",
-                                      "name": "Rename",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "Rename"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "lGTZq",
-                                  "name": "Delete",
-                                  "context": "Open confirmation for deleting the selected saved report.",
-                                  "width": 78,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "iBX9B",
-                                      "name": "trash-2",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "trash-2",
-                                      "fill": "$color-destructive"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "ppLiE",
-                                      "name": "Delete",
-                                      "fill": "$color-destructive",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "Delete"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "RiY1S",
-                                  "name": "Save",
-                                  "context": "Overwrite the selected saved report with its unsaved changes. Disabled when the saved report is clean.",
-                                  "width": 70,
-                                  "height": 32,
-                                  "stroke": "$color-brand",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-brand",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "ZJP7b",
-                                      "name": "save",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "save",
-                                      "fill": "#FFFFFF"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "f5BRg",
-                                      "name": "Save",
-                                      "fill": "#FFFFFF",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "600",
-                                      "content": "Save"
-                                    },
-                                    {
-                                      "type": "ellipse",
-                                      "id": "EbDsz",
-                                      "x": 60,
-                                      "y": 3,
-                                      "name": "Unsaved changes",
-                                      "context": "Signals changes to the active saved report.",
-                                      "layoutPosition": "absolute",
-                                      "width": 6,
-                                      "height": 6,
-                                      "fill": "#FBBF24"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "hA26D",
-                                  "name": "Save as new…",
-                                  "context": "Save the current report as a named preset.",
-                                  "width": 126,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "g6vb0",
-                                      "name": "bookmark-plus",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "bookmark-plus",
-                                      "fill": "$color-text-dark"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "LMZMd",
-                                      "name": "Save as new…",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "Save as new…"
                                     }
                                   ]
                                 }
@@ -39585,19 +39359,101 @@
                                     {
                                       "type": "frame",
                                       "id": "LW1Dt",
-                                      "name": "titleGroup",
-                                      "gap": 12,
+                                      "name": "Report title and actions",
+                                      "context": "Show the selected report name beside its Save and actions menu. Keep search, date range and Export in the other header group.",
+                                      "gap": 8,
                                       "alignItems": "center",
                                       "children": [
                                         {
                                           "type": "text",
                                           "id": "y8CIVk",
-                                          "name": "title",
+                                          "name": "Report title",
                                           "fill": "$color-text-dark",
                                           "fontFamily": "Inter",
-                                          "fontSize": 18,
+                                          "fontSize": 16,
                                           "fontWeight": "600",
-                                          "content": "Results"
+                                          "content": "Monthly billing"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "RiY1S",
+                                          "name": "Save",
+                                          "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                                          "width": 70,
+                                          "height": 32,
+                                          "stroke": "$color-brand",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-brand",
+                                          "cornerRadius": 6,
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "ZJP7b",
+                                              "name": "save",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "save",
+                                              "fill": "#FFFFFF"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "f5BRg",
+                                              "name": "Save",
+                                              "fill": "#FFFFFF",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "600",
+                                              "content": "Save"
+                                            },
+                                            {
+                                              "type": "ellipse",
+                                              "id": "EbDsz",
+                                              "x": 60,
+                                              "y": 3,
+                                              "name": "Unsaved changes",
+                                              "context": "Signals changes to the active saved report.",
+                                              "layoutPosition": "absolute",
+                                              "width": 6,
+                                              "height": 6,
+                                              "fill": "#FBBF24"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "EPuna",
+                                          "name": "Report actions",
+                                          "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                                          "width": 32,
+                                          "height": 32,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "V050qE",
+                                              "name": "Report actions icon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "ellipsis",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
                                         }
                                       ]
                                     },
@@ -42139,7 +41995,7 @@
                   "type": "frame",
                   "id": "qZGZy",
                   "name": "saved reports bar",
-                  "context": "Replace the saved reports bar above the summary cards. Expose management controls for the selected saved report. The grouping builder remains with the results table.",
+                  "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                   "width": "fill_container",
                   "height": 56,
                   "stroke": "$color-divider",
@@ -42154,7 +42010,8 @@
                     {
                       "type": "frame",
                       "id": "zRkhU",
-                      "name": "Tags and add control",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
                       "height": 32,
                       "gap": 8,
@@ -42162,9 +42019,36 @@
                       "children": [
                         {
                           "type": "frame",
+                          "id": "cG5fX",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Z65Cv",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
                           "id": "phoVJ",
                           "name": "Scrollable tags",
-                          "context": "Single horizontal scroll region when tags overflow. Scroll the active tag into view after selection. Keep the add and action controls outside this region.",
+                          "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                           "width": "fill_container",
                           "height": 32,
                           "gap": 8,
@@ -42276,190 +42160,6 @@
                                   "content": "Client hours"
                                 }
                               ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "cG5fX",
-                          "name": "New report",
-                          "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 16,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "Z65Cv",
-                              "name": "plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "plus",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "CwxwB",
-                      "name": "Selected item actions",
-                      "context": "Right-aligned actions.",
-                      "width": 140,
-                      "height": 32,
-                      "gap": 4,
-                      "alignItems": "center",
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "HvtF6",
-                          "name": "Rename",
-                          "context": "Rename the selected saved report.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "DP5dN",
-                              "name": "pencil",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "pencil",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "fvU2J",
-                          "name": "Delete",
-                          "context": "Open confirmation for deleting the selected saved report.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "yZUe1",
-                              "name": "trash-2",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "trash-2",
-                              "fill": "$color-destructive"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "WTbro",
-                          "name": "Save",
-                          "context": "Overwrite the selected saved report with its unsaved changes. Disabled when the saved report is clean.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-brand",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-brand",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "ARnER",
-                              "name": "save",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "save",
-                              "fill": "#FFFFFF"
-                            },
-                            {
-                              "type": "ellipse",
-                              "id": "ADx1n",
-                              "x": 22,
-                              "y": 3,
-                              "name": "Unsaved changes",
-                              "context": "Signals changes to the active saved report.",
-                              "layoutPosition": "absolute",
-                              "width": 6,
-                              "height": 6,
-                              "fill": "#FBBF24"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "bEaSW",
-                          "name": "Save as new…",
-                          "context": "Save the current report as a named preset.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "HyV66",
-                              "name": "bookmark-plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "bookmark-plus",
-                              "fill": "$color-text-dark"
                             }
                           ]
                         }
@@ -42650,14 +42350,109 @@
                       "padding": 16,
                       "children": [
                         {
-                          "type": "text",
-                          "id": "lO3ML",
-                          "name": "results title",
-                          "fill": "$color-text-dark",
-                          "fontFamily": "$font-sans",
-                          "fontSize": 16,
-                          "fontWeight": "600",
-                          "content": "Results"
+                          "type": "frame",
+                          "id": "GSAJe",
+                          "name": "Report title and actions",
+                          "context": "Show the selected report name. Truncate long names before the fixed action controls.",
+                          "width": "fill_container",
+                          "height": 32,
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "lO3ML",
+                              "name": "Report title",
+                              "width": "fill_container",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 16,
+                              "fontWeight": "600",
+                              "content": "Monthly billing",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "WTbro",
+                              "name": "Save",
+                              "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                              "width": 70,
+                              "height": 32,
+                              "stroke": "$color-brand",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-brand",
+                              "cornerRadius": 6,
+                              "gap": 6,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "ARnER",
+                                  "name": "save",
+                                  "width": 14,
+                                  "height": 14,
+                                  "library": "lucide",
+                                  "icon": "save",
+                                  "fill": "#FFFFFF"
+                                },
+                                {
+                                  "type": "ellipse",
+                                  "id": "ADx1n",
+                                  "x": 60,
+                                  "y": 3,
+                                  "name": "Unsaved changes",
+                                  "context": "Signals changes to the active saved report.",
+                                  "layoutPosition": "absolute",
+                                  "width": 6,
+                                  "height": 6,
+                                  "fill": "#FBBF24"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "jCaNh",
+                                  "name": "Save label",
+                                  "fill": "#FFFFFF",
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "Save"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "KD7FS",
+                              "name": "Report actions",
+                              "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                              "width": 32,
+                              "height": 32,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-sm",
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "y0VoW",
+                                  "name": "Report actions icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "ellipsis",
+                                  "fill": "$color-text-muted"
+                                }
+                              ]
+                            }
+                          ]
                         },
                         {
                           "type": "frame",
@@ -43249,7 +43044,7 @@
                   "type": "frame",
                   "id": "cQWId",
                   "name": "saved reports bar",
-                  "context": "Replace the saved reports bar above the summary cards. Expose management controls for the selected saved report. The grouping builder remains with the results table.",
+                  "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                   "width": "fill_container",
                   "height": 56,
                   "stroke": "$color-divider",
@@ -43264,7 +43059,8 @@
                     {
                       "type": "frame",
                       "id": "WB6CE",
-                      "name": "Tags and add control",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
                       "height": 32,
                       "gap": 8,
@@ -43272,9 +43068,36 @@
                       "children": [
                         {
                           "type": "frame",
+                          "id": "zDxw9",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "SFxUK",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
                           "id": "k3G7w",
                           "name": "Scrollable tags",
-                          "context": "Single horizontal scroll region when tags overflow. Scroll the active tag into view after selection. Keep the add and action controls outside this region.",
+                          "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                           "width": "fill_container",
                           "height": 32,
                           "gap": 8,
@@ -43386,190 +43209,6 @@
                                   "content": "Client hours"
                                 }
                               ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "zDxw9",
-                          "name": "New report",
-                          "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 16,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "SFxUK",
-                              "name": "plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "plus",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "F7Nhx",
-                      "name": "Selected item actions",
-                      "context": "Right-aligned actions.",
-                      "width": 140,
-                      "height": 32,
-                      "gap": 4,
-                      "alignItems": "center",
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "VOkfb",
-                          "name": "Rename",
-                          "context": "Rename the selected saved report.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "A73WBf",
-                              "name": "pencil",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "pencil",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "Vcmlh",
-                          "name": "Delete",
-                          "context": "Open confirmation for deleting the selected saved report.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "zqr7E",
-                              "name": "trash-2",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "trash-2",
-                              "fill": "$color-destructive"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "JSJe4",
-                          "name": "Save",
-                          "context": "Overwrite the selected saved report with its unsaved changes. Disabled when the saved report is clean.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-brand",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-brand",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "INAmn",
-                              "name": "save",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "save",
-                              "fill": "#FFFFFF"
-                            },
-                            {
-                              "type": "ellipse",
-                              "id": "D6sVY",
-                              "x": 22,
-                              "y": 3,
-                              "name": "Unsaved changes",
-                              "context": "Signals changes to the active saved report.",
-                              "layoutPosition": "absolute",
-                              "width": 6,
-                              "height": 6,
-                              "fill": "#FBBF24"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "i94WR",
-                          "name": "Save as new…",
-                          "context": "Save the current report as a named preset.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "woX6M",
-                              "name": "bookmark-plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "bookmark-plus",
-                              "fill": "$color-text-dark"
                             }
                           ]
                         }
@@ -43760,14 +43399,109 @@
                       "padding": 16,
                       "children": [
                         {
-                          "type": "text",
-                          "id": "oOww3",
-                          "name": "results title",
-                          "fill": "$color-text-dark",
-                          "fontFamily": "$font-sans",
-                          "fontSize": 16,
-                          "fontWeight": "600",
-                          "content": "Results"
+                          "type": "frame",
+                          "id": "W3dwe0",
+                          "name": "Report title and actions",
+                          "context": "Show the selected report name. Truncate long names before the fixed action controls.",
+                          "width": "fill_container",
+                          "height": 32,
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "oOww3",
+                              "name": "Report title",
+                              "width": "fill_container",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 16,
+                              "fontWeight": "600",
+                              "content": "Monthly billing",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "JSJe4",
+                              "name": "Save",
+                              "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                              "width": 70,
+                              "height": 32,
+                              "stroke": "$color-brand",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-brand",
+                              "cornerRadius": 6,
+                              "gap": 6,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "INAmn",
+                                  "name": "save",
+                                  "width": 14,
+                                  "height": 14,
+                                  "library": "lucide",
+                                  "icon": "save",
+                                  "fill": "#FFFFFF"
+                                },
+                                {
+                                  "type": "ellipse",
+                                  "id": "D6sVY",
+                                  "x": 60,
+                                  "y": 3,
+                                  "name": "Unsaved changes",
+                                  "context": "Signals changes to the active saved report.",
+                                  "layoutPosition": "absolute",
+                                  "width": 6,
+                                  "height": 6,
+                                  "fill": "#FBBF24"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "apB81",
+                                  "name": "Save label",
+                                  "fill": "#FFFFFF",
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "Save"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "OLyel",
+                              "name": "Report actions",
+                              "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                              "width": 32,
+                              "height": 32,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-sm",
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "q9650",
+                                  "name": "Report actions icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "ellipsis",
+                                  "fill": "$color-text-muted"
+                                }
+                              ]
+                            }
+                          ]
                         },
                         {
                           "type": "frame",
@@ -44246,6 +43980,7 @@
                       "type": "frame",
                       "id": "Lxlan",
                       "name": "save sheet",
+                      "context": "Opened by Save as new from the report heading menu. Name the new preset and confirm Save report.",
                       "width": "fill_container",
                       "fill": "$color-surface",
                       "cornerRadius": 16,
@@ -44292,7 +44027,7 @@
                               "fontFamily": "$font-sans",
                               "fontSize": 18,
                               "fontWeight": "600",
-                              "content": "Save report"
+                              "content": "Save as new report"
                             },
                             {
                               "type": "icon",
@@ -44303,146 +44038,6 @@
                               "library": "lucide",
                               "icon": "x",
                               "fill": "$color-text-muted"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "w6wurP",
-                          "name": "save options",
-                          "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 10,
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "LBuSz",
-                              "name": "option Update “Monthly billing”",
-                              "width": "fill_container",
-                              "stroke": "$color-divider",
-                              "strokeWidth": 1,
-                              "fill": "$color-surface",
-                              "cornerRadius": "$radius-md",
-                              "gap": 10,
-                              "padding": 12,
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "STM2r",
-                                  "name": "radio",
-                                  "width": 18,
-                                  "height": 18,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1.5,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 9,
-                                  "justifyContent": "center",
-                                  "alignItems": "center"
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "UvUov",
-                                  "name": "option text",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "gap": 2,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "wH3pl",
-                                      "name": "option title",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "$font-sans",
-                                      "fontSize": 14,
-                                      "fontWeight": "600",
-                                      "content": "Update “Monthly billing”"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "a1NLXh",
-                                      "name": "option sub",
-                                      "width": "fill_container",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "$font-sans",
-                                      "fontSize": 12,
-                                      "fontWeight": "normal",
-                                      "content": "Overwrites its date range, grouping, and filters",
-                                      "textGrowth": "fixed-width"
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "AUUaT",
-                              "name": "option Save as new report",
-                              "width": "fill_container",
-                              "stroke": "$color-brand",
-                              "strokeWidth": 1.5,
-                              "fill": "$color-accent-tint",
-                              "cornerRadius": "$radius-md",
-                              "gap": 10,
-                              "padding": 12,
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "bPd2p",
-                                  "name": "radio",
-                                  "width": 18,
-                                  "height": 18,
-                                  "stroke": "$color-brand",
-                                  "strokeWidth": 1.5,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 9,
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "ellipse",
-                                      "id": "K5jMJH",
-                                      "name": "radio dot",
-                                      "width": 8,
-                                      "height": 8,
-                                      "fill": "$color-brand"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "Sv6GA",
-                                  "name": "option text",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "gap": 2,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "u92my",
-                                      "name": "option title",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "$font-sans",
-                                      "fontSize": 14,
-                                      "fontWeight": "600",
-                                      "content": "Save as new report"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "clhKD",
-                                      "name": "option sub",
-                                      "width": "fill_container",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "$font-sans",
-                                      "fontSize": 12,
-                                      "fontWeight": "normal",
-                                      "content": "Keeps “Monthly billing” unchanged",
-                                      "textGrowth": "fixed-width"
-                                    }
-                                  ]
-                                }
-                              ]
                             }
                           ]
                         },
@@ -44883,7 +44478,7 @@
                   "type": "frame",
                   "id": "SzoYP",
                   "name": "saved reports bar",
-                  "context": "Replace the saved reports bar above the summary cards. Expose management controls for the selected saved report. The grouping builder remains with the results table.",
+                  "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                   "width": "fill_container",
                   "height": 56,
                   "stroke": "$color-divider",
@@ -44898,7 +44493,8 @@
                     {
                       "type": "frame",
                       "id": "i6umT",
-                      "name": "Tags and add control",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
                       "height": 32,
                       "gap": 8,
@@ -44906,9 +44502,36 @@
                       "children": [
                         {
                           "type": "frame",
+                          "id": "qqE5t",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "lITLw",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
                           "id": "Q03FV",
                           "name": "Scrollable tags",
-                          "context": "Single horizontal scroll region when tags overflow. Scroll the active tag into view after selection. Keep the add and action controls outside this region.",
+                          "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                           "width": "fill_container",
                           "height": 32,
                           "gap": 8,
@@ -45020,190 +44643,6 @@
                                   "content": "Client hours"
                                 }
                               ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "qqE5t",
-                          "name": "New report",
-                          "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 16,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "lITLw",
-                              "name": "plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "plus",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "WpozK",
-                      "name": "Selected item actions",
-                      "context": "Right-aligned actions.",
-                      "width": 140,
-                      "height": 32,
-                      "gap": 4,
-                      "alignItems": "center",
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "H8qq9R",
-                          "name": "Rename",
-                          "context": "Rename the selected saved report.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "kc7gl",
-                              "name": "pencil",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "pencil",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "KEisj",
-                          "name": "Delete",
-                          "context": "Open confirmation for deleting the selected saved report.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "rNaPo",
-                              "name": "trash-2",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "trash-2",
-                              "fill": "$color-destructive"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "JbCYl",
-                          "name": "Save",
-                          "context": "Overwrite the selected saved report with its unsaved changes. Disabled when the saved report is clean.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-brand",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-brand",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "NxsIG",
-                              "name": "save",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "save",
-                              "fill": "#FFFFFF"
-                            },
-                            {
-                              "type": "ellipse",
-                              "id": "z64s8",
-                              "x": 22,
-                              "y": 3,
-                              "name": "Unsaved changes",
-                              "context": "Signals changes to the active saved report.",
-                              "layoutPosition": "absolute",
-                              "width": 6,
-                              "height": 6,
-                              "fill": "#FBBF24"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "dCZAA",
-                          "name": "Save as new…",
-                          "context": "Save the current report as a named preset.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "sS9Ng",
-                              "name": "bookmark-plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "bookmark-plus",
-                              "fill": "$color-text-dark"
                             }
                           ]
                         }
@@ -45394,14 +44833,109 @@
                       "padding": 16,
                       "children": [
                         {
-                          "type": "text",
-                          "id": "NnzpZ",
-                          "name": "results title",
-                          "fill": "$color-text-dark",
-                          "fontFamily": "$font-sans",
-                          "fontSize": 16,
-                          "fontWeight": "600",
-                          "content": "Results"
+                          "type": "frame",
+                          "id": "hi6Vu",
+                          "name": "Report title and actions",
+                          "context": "Show the selected report name. Truncate long names before the fixed action controls.",
+                          "width": "fill_container",
+                          "height": 32,
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "NnzpZ",
+                              "name": "Report title",
+                              "width": "fill_container",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 16,
+                              "fontWeight": "600",
+                              "content": "Monthly billing",
+                              "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "JbCYl",
+                              "name": "Save",
+                              "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                              "width": 70,
+                              "height": 32,
+                              "stroke": "$color-brand",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-brand",
+                              "cornerRadius": 6,
+                              "gap": 6,
+                              "padding": [
+                                0,
+                                10
+                              ],
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "NxsIG",
+                                  "name": "save",
+                                  "width": 14,
+                                  "height": 14,
+                                  "library": "lucide",
+                                  "icon": "save",
+                                  "fill": "#FFFFFF"
+                                },
+                                {
+                                  "type": "ellipse",
+                                  "id": "z64s8",
+                                  "x": 60,
+                                  "y": 3,
+                                  "name": "Unsaved changes",
+                                  "context": "Signals changes to the active saved report.",
+                                  "layoutPosition": "absolute",
+                                  "width": 6,
+                                  "height": 6,
+                                  "fill": "#FBBF24"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "FUgPp",
+                                  "name": "Save label",
+                                  "fill": "#FFFFFF",
+                                  "fontFamily": "$font-sans",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "Save"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "SdP7Z",
+                              "name": "Report actions",
+                              "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                              "width": 32,
+                              "height": 32,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-sm",
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "p7LkR",
+                                  "name": "Report actions icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "ellipsis",
+                                  "fill": "$color-text-muted"
+                                }
+                              ]
+                            }
+                          ]
                         },
                         {
                           "type": "frame",
@@ -45919,6 +45453,33 @@
                           "alignItems": "center",
                           "children": [
                             {
+                              "type": "frame",
+                              "id": "XdWtW",
+                              "name": "New report",
+                              "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                              "width": 32,
+                              "height": 32,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": 16,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "YquUt",
+                                  "name": "plus icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "plus",
+                                  "fill": "$color-brand"
+                                }
+                              ]
+                            },
+                            {
                               "type": "text",
                               "id": "ug41Y",
                               "name": "sheet title",
@@ -46085,16 +45646,6 @@
                                       ]
                                     }
                                   ]
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "IoYo9",
-                                  "name": "more icon",
-                                  "width": 18,
-                                  "height": 18,
-                                  "library": "lucide",
-                                  "icon": "ellipsis-vertical",
-                                  "fill": "$color-text-muted"
                                 }
                               ]
                             },
@@ -46160,61 +45711,8 @@
                                       ]
                                     }
                                   ]
-                                },
-                                {
-                                  "type": "icon",
-                                  "id": "x9DKXB",
-                                  "name": "more icon",
-                                  "width": 18,
-                                  "height": 18,
-                                  "library": "lucide",
-                                  "icon": "ellipsis-vertical",
-                                  "fill": "$color-text-muted"
                                 }
                               ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "rectangle",
-                          "id": "u15CNL",
-                          "name": "sheet divider",
-                          "width": "fill_container",
-                          "height": 1,
-                          "fill": "$color-divider"
-                        },
-                        {
-                          "type": "frame",
-                          "id": "XdWtW",
-                          "name": "new report row",
-                          "width": "fill_container",
-                          "height": 48,
-                          "gap": 10,
-                          "padding": [
-                            0,
-                            12
-                          ],
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "YquUt",
-                              "name": "plus icon",
-                              "width": 16,
-                              "height": 16,
-                              "library": "lucide",
-                              "icon": "plus",
-                              "fill": "$color-brand"
-                            },
-                            {
-                              "type": "text",
-                              "id": "sjQhK",
-                              "name": "new report label",
-                              "fill": "$color-brand",
-                              "fontFamily": "$font-sans",
-                              "fontSize": 14,
-                              "fontWeight": "600",
-                              "content": "New report"
                             }
                           ]
                         },
@@ -46237,7 +45735,7 @@
                               "fontFamily": "$font-sans",
                               "fontSize": 12,
                               "fontWeight": "normal",
-                              "content": "Tap a report to apply it · ⋯ to rename or delete",
+                              "content": "Tap a report to apply it.",
                               "textGrowth": "fixed-width"
                             }
                           ]
@@ -50235,7 +49733,7 @@
                           "type": "frame",
                           "id": "G6SKu4",
                           "name": "savedReportsBar",
-                          "context": "Replace the saved reports bar above the summary cards. Expose management controls for the selected saved report. The grouping builder remains with the results table.",
+                          "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                           "width": "fill_container",
                           "height": 56,
                           "stroke": "$color-divider",
@@ -50250,7 +49748,8 @@
                             {
                               "type": "frame",
                               "id": "Nj1mg",
-                              "name": "Tags and add control",
+                              "name": "Saved reports switcher",
+                              "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                               "width": "fill_container",
                               "height": 32,
                               "gap": 8,
@@ -50258,21 +49757,28 @@
                               "children": [
                                 {
                                   "type": "frame",
-                                  "id": "iyzrr",
-                                  "name": "Saved reports",
-                                  "width": 102,
+                                  "id": "R1h5vD",
+                                  "name": "New report",
+                                  "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                                  "width": 32,
                                   "height": 32,
+                                  "stroke": "$color-divider",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-surface",
+                                  "cornerRadius": 16,
+                                  "justifyContent": "center",
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "mbMPj",
-                                      "name": "Saved reports",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "600",
-                                      "content": "Saved reports"
+                                      "type": "icon",
+                                      "id": "rpO7J",
+                                      "name": "plus",
+                                      "width": 14,
+                                      "height": 14,
+                                      "library": "lucide",
+                                      "icon": "plus",
+                                      "fill": "$color-text-dark"
                                     }
                                   ]
                                 },
@@ -50280,7 +49786,7 @@
                                   "type": "frame",
                                   "id": "XT2SD",
                                   "name": "Scrollable tags",
-                                  "context": "Single horizontal scroll region when tags overflow. Scroll the active tag into view after selection. Keep the add and action controls outside this region.",
+                                  "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                                   "width": "fill_container",
                                   "height": 32,
                                   "gap": 8,
@@ -50392,240 +49898,6 @@
                                           "content": "Client hours"
                                         }
                                       ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "R1h5vD",
-                                  "name": "New report",
-                                  "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                                  "width": 113,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 16,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "rpO7J",
-                                      "name": "plus",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "plus",
-                                      "fill": "$color-text-dark"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "Pz9PD",
-                                      "name": "New report",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "New report"
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "wv8vG",
-                              "name": "Selected item actions",
-                              "context": "Right-aligned actions.",
-                              "width": 371,
-                              "height": 32,
-                              "gap": 4,
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "GreFe",
-                                  "name": "Rename",
-                                  "context": "Rename the selected saved report.",
-                                  "width": 85,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "caQEI",
-                                      "name": "pencil",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "pencil",
-                                      "fill": "$color-text-dark"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "Vjwxu",
-                                      "name": "Rename",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "Rename"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "Y6QdV",
-                                  "name": "Delete",
-                                  "context": "Open confirmation for deleting the selected saved report.",
-                                  "width": 78,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "njNrD",
-                                      "name": "trash-2",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "trash-2",
-                                      "fill": "$color-destructive"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "z4Fr0k",
-                                      "name": "Delete",
-                                      "fill": "$color-destructive",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "Delete"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "mQSCo",
-                                  "name": "Save",
-                                  "context": "Overwrite the selected saved report with its unsaved changes. Disabled when the saved report is clean.",
-                                  "width": 70,
-                                  "height": 32,
-                                  "stroke": "$color-brand",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-brand",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "m2j17",
-                                      "name": "save",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "save",
-                                      "fill": "#FFFFFF"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "bm9ln",
-                                      "name": "Save",
-                                      "fill": "#FFFFFF",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "600",
-                                      "content": "Save"
-                                    },
-                                    {
-                                      "type": "ellipse",
-                                      "id": "v10FUq",
-                                      "x": 60,
-                                      "y": 3,
-                                      "name": "Unsaved changes",
-                                      "context": "Signals changes to the active saved report.",
-                                      "layoutPosition": "absolute",
-                                      "width": 6,
-                                      "height": 6,
-                                      "fill": "#FBBF24"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "Y6LdNL",
-                                  "name": "Save as new…",
-                                  "context": "Save the current report as a named preset.",
-                                  "width": 126,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "$color-surface",
-                                  "cornerRadius": 6,
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "icon",
-                                      "id": "Z5QiI",
-                                      "name": "bookmark-plus",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "bookmark-plus",
-                                      "fill": "$color-text-dark"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "CrpDQ",
-                                      "name": "Save as new…",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "500",
-                                      "content": "Save as new…"
                                     }
                                   ]
                                 }
@@ -50884,19 +50156,101 @@
                                     {
                                       "type": "frame",
                                       "id": "y8aRy",
-                                      "name": "titleGroup",
-                                      "gap": 12,
+                                      "name": "Report title and actions",
+                                      "context": "Show the selected report name beside its Save and actions menu. Keep search, date range and Export in the other header group.",
+                                      "gap": 8,
                                       "alignItems": "center",
                                       "children": [
                                         {
                                           "type": "text",
                                           "id": "ho7A9",
-                                          "name": "title",
+                                          "name": "Report title",
                                           "fill": "$color-text-dark",
                                           "fontFamily": "Inter",
-                                          "fontSize": 18,
+                                          "fontSize": 16,
                                           "fontWeight": "600",
-                                          "content": "Results"
+                                          "content": "Monthly billing"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "mQSCo",
+                                          "name": "Save",
+                                          "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                                          "width": 70,
+                                          "height": 32,
+                                          "stroke": "$color-brand",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-brand",
+                                          "cornerRadius": 6,
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "m2j17",
+                                              "name": "save",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "save",
+                                              "fill": "#FFFFFF"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "bm9ln",
+                                              "name": "Save",
+                                              "fill": "#FFFFFF",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "600",
+                                              "content": "Save"
+                                            },
+                                            {
+                                              "type": "ellipse",
+                                              "id": "v10FUq",
+                                              "x": 60,
+                                              "y": 3,
+                                              "name": "Unsaved changes",
+                                              "context": "Signals changes to the active saved report.",
+                                              "layoutPosition": "absolute",
+                                              "width": 6,
+                                              "height": 6,
+                                              "fill": "#FBBF24"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "dDBgd",
+                                          "name": "Report actions",
+                                          "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                                          "width": 32,
+                                          "height": 32,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "J1Av1",
+                                              "name": "Report actions icon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "ellipsis",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
                                         }
                                       ]
                                     },
@@ -54987,7 +54341,7 @@
               "name": "mobileSavedReportsNote",
               "width": 360,
               "height": 130,
-              "content": "Mobile saved reports: chips mirror the desktop saved bar (Admin Reports V2). 'Save as…' / Save open the save sheet (update vs save-as-new). Saved reports sheet: tap applies, ⋯ = rename/delete. Same data contract as desktop — no new filter semantics."
+              "content": "Mobile report controls: the leading plus icon creates a new report and stays visible before the scrolling saved tags. The results header shows the report name, Save and the adjacent actions menu."
             },
             {
               "type": "frame",
@@ -56320,7 +55674,7 @@
               "id": "l7mtu",
               "x": 1404,
               "y": 2439,
-              "name": "Saved Bar Mobile Redesign",
+              "name": "Reports · Mobile save states",
               "width": 390,
               "fill": "$color-app-bg",
               "layout": "vertical",
@@ -56344,7 +55698,7 @@
                       "fontFamily": "$font-sans",
                       "fontSize": 18,
                       "fontWeight": "700",
-                      "content": "Saved reports bar — mobile"
+                      "content": "Saved reports and results — mobile"
                     },
                     {
                       "type": "text",
@@ -56355,7 +55709,7 @@
                       "fontFamily": "$font-sans",
                       "fontSize": 13,
                       "fontWeight": "normal",
-                      "content": "Active-first switcher · unified ⋯/＋ · contextual save row",
+                      "content": "New report starts the tag row. Save and report actions sit beside the title.",
                       "textGrowth": "fixed-width"
                     }
                   ]
@@ -56389,186 +55743,155 @@
                   "children": [
                     {
                       "type": "frame",
-                      "id": "b4avU",
-                      "name": "row1",
+                      "id": "CDlph",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
+                      "height": 32,
                       "gap": 8,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "frame",
-                          "id": "wY7Ya",
-                          "name": "strip",
+                          "id": "JCZMV",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Ogk1x",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "oohGa",
+                          "name": "Scrollable tags",
+                          "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                           "width": "fill_container",
+                          "height": 32,
                           "gap": 8,
                           "alignItems": "center",
                           "clip": true,
                           "children": [
                             {
                               "type": "frame",
-                              "id": "fe6t3",
-                              "name": "pill Monthly billing",
-                              "height": 40,
-                              "stroke": "$color-brand",
-                              "strokeWidth": 1.5,
+                              "id": "tGQgQ",
+                              "name": "Monthly billing",
+                              "context": "Saved report. Restore its date range, grouping and filters.",
+                              "width": 130,
+                              "height": 32,
+                              "stroke": "$color-accent-tint",
+                              "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "fill": "$color-accent-tint",
-                              "cornerRadius": 20,
+                              "cornerRadius": 16,
                               "gap": 6,
                               "padding": [
                                 0,
-                                14
+                                10
                               ],
+                              "justifyContent": "center",
                               "alignItems": "center",
                               "children": [
                                 {
                                   "type": "icon",
-                                  "id": "c8UMf",
-                                  "name": "bm",
-                                  "width": 12,
-                                  "height": 12,
+                                  "id": "s1QzB",
+                                  "name": "bookmark",
+                                  "width": 14,
+                                  "height": 14,
                                   "library": "lucide",
                                   "icon": "bookmark",
                                   "fill": "$color-brand"
                                 },
                                 {
                                   "type": "text",
-                                  "id": "H93R9t",
-                                  "name": "lbl",
+                                  "id": "r291j0",
+                                  "name": "Monthly billing",
                                   "fill": "$color-brand",
-                                  "fontFamily": "$font-sans",
+                                  "fontFamily": "Inter",
                                   "fontSize": 13,
                                   "fontWeight": "600",
                                   "content": "Monthly billing"
-                                },
-                                {
-                                  "type": "ellipse",
-                                  "id": "aCRBL",
-                                  "name": "dot",
-                                  "width": 6,
-                                  "height": 6,
-                                  "fill": "$color-status-warn-text"
                                 }
                               ]
                             },
                             {
                               "type": "frame",
-                              "id": "J1Mnxv",
-                              "name": "pill Team load",
-                              "height": 40,
-                              "stroke": "#00000000",
+                              "id": "dYp8O",
+                              "name": "Team workload",
+                              "context": "Saved report. Restore its date range, grouping and filters.",
+                              "width": 116,
+                              "height": 32,
+                              "stroke": "$color-divider",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
-                              "fill": "$color-app-bg",
-                              "cornerRadius": 20,
+                              "fill": "$color-surface",
+                              "cornerRadius": 16,
                               "gap": 6,
                               "padding": [
                                 0,
-                                14
+                                10
                               ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "sP7GS",
-                                  "name": "lbl",
-                                  "fill": "$color-text-muted",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "500",
-                                  "content": "Team load"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "lkX4j",
-                              "name": "pill Billing",
-                              "height": 40,
-                              "stroke": "#00000000",
-                              "strokeWidth": 1,
-                              "strokeAlignment": "inner",
-                              "fill": "$color-app-bg",
-                              "cornerRadius": 20,
-                              "gap": 6,
-                              "padding": [
-                                0,
-                                14
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "W0DZI",
-                                  "name": "lbl",
-                                  "fill": "$color-text-muted",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "500",
-                                  "content": "Billing"
-                                }
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "smN4u",
-                          "name": "capsule",
-                          "height": 40,
-                          "fill": "$color-app-bg",
-                          "cornerRadius": 20,
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "TNHGW",
-                              "name": "manage",
-                              "width": 40,
-                              "height": 40,
-                              "layout": "vertical",
                               "justifyContent": "center",
                               "alignItems": "center",
                               "children": [
                                 {
-                                  "type": "icon",
-                                  "id": "g4eWCu",
-                                  "name": "mIcon",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "ellipsis",
-                                  "fill": "$color-text-muted"
+                                  "type": "text",
+                                  "id": "f412Uk",
+                                  "name": "Team workload",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "500",
+                                  "content": "Team workload"
                                 }
                               ]
                             },
                             {
-                              "type": "rectangle",
-                              "id": "aaCka",
-                              "name": "cdiv",
-                              "width": 1,
-                              "height": 20,
-                              "fill": "$color-divider"
-                            },
-                            {
                               "type": "frame",
-                              "id": "UgsMV",
-                              "name": "new",
-                              "width": 40,
-                              "height": 40,
-                              "layout": "vertical",
+                              "id": "PfiH9",
+                              "name": "Client hours",
+                              "context": "Saved report. Restore its date range, grouping and filters.",
+                              "width": 106,
+                              "height": 32,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": 16,
+                              "gap": 6,
+                              "padding": [
+                                0,
+                                10
+                              ],
                               "justifyContent": "center",
                               "alignItems": "center",
                               "children": [
                                 {
-                                  "type": "icon",
-                                  "id": "pZgBH",
-                                  "name": "nIcon",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "plus",
-                                  "fill": "$color-brand"
+                                  "type": "text",
+                                  "id": "xy7rI",
+                                  "name": "Client hours",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "500",
+                                  "content": "Client hours"
                                 }
                               ]
                             }
@@ -56578,111 +55901,104 @@
                     },
                     {
                       "type": "frame",
-                      "id": "aeDw7",
-                      "name": "row2",
+                      "id": "qik8B",
+                      "name": "Results header",
+                      "context": "Show the selected report name. Truncate long names before the fixed action controls.",
                       "width": "fill_container",
-                      "height": 40,
-                      "justifyContent": "space_between",
+                      "height": 32,
+                      "gap": 8,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "qonC3",
+                          "name": "Report title",
+                          "width": "fill_container",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "$font-sans",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "Monthly billing",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
                           "type": "frame",
-                          "id": "jWiGA",
-                          "name": "status",
+                          "id": "anipg",
+                          "name": "Save",
+                          "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                          "width": 70,
+                          "height": 32,
+                          "stroke": "$color-brand",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-brand",
+                          "cornerRadius": 6,
                           "gap": 6,
+                          "padding": [
+                            0,
+                            10
+                          ],
+                          "justifyContent": "center",
                           "alignItems": "center",
                           "children": [
                             {
+                              "type": "icon",
+                              "id": "jz0j1",
+                              "name": "save",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "save",
+                              "fill": "#FFFFFF"
+                            },
+                            {
                               "type": "ellipse",
-                              "id": "e6evq3",
-                              "name": "warnDot",
-                              "width": 7,
-                              "height": 7,
-                              "fill": "$color-status-warn-text"
+                              "id": "UT4pz",
+                              "x": 60,
+                              "y": 3,
+                              "name": "Unsaved changes",
+                              "context": "Signals changes to the active saved report.",
+                              "layoutPosition": "absolute",
+                              "width": 6,
+                              "height": 6,
+                              "fill": "#FBBF24"
                             },
                             {
                               "type": "text",
-                              "id": "Q3ckZl",
-                              "name": "statusText",
-                              "fill": "$color-text-muted",
+                              "id": "Z7sowL",
+                              "name": "Save label",
+                              "fill": "#FFFFFF",
                               "fontFamily": "$font-sans",
-                              "fontSize": 12,
-                              "fontWeight": "normal",
-                              "content": "Unsaved changes"
+                              "fontSize": 13,
+                              "fontWeight": "600",
+                              "content": "Save"
                             }
                           ]
                         },
                         {
                           "type": "frame",
-                          "id": "Vr7lE",
-                          "name": "actions",
-                          "gap": 8,
+                          "id": "VNv8h",
+                          "name": "Report actions",
+                          "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "justifyContent": "center",
                           "alignItems": "center",
                           "children": [
                             {
-                              "type": "frame",
-                              "id": "asnbu",
-                              "name": "save",
-                              "height": 38,
-                              "fill": "$color-accent-tint",
-                              "cornerRadius": "$radius-md",
-                              "gap": 6,
-                              "padding": [
-                                0,
-                                14
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "icon",
-                                  "id": "t6W94W",
-                                  "name": "svIcon",
-                                  "width": 12,
-                                  "height": 12,
-                                  "library": "lucide",
-                                  "icon": "save",
-                                  "fill": "$color-brand"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "q4nj6",
-                                  "name": "svLbl",
-                                  "fill": "$color-brand",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "600",
-                                  "content": "Save"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "SyJMA",
-                              "name": "saveAs",
-                              "height": 38,
-                              "stroke": "$color-divider",
-                              "strokeWidth": 1,
-                              "strokeAlignment": "inner",
-                              "cornerRadius": "$radius-md",
-                              "layout": "vertical",
-                              "padding": [
-                                0,
-                                14
-                              ],
-                              "justifyContent": "center",
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "qf74Y",
-                                  "name": "saLbl",
-                                  "fill": "$color-text-muted",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "500",
-                                  "content": "Save as…"
-                                }
-                              ]
+                              "type": "icon",
+                              "id": "iIujk",
+                              "name": "Report actions icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "ellipsis",
+                              "fill": "$color-text-muted"
                             }
                           ]
                         }
@@ -56719,54 +56035,88 @@
                   "children": [
                     {
                       "type": "frame",
-                      "id": "uBCxO",
-                      "name": "row1",
+                      "id": "FaHU0",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
+                      "height": 32,
                       "gap": 8,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "frame",
-                          "id": "H8tRJN",
-                          "name": "strip",
+                          "id": "PHhV2",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "a75IGO",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "f2FpU8",
+                          "name": "Scrollable tags",
+                          "context": "Scroll the selected report tag into view. Keep the New report control visible.",
                           "width": "fill_container",
+                          "height": 32,
                           "gap": 8,
                           "alignItems": "center",
                           "clip": true,
                           "children": [
                             {
                               "type": "frame",
-                              "id": "a7eTpP",
-                              "name": "pill Monthly billing",
-                              "height": 40,
-                              "stroke": "$color-brand",
-                              "strokeWidth": 1.5,
+                              "id": "giHc5",
+                              "name": "Monthly billing",
+                              "context": "Saved report. Restore its date range, grouping and filters.",
+                              "width": 130,
+                              "height": 32,
+                              "stroke": "$color-accent-tint",
+                              "strokeWidth": 1,
                               "strokeAlignment": "inner",
                               "fill": "$color-accent-tint",
-                              "cornerRadius": 20,
+                              "cornerRadius": 16,
                               "gap": 6,
                               "padding": [
                                 0,
-                                14
+                                10
                               ],
+                              "justifyContent": "center",
                               "alignItems": "center",
                               "children": [
                                 {
                                   "type": "icon",
-                                  "id": "tXA5z",
-                                  "name": "bm",
-                                  "width": 12,
-                                  "height": 12,
+                                  "id": "denWp",
+                                  "name": "bookmark",
+                                  "width": 14,
+                                  "height": 14,
                                   "library": "lucide",
                                   "icon": "bookmark",
                                   "fill": "$color-brand"
                                 },
                                 {
                                   "type": "text",
-                                  "id": "Ds2iS",
-                                  "name": "lbl",
+                                  "id": "l9PyhG",
+                                  "name": "Monthly billing",
                                   "fill": "$color-brand",
-                                  "fontFamily": "$font-sans",
+                                  "fontFamily": "Inter",
                                   "fontSize": 13,
                                   "fontWeight": "600",
                                   "content": "Monthly billing"
@@ -56775,122 +56125,65 @@
                             },
                             {
                               "type": "frame",
-                              "id": "P2XBo",
-                              "name": "pill Team load",
-                              "height": 40,
-                              "stroke": "#00000000",
+                              "id": "H4kSt8",
+                              "name": "Team workload",
+                              "context": "Saved report. Restore its date range, grouping and filters.",
+                              "width": 116,
+                              "height": 32,
+                              "stroke": "$color-divider",
                               "strokeWidth": 1,
                               "strokeAlignment": "inner",
-                              "fill": "$color-app-bg",
-                              "cornerRadius": 20,
+                              "fill": "$color-surface",
+                              "cornerRadius": 16,
                               "gap": 6,
                               "padding": [
                                 0,
-                                14
+                                10
                               ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "eTis4",
-                                  "name": "lbl",
-                                  "fill": "$color-text-muted",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "500",
-                                  "content": "Team load"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "rwe2s",
-                              "name": "pill Billing",
-                              "height": 40,
-                              "stroke": "#00000000",
-                              "strokeWidth": 1,
-                              "strokeAlignment": "inner",
-                              "fill": "$color-app-bg",
-                              "cornerRadius": 20,
-                              "gap": 6,
-                              "padding": [
-                                0,
-                                14
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "H3vFW",
-                                  "name": "lbl",
-                                  "fill": "$color-text-muted",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "500",
-                                  "content": "Billing"
-                                }
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "Q53ll",
-                          "name": "capsule",
-                          "height": 40,
-                          "fill": "$color-app-bg",
-                          "cornerRadius": 20,
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "wshbF",
-                              "name": "manage",
-                              "width": 40,
-                              "height": 40,
-                              "layout": "vertical",
                               "justifyContent": "center",
                               "alignItems": "center",
                               "children": [
                                 {
-                                  "type": "icon",
-                                  "id": "x0kCyq",
-                                  "name": "mIcon",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "ellipsis",
-                                  "fill": "$color-text-muted"
+                                  "type": "text",
+                                  "id": "i5l0t",
+                                  "name": "Team workload",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "500",
+                                  "content": "Team workload"
                                 }
                               ]
                             },
                             {
-                              "type": "rectangle",
-                              "id": "ea6qs",
-                              "name": "cdiv",
-                              "width": 1,
-                              "height": 20,
-                              "fill": "$color-divider"
-                            },
-                            {
                               "type": "frame",
-                              "id": "U0OVr",
-                              "name": "new",
-                              "width": 40,
-                              "height": 40,
-                              "layout": "vertical",
+                              "id": "PYyBW",
+                              "name": "Client hours",
+                              "context": "Saved report. Restore its date range, grouping and filters.",
+                              "width": 106,
+                              "height": 32,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": 16,
+                              "gap": 6,
+                              "padding": [
+                                0,
+                                10
+                              ],
                               "justifyContent": "center",
                               "alignItems": "center",
                               "children": [
                                 {
-                                  "type": "icon",
-                                  "id": "WCt5g",
-                                  "name": "nIcon",
-                                  "width": 14,
-                                  "height": 14,
-                                  "library": "lucide",
-                                  "icon": "plus",
-                                  "fill": "$color-brand"
+                                  "type": "text",
+                                  "id": "b0h4f",
+                                  "name": "Client hours",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "500",
+                                  "content": "Client hours"
                                 }
                               ]
                             }
@@ -56900,77 +56193,92 @@
                     },
                     {
                       "type": "frame",
-                      "id": "drvHg",
-                      "name": "row2",
+                      "id": "ov0K4",
+                      "name": "Results header",
+                      "context": "Show the selected report name. Truncate long names before the fixed action controls.",
                       "width": "fill_container",
-                      "height": 40,
-                      "justifyContent": "space_between",
+                      "height": 32,
+                      "gap": 8,
                       "alignItems": "center",
                       "children": [
                         {
+                          "type": "text",
+                          "id": "i6Z4o",
+                          "name": "Report title",
+                          "width": "fill_container",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "$font-sans",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "Monthly billing",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
                           "type": "frame",
-                          "id": "coGoC",
-                          "name": "status",
+                          "id": "C2t42",
+                          "name": "Save",
+                          "context": "Disabled because this saved report has no unsaved changes.",
+                          "width": 70,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-app-bg",
+                          "cornerRadius": 6,
                           "gap": 6,
+                          "padding": [
+                            0,
+                            10
+                          ],
+                          "justifyContent": "center",
                           "alignItems": "center",
                           "children": [
                             {
                               "type": "icon",
-                              "id": "uoMrb",
-                              "name": "chk",
-                              "width": 13,
-                              "height": 13,
+                              "id": "qyc4W",
+                              "name": "save",
+                              "width": 14,
+                              "height": 14,
                               "library": "lucide",
-                              "icon": "circle-check",
-                              "fill": "$color-status-active-text"
+                              "icon": "save",
+                              "fill": "$color-text-muted"
                             },
                             {
                               "type": "text",
-                              "id": "AAcOM",
-                              "name": "statusText",
-                              "fill": "$color-status-active-text",
+                              "id": "izLXE",
+                              "name": "Save label",
+                              "fill": "$color-text-muted",
                               "fontFamily": "$font-sans",
-                              "fontSize": 12,
-                              "fontWeight": "normal",
-                              "content": "Saved · Monthly billing"
+                              "fontSize": 13,
+                              "fontWeight": "600",
+                              "content": "Save"
                             }
                           ]
                         },
                         {
                           "type": "frame",
-                          "id": "F8HTI",
-                          "name": "actions",
-                          "gap": 8,
+                          "id": "YkGGp",
+                          "name": "Report actions",
+                          "context": "Accessible name: Report actions for Monthly billing. Open the menu beside Save. A saved report offers Save as new, Rename and Delete. A new report offers Save as new.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "justifyContent": "center",
                           "alignItems": "center",
                           "children": [
                             {
-                              "type": "frame",
-                              "id": "TN8iY",
-                              "name": "saveAs",
-                              "height": 38,
-                              "stroke": "$color-divider",
-                              "strokeWidth": 1,
-                              "strokeAlignment": "inner",
-                              "cornerRadius": "$radius-md",
-                              "layout": "vertical",
-                              "padding": [
-                                0,
-                                14
-                              ],
-                              "justifyContent": "center",
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "A1Y18",
-                                  "name": "saLbl",
-                                  "fill": "$color-text-muted",
-                                  "fontFamily": "$font-sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "500",
-                                  "content": "Save as…"
-                                }
-                              ]
+                              "type": "icon",
+                              "id": "IFnsM",
+                              "name": "Report actions icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "ellipsis",
+                              "fill": "$color-text-muted"
                             }
                           ]
                         }
@@ -56988,7 +56296,7 @@
               "name": "mobileRedesignNote",
               "width": 340,
               "height": 420,
-              "content": "Mobile redesign — saved bar + Group by\n\nSAVED REPORTS BAR (mobile branch only; desktop untouched)\n• Row 1: 40px pill strip, ACTIVE preset emphasized (accent-tint + 1.5px brand border + bookmark); a decorative amber dot sits on the active pill when dirty. ⋯ manage + ＋ new fused into one app-bg capsule (two 40px thumb zones, hairline between).\n• Row 2 is CONTEXTUAL — kills the old dead disabled Save:\n  – Clean + loaded → “✓ Saved · {name}” + Save as… (outlined). No Save button.\n  – Dirty + loaded → “● Unsaved changes” + Save (accent-tint) + Save as…\n  – Dirty + unsaved → single promoted “Save as new…”.\n• All testids preserved (strip/tabs/manage/new/save/save-as/dirty).\n\nGROUP BY BUILDER (new mobile branch; desktop chips untouched)\n• Vertical numbered pipeline (1→2→3) — replaces the horizontal draggable chips that are unusable on touch.\n• Each step card: number badge + dimension + “Top level / within {prev}” drill-down caption + ALWAYS-VISIBLE 40px up/down stepper (fixes the hover-gated controls) + remove.\n• “+ Add level” is a real 48px full-width dashed field — fixes the broken class-merge via a NEW exported PT token (giTiempoAddLevelSelectMobilePt), never mutating the shared one.\n• Reuses every existing reorder/add/remove handler + full keyboard grab model + all testids; adds ↑/↓ keys alongside ←/→.\n\nNext: implement both behind useIsMobileViewport, keep desktop byte-identical, keep specs green."
+              "content": "Mobile Reports\n\nThe top row contains the saved report tags and New report. The results header shows the selected report name, Save and its adjacent actions menu. Save is enabled when the selected saved report has changes. The menu contains Save as new, Rename and Delete for a selected report. A new report offers Save as new only.\n\nGroup by: use the documented mobile reorder controls and preserve the existing grouping behavior."
             },
             {
               "type": "frame",
@@ -58551,7 +57859,7 @@
               "fontSize": 18,
               "fontWeight": "500",
               "lineHeight": 1.3,
-              "content": "Saved Bar Mobile Redesign",
+              "content": "Reports · Mobile save states",
               "textGrowth": "fixed-width-height"
             },
             {
@@ -58585,6 +57893,381 @@
               "lineHeight": 1.3,
               "content": "Admin Reports",
               "textGrowth": "fixed-width-height"
+            },
+            {
+              "type": "frame",
+              "id": "b93MRX",
+              "x": 3650,
+              "y": 2439,
+              "name": "Reports · Header action menus",
+              "width": 420,
+              "fill": "$color-app-bg",
+              "cornerRadius": "$radius-lg",
+              "layout": "vertical",
+              "gap": 16,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "CA0YK",
+                  "name": "Menu examples title",
+                  "fill": "$color-text-dark",
+                  "fontFamily": "$font-sans",
+                  "fontSize": 18,
+                  "fontWeight": "600",
+                  "content": "Report header actions"
+                },
+                {
+                  "type": "frame",
+                  "id": "y9Cl6",
+                  "name": "Saved report · Open menu",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "alignItems": "end",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "yOdud",
+                      "name": "Report title and actions",
+                      "context": "Show the selected report name. Truncate long names before the fixed action controls.",
+                      "width": "fill_container",
+                      "height": 32,
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "u5M2E",
+                          "name": "Report title",
+                          "width": "fill_container",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "$font-sans",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "Monthly billing",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "Y7VWBG",
+                          "name": "Save",
+                          "context": "Save changes to Monthly billing. Enabled only while that saved report has unsaved changes. Save as new is available in the adjacent report actions menu.",
+                          "width": 70,
+                          "height": 32,
+                          "stroke": "$color-brand",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-brand",
+                          "cornerRadius": 6,
+                          "gap": 6,
+                          "padding": [
+                            0,
+                            10
+                          ],
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "x4PF0",
+                              "name": "save",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "save",
+                              "fill": "#FFFFFF"
+                            },
+                            {
+                              "type": "ellipse",
+                              "id": "fRf4I",
+                              "x": 60,
+                              "y": 3,
+                              "name": "Unsaved changes",
+                              "context": "Signals changes to the active saved report.",
+                              "layoutPosition": "absolute",
+                              "width": 6,
+                              "height": 6,
+                              "fill": "#FBBF24"
+                            },
+                            {
+                              "type": "text",
+                              "id": "y3rCt2",
+                              "name": "Save label",
+                              "fill": "#FFFFFF",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 13,
+                              "fontWeight": "600",
+                              "content": "Save"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "QRLS1",
+                          "name": "Report actions",
+                          "context": "Accessible name: Report actions for Monthly billing. Menu is anchored to this button.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "BFZQA",
+                              "name": "Report actions icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "ellipsis",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "vs1c5",
+                      "name": "Report actions menu",
+                      "width": 198,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-md",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "lj6dO",
+                          "name": "Save as new…",
+                          "width": "fill_container",
+                          "height": 34,
+                          "gap": 8,
+                          "padding": [
+                            0,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "O1ewf",
+                              "name": "bookmark-plus",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "bookmark-plus",
+                              "fill": "$color-text-muted"
+                            },
+                            {
+                              "type": "text",
+                              "id": "kjHdD",
+                              "name": "Save as new…",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Save as new…"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "jHyW4",
+                          "name": "Rename",
+                          "width": "fill_container",
+                          "height": 34,
+                          "gap": 8,
+                          "padding": [
+                            0,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "NgPdY",
+                              "name": "pencil",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "pencil",
+                              "fill": "$color-text-muted"
+                            },
+                            {
+                              "type": "text",
+                              "id": "S3xuVJ",
+                              "name": "Rename",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Rename"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "X9CGI9",
+                          "name": "Delete",
+                          "width": "fill_container",
+                          "height": 34,
+                          "gap": 8,
+                          "padding": [
+                            0,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "lATaj",
+                              "name": "trash-2",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "trash-2",
+                              "fill": "$color-destructive"
+                            },
+                            {
+                              "type": "text",
+                              "id": "qVdmB",
+                              "name": "Delete",
+                              "fill": "$color-destructive",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Delete"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "dy8Oo",
+                  "name": "New report · Open menu",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "alignItems": "end",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "fbNNt",
+                      "name": "Report title and actions",
+                      "context": "Show the selected report name. Truncate long names before the fixed action controls.",
+                      "width": "fill_container",
+                      "height": 32,
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "i6HCV2",
+                          "name": "Report title",
+                          "width": "fill_container",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "$font-sans",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "New report",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ACvG7",
+                          "name": "Report actions",
+                          "context": "Accessible name: Report actions for New report. Menu is anchored to this button.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "oEl7v",
+                              "name": "Report actions icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "ellipsis",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "o1FCDW",
+                      "name": "Report actions menu",
+                      "width": 198,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-md",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "iAmBO",
+                          "name": "Save as new…",
+                          "width": "fill_container",
+                          "height": 34,
+                          "gap": 8,
+                          "padding": [
+                            0,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Mpm3H",
+                              "name": "bookmark-plus",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "bookmark-plus",
+                              "fill": "$color-text-muted"
+                            },
+                            {
+                              "type": "text",
+                              "id": "c9lbN",
+                              "name": "Save as new…",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "$font-sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Save as new…"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -119273,7 +118956,7 @@
                   "type": "frame",
                   "id": "nyAh6",
                   "name": "Desktop · Reports · new report",
-                  "context": "New report state. Use Save as new to name and create a new saved preset.",
+                  "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                   "width": 1120,
                   "height": 56,
                   "stroke": "$color-divider",
@@ -119288,7 +118971,8 @@
                     {
                       "type": "frame",
                       "id": "Do83q",
-                      "name": "Tags and add control",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
                       "height": 32,
                       "gap": 8,
@@ -119296,21 +118980,28 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "YDJHY",
-                          "name": "Saved reports",
-                          "width": 102,
+                          "id": "eTSaZ",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
                           "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
                           "alignItems": "center",
                           "children": [
                             {
-                              "type": "text",
-                              "id": "k7yiB",
-                              "name": "Saved reports",
-                              "fill": "$color-text-muted",
-                              "fontFamily": "Inter",
-                              "fontSize": 13,
-                              "fontWeight": "600",
-                              "content": "Saved reports"
+                              "type": "icon",
+                              "id": "ULF28",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
                             }
                           ]
                         },
@@ -119432,102 +119123,6 @@
                               ]
                             }
                           ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "eTSaZ",
-                          "name": "New report",
-                          "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                          "width": 113,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 16,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            10
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "ULF28",
-                              "name": "plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "plus",
-                              "fill": "$color-text-dark"
-                            },
-                            {
-                              "type": "text",
-                              "id": "hBtou",
-                              "name": "New report",
-                              "fill": "$color-text-dark",
-                              "fontFamily": "Inter",
-                              "fontSize": 13,
-                              "fontWeight": "500",
-                              "content": "New report"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "KdNmj",
-                      "name": "Selected item actions",
-                      "context": "Right-aligned actions.",
-                      "width": 126,
-                      "height": 32,
-                      "gap": 4,
-                      "alignItems": "center",
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "vevmG",
-                          "name": "Save as new…",
-                          "context": "Save the current report as a named preset.",
-                          "width": 126,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            10
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "DJoRS",
-                              "name": "bookmark-plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "bookmark-plus",
-                              "fill": "$color-text-dark"
-                            },
-                            {
-                              "type": "text",
-                              "id": "ZXwt2",
-                              "name": "Save as new…",
-                              "fill": "$color-text-dark",
-                              "fontFamily": "Inter",
-                              "fontSize": 13,
-                              "fontWeight": "500",
-                              "content": "Save as new…"
-                            }
-                          ]
                         }
                       ]
                     }
@@ -119537,7 +119132,7 @@
                   "type": "frame",
                   "id": "AAUtZ",
                   "name": "Mobile · Reports · new report",
-                  "context": "New report state. Use Save as new to name and create a new saved preset.",
+                  "context": "Saved reports navigation. The New report button starts the row. Save and report actions are in the results header.",
                   "width": 390,
                   "height": 56,
                   "stroke": "$color-divider",
@@ -119552,12 +119147,40 @@
                     {
                       "type": "frame",
                       "id": "EFk5I",
-                      "name": "Tags and add control",
+                      "name": "Saved reports switcher",
+                      "context": "The icon-only New report button is fixed at the left, followed by the horizontally scrolling saved report tags.",
                       "width": "fill_container",
                       "height": 32,
                       "gap": 8,
                       "alignItems": "center",
                       "children": [
+                        {
+                          "type": "frame",
+                          "id": "AubQE",
+                          "name": "New report",
+                          "context": "Accessible name and desktop tooltip: New report. Start a fresh report and preserve the current date range.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": 16,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "dsfEo",
+                              "name": "plus",
+                              "width": 14,
+                              "height": 14,
+                              "library": "lucide",
+                              "icon": "plus",
+                              "fill": "$color-text-dark"
+                            }
+                          ]
+                        },
                         {
                           "type": "frame",
                           "id": "lHMQr",
@@ -119674,82 +119297,6 @@
                                   "content": "Client hours"
                                 }
                               ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "AubQE",
-                          "name": "New report",
-                          "context": "New report. Open a fresh report, keeping the current date range. Name and create it with Save as new.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 16,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "dsfEo",
-                              "name": "plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "plus",
-                              "fill": "$color-text-dark"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "ca99V",
-                      "name": "Selected item actions",
-                      "context": "Right-aligned actions.",
-                      "width": 32,
-                      "height": 32,
-                      "gap": 4,
-                      "alignItems": "center",
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "HpDDs",
-                          "name": "Save as new…",
-                          "context": "Save the current report as a named preset.",
-                          "width": 32,
-                          "height": 32,
-                          "stroke": "$color-divider",
-                          "strokeWidth": 1,
-                          "strokeAlignment": "inner",
-                          "fill": "$color-surface",
-                          "cornerRadius": 6,
-                          "gap": 6,
-                          "padding": [
-                            0,
-                            6
-                          ],
-                          "justifyContent": "center",
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "icon",
-                              "id": "wngEs",
-                              "name": "bookmark-plus",
-                              "width": 14,
-                              "height": 14,
-                              "library": "lucide",
-                              "icon": "bookmark-plus",
-                              "fill": "$color-text-dark"
                             }
                           ]
                         }
