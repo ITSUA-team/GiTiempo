@@ -1,31 +1,33 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type {
-  OrganizationClassification,
-  OrganizationListSort,
-  ProjectResponse,
-} from '@gitiempo/shared';
+import { EllipsisHorizontalIcon } from '@heroicons/vue/24/outline';
+import type { ProjectResponse } from '@gitiempo/shared';
 import {
   BillableDefaultBackfillDialog,
   StatCard,
   SurfaceCard,
   useIsMobileViewport,
 } from '@gitiempo/web-shared';
+import Button from 'primevue/button';
+import Menu from 'primevue/menu';
+import type { MenuItem } from 'primevue/menuitem';
 import Tag from 'primevue/tag';
 
 import ManagementPageSkeleton from '@/components/loading/ManagementPageSkeleton.vue';
 import ProjectEditForm from '@/components/forms/ProjectEditForm.vue';
 import ProjectsTable from '@/components/ProjectsTable.vue';
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
+import OrganizationTagBar from '@/components/organizations/OrganizationTagBar.vue';
 import OrganizationArchiveConfirm from '@/components/organizations/OrganizationArchiveConfirm.vue';
 import OrganizationConvertDialog from '@/components/organizations/OrganizationConvertDialog.vue';
 import OrganizationCreateDialog from '@/components/organizations/OrganizationCreateDialog.vue';
 import OrganizationDeleteConfirm from '@/components/organizations/OrganizationDeleteConfirm.vue';
 import OrganizationRenameDialog from '@/components/organizations/OrganizationRenameDialog.vue';
 import OrganizationUnlinkConfirm from '@/components/organizations/OrganizationUnlinkConfirm.vue';
-import OrganizationsList from '@/components/organizations/OrganizationsList.vue';
 import {
+  canConvertToAllowed,
+  canUnlinkFromAllowList,
   organizationClassificationBadges,
 } from '@/components/organizations/organization-classification';
 import {
@@ -42,7 +44,6 @@ import { useToasts } from '@/composables/feedback/useToasts';
 import {
   UNGROUPED_ORGANIZATION_ID,
   useAdminOrganizationsData,
-  type OrganizationArchivedFilter,
 } from '@/composables/organizations/useAdminOrganizationsData';
 import { useAdminProjectsData } from '@/composables/projects/useAdminProjectsData';
 import { useProjectArchiveActions } from '@/composables/projects/useProjectArchiveActions';
@@ -101,22 +102,17 @@ let refreshProjectsData: (() => Promise<void>) | undefined;
 
 const {
   archiveOrganization,
-  archivedFilter: organizationArchivedFilter,
-  classificationFilter: organizationClassificationFilter,
   convertToAllowed,
   createOrganization,
   deleteOrganization,
-  filteredOrganizations,
   loadingOrganizations,
   mutating: organizationMutating,
   organizations,
   organizationsError,
   renameOrganization,
   retryOrganizations,
-  search: organizationSearch,
   selectedOrganization,
   selectedOrgId,
-  sort: organizationSort,
   unlinkFromAllowList,
 } = useAdminOrganizationsData({
   onError: notifyOrganizationsError,
@@ -364,25 +360,45 @@ function selectOrganization(id: string | null): void {
   selectedOrgId.value = id;
 }
 
-function updateOrganizationSearch(value: string): void {
-  organizationSearch.value = value;
-}
+const manageMenu = ref<InstanceType<typeof Menu>>();
 
-function updateOrganizationSort(value: OrganizationListSort): void {
-  organizationSort.value = value;
-}
+const manageMenuItems = computed<MenuItem[]>(() => {
+  const organization = selectedOrganization.value;
+  if (!organization) return [];
 
-function updateOrganizationClassificationFilter(
-  value: OrganizationClassification | 'all',
-): void {
-  organizationClassificationFilter.value = value;
-}
+  const items: MenuItem[] = [
+    {
+      label: 'Rename',
+      command: () => openOrganizationDialog('rename', organization.id),
+    },
+  ];
 
-function updateOrganizationArchivedFilter(
-  value: OrganizationArchivedFilter,
-): void {
-  organizationArchivedFilter.value = value;
-}
+  if (!organization.isArchived) {
+    items.push({
+      label: 'Archive',
+      command: () => openOrganizationDialog('archive', organization.id),
+    });
+  } else {
+    items.push({
+      label: 'Delete permanently',
+      command: () => openOrganizationDialog('delete', organization.id),
+    });
+  }
+
+  if (canConvertToAllowed(organization)) {
+    items.push({
+      label: 'Promote to allowed',
+      command: () => openOrganizationDialog('convert', organization.id),
+    });
+  } else if (canUnlinkFromAllowList(organization)) {
+    items.push({
+      label: 'Unlink',
+      command: () => openOrganizationDialog('unlink', organization.id),
+    });
+  }
+
+  return items;
+});
 
 async function submitCreateOrganization(input: {
   displayName: string;
@@ -512,33 +528,19 @@ onScopeDispose(() => {
 
 <template>
   <div
-    class="grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(20rem,2fr)] sm:gap-5 md:grid-cols-[312px_minmax(0,1fr)]"
+    class="flex min-w-0 flex-col gap-4"
     data-testid="projects-view"
   >
-    <OrganizationsList
+    <OrganizationTagBar
       :all-projects-count="allProjectsCount"
-      :archived-filter="organizationArchivedFilter"
-      :classification-filter="organizationClassificationFilter"
       :error="organizationsError"
       :loading="loadingOrganizations"
-      :organizations="filteredOrganizations"
-      :search="organizationSearch"
+      :organizations="organizations"
       :selected-id="selectedOrgId"
-      :selected-organization="selectedOrganization ?? null"
-      :sort="organizationSort"
       :ungrouped-count="ungroupedProjectCount"
-      @archive="openOrganizationDialog('archive', $event)"
-      @convert-to-allowed="openOrganizationDialog('convert', $event)"
       @create="openOrganizationDialog('create')"
-      @delete="openOrganizationDialog('delete', $event)"
-      @rename="openOrganizationDialog('rename', $event)"
       @retry="retryOrganizations"
       @select="selectOrganization"
-      @unlink="openOrganizationDialog('unlink', $event)"
-      @update:archived-filter="updateOrganizationArchivedFilter"
-      @update:classification-filter="updateOrganizationClassificationFilter"
-      @update:search="updateOrganizationSearch"
-      @update:sort="updateOrganizationSort"
     />
 
     <div
@@ -611,6 +613,24 @@ onScopeDispose(() => {
                 :pt="{ root: selectedPanelBadge.class }"
                 :value="selectedPanelBadge.label"
               />
+              <Button
+                v-if="selectedOrganization"
+                :aria-label="`Manage ${selectedOrganization.displayName}`"
+                aria-haspopup="menu"
+                class="size-8 shrink-0"
+                data-testid="organization-manage-menu"
+                rounded
+                severity="secondary"
+                text
+                @click="manageMenu?.toggle($event)"
+              >
+                <template #icon>
+                  <EllipsisHorizontalIcon
+                    aria-hidden="true"
+                    class="size-5"
+                  />
+                </template>
+              </Button>
             </template>
             <template #row-expansion="{ row }">
               <ProjectEditForm
@@ -629,6 +649,13 @@ onScopeDispose(() => {
         </SurfaceCard>
       </template>
     </div>
+
+    <Menu
+      ref="manageMenu"
+      aria-label="Organization actions"
+      :model="manageMenuItems"
+      popup
+    />
 
     <BillableDefaultBackfillDialog
       v-if="projectBackfillDialog"

@@ -43,6 +43,16 @@ import type {
   ProjectsTableRow,
 } from '@/lib/projects-table';
 
+const externalTagPt = {
+  root: 'inline-flex shrink-0 items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
+  label: 'text-text-muted',
+} as const;
+
+const archivedTagPt = {
+  root: 'inline-flex shrink-0 items-center rounded-[6px] bg-app-bg px-2 py-1 text-[12px] font-semibold leading-none',
+  label: 'text-text-muted',
+} as const;
+
 interface AutoCompleteCompleteEvent {
   query: string;
 }
@@ -326,7 +336,7 @@ const columns = Object.values(projectsTableColumns);
         data-testid="project-mobile-card"
       >
         <div class="flex min-w-0 flex-col gap-2">
-          <h3>
+          <h3 class="flex items-center gap-1.5">
             <Button
               type="button"
               variant="link"
@@ -336,7 +346,7 @@ const columns = Object.values(projectsTableColumns);
               :pt="{
                 root: {
                   class: [
-                    'group flex w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[15px] font-medium shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                    'group flex min-w-0 flex-1 items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[15px] font-medium shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
                     row.nameClass,
                   ],
                 },
@@ -355,15 +365,17 @@ const columns = Object.values(projectsTableColumns);
                 />
               </span>
             </Button>
+            <Tag
+              v-if="row.isExternal"
+              value="External"
+              :pt="externalTagPt"
+            />
+            <Tag
+              v-if="!row.isActive"
+              value="Archived"
+              :pt="archivedTagPt"
+            />
           </h3>
-          <Tag
-            v-if="row.isExternal"
-            value="External"
-            :pt="{
-              root: 'inline-flex items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
-              label: 'text-text-muted',
-            }"
-          />
           <div
             v-if="row.memberLabels.length > 0"
             class="flex flex-wrap gap-1"
@@ -592,6 +604,16 @@ const columns = Object.values(projectsTableColumns);
               :class="expandedRows[data.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
             />
           </span>
+          <Tag
+            v-if="data.isExternal"
+            value="External"
+            :pt="externalTagPt"
+          />
+          <Tag
+            v-if="!data.isActive"
+            value="Archived"
+            :pt="archivedTagPt"
+          />
         </Button>
       </template>
     </Column>
@@ -601,19 +623,9 @@ const columns = Object.values(projectsTableColumns);
       :pt="adminTableColumnPt"
     >
       <template #body="{ data }">
-        <div class="flex items-center gap-2">
-          <span class="text-text-muted text-[13px] font-normal">{{
-            data.sourceLabel
-          }}</span>
-          <Tag
-            v-if="data.isExternal"
-            value="External"
-            :pt="{
-              root: 'inline-flex items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
-              label: 'text-text-muted',
-            }"
-          />
-        </div>
+        <span class="text-text-muted text-[13px] font-normal">{{
+          data.sourceLabel
+        }}</span>
       </template>
     </Column>
 

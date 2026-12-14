@@ -1,7 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
-import Select from 'primevue/select';
 import Tag from 'primevue/tag';
 import type * as VueRouter from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -507,6 +506,22 @@ function scopeProjectDataByOrganization(
   );
 }
 
+function manageMenuItem(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  label: string,
+): { command?: () => void; label: string } {
+  const menu = wrapper.getComponent({ name: 'Menu' });
+  const items = menu.props('model') as {
+    command?: () => void;
+    label: string;
+  }[];
+
+  const item = items.find((entry) => entry.label === label);
+  if (!item) throw new Error(`Manage menu item ${label} not found`);
+
+  return item;
+}
+
 describe('ProjectsView', () => {
   beforeEach(() => {
     testMocks.archiveOrganization.mockReset();
@@ -632,10 +647,10 @@ describe('ProjectsView', () => {
     ).toHaveLength(0);
     expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('12');
     expect(
-      wrapper.get('[data-testid="organization-preset-all"]').text(),
+      wrapper.get('[data-testid="organization-tag-all"]').text(),
     ).toContain('2');
     expect(
-      wrapper.get('[data-testid="organization-preset-ungrouped"]').text(),
+      wrapper.get('[data-testid="organization-tag-ungrouped"]').text(),
     ).toContain('1');
     expect(testMocks.listProjects).toHaveBeenCalledWith({
       organizationId: undefined,
@@ -665,7 +680,7 @@ describe('ProjectsView', () => {
     );
 
     await wrapper
-      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
 
@@ -700,7 +715,7 @@ describe('ProjectsView', () => {
     });
   });
 
-  it('renders the mobile organization dropdown branch and switches selection from it', async () => {
+  it('renders the tag bar on mobile and switches selection from it', async () => {
     scopeProjectDataByOrganization([createProject()], [
       createProject(),
       createProject(),
@@ -709,22 +724,14 @@ describe('ProjectsView', () => {
     const wrapper = mountProjectsView(workspaceToken('A'), { mobile: true });
     await flushPromises();
 
-    const mobileSelect = wrapper.find('[data-testid="organizations-mobile-select"]');
-    expect(mobileSelect.exists()).toBe(true);
     expect(
-      wrapper.find('[data-testid="organization-preset-all"]').exists(),
-    ).toBe(false);
-    expect(mobileSelect.text()).toContain('All projects · 2 projects');
+      wrapper.find('[data-testid="organization-tag-bar"]').exists(),
+    ).toBe(true);
     expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(false);
 
-    const select = wrapper
-      .findAllComponents(Select)
-      .find(
-        (component) =>
-          component.attributes('data-testid') === 'organizations-mobile-select',
-      );
-    if (!select) throw new Error('mobile organization select not found');
-    await select.vm.$emit('update:modelValue', 'ungrouped');
+    await wrapper
+      .get('[data-testid="organization-tag-ungrouped"]')
+      .trigger('click');
     await flushPromises();
 
     expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
@@ -735,16 +742,13 @@ describe('ProjectsView', () => {
     });
   });
 
-  it('keeps the desktop organization list branch on desktop', async () => {
+  it('keeps the single-column layout with the tag bar on desktop', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
 
     expect(
-      wrapper.find('[data-testid="organization-preset-all"]').exists(),
+      wrapper.find('[data-testid="organization-tag-all"]').exists(),
     ).toBe(true);
-    expect(
-      wrapper.find('[data-testid="organizations-mobile-select"]').exists(),
-    ).toBe(false);
     expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(true);
   });
 
@@ -770,13 +774,16 @@ describe('ProjectsView', () => {
     ).toBe(false);
   });
 
-  it('opens the rename dialog from the organization row and submits through the composable', async () => {
+  it('opens the rename dialog from the Manage menu and submits through the composable', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
 
     await wrapper
-      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Rename').command?.();
+    await flushPromises();
     const dialog = wrapper.get('[data-testid="organization-rename-dialog"]');
     await dialog
       .get('[data-testid="organization-rename-dialog-close"]')
@@ -785,9 +792,8 @@ describe('ProjectsView', () => {
       wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
     ).toBe(false);
 
-    await wrapper
-      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
-      .trigger('click');
+    manageMenuItem(wrapper, 'Rename').command?.();
+    await flushPromises();
     await wrapper
       .get('[data-testid="organization-rename-dialog-submit"]')
       .trigger('click');
@@ -807,8 +813,11 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     await wrapper
-      .get(`[data-testid="organization-action-archive-${EXTERNAL_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Archive').command?.();
+    await flushPromises();
     const dialog = wrapper.getComponent({
       name: 'OrganizationArchiveConfirm',
     });
@@ -834,19 +843,12 @@ describe('ProjectsView', () => {
     const wrapper = mountProjectsView();
     await flushPromises();
 
-    const archivedSelect = wrapper
-      .findAllComponents(Select)
-      .find(
-        (component) =>
-          component.attributes('data-testid') === 'organizations-archived-select',
-      );
-    if (!archivedSelect) throw new Error('archived select not found');
-    await archivedSelect.vm.$emit('update:modelValue', 'archived');
-    await flushPromises();
-
     await wrapper
-      .get(`[data-testid="organization-action-delete-${ARCHIVED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Delete permanently').command?.();
+    await flushPromises();
     expect(
       wrapper.find('[data-testid="organization-delete-confirm"]').exists(),
     ).toBe(true);
@@ -867,14 +869,11 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     await wrapper
-      .get(`[data-testid="organization-option-${EXTERNAL_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper
-      .get(
-        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
-      )
-      .trigger('click');
+    manageMenuItem(wrapper, 'Promote to allowed').command?.();
+    await flushPromises();
     expect(
       wrapper.find('[data-testid="organization-convert-dialog"]').exists(),
     ).toBe(true);
@@ -908,14 +907,11 @@ describe('ProjectsView', () => {
     });
 
     await wrapper
-      .get(`[data-testid="organization-option-${EXTERNAL_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper
-      .get(
-        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
-      )
-      .trigger('click');
+    manageMenuItem(wrapper, 'Promote to allowed').command?.();
+    await flushPromises();
     await wrapper
       .get('[data-testid="organization-convert-dialog-submit"]')
       .trigger('click');
@@ -934,12 +930,11 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     await wrapper
-      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper
-      .get(`[data-testid="organization-action-unlink-${ALLOWED_ORG_ID}"]`)
-      .trigger('click');
+    manageMenuItem(wrapper, 'Unlink').command?.();
+    await flushPromises();
     expect(
       wrapper.find('[data-testid="organization-unlink-confirm"]').exists(),
     ).toBe(true);
@@ -964,8 +959,11 @@ describe('ProjectsView', () => {
     );
 
     await wrapper
-      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Rename').command?.();
+    await flushPromises();
     await wrapper
       .get('[data-testid="organization-rename-dialog-submit"]')
       .trigger('click');
@@ -990,8 +988,11 @@ describe('ProjectsView', () => {
     );
 
     await wrapper
-      .get(`[data-testid="organization-action-archive-${EXTERNAL_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Archive').command?.();
+    await flushPromises();
     await wrapper
       .get('[data-testid="organization-archive-confirm-submit"]')
       .trigger('click');
@@ -1021,7 +1022,7 @@ describe('ProjectsView', () => {
     });
 
     await wrapper
-      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
     await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
@@ -1031,7 +1032,7 @@ describe('ProjectsView', () => {
     });
 
     await wrapper
-      .get('[data-testid="organization-preset-ungrouped"]')
+      .get('[data-testid="organization-tag-ungrouped"]')
       .trigger('click');
     await flushPromises();
     await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
@@ -1076,12 +1077,11 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     await wrapper
-      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    await wrapper
-      .get(`[data-testid="organization-action-rename-${ALLOWED_ORG_ID}"]`)
-      .trigger('click');
+    manageMenuItem(wrapper, 'Rename').command?.();
+    await flushPromises();
     expect(
       wrapper.find('[data-testid="organization-rename-dialog"]').exists(),
     ).toBe(true);
@@ -1118,6 +1118,34 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders the organizations load error in the tag bar and retries the request', async () => {
+    testMocks.listOrganizations
+      .mockRejectedValueOnce(new Error('Organization list unavailable'))
+      .mockResolvedValueOnce({ data: createOrganizationsFixture() });
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    const tagBar = wrapper.get('[data-testid="organization-tag-bar"]');
+    expect(tagBar.text()).toContain('Organization list unavailable');
+    const retryButton = tagBar.get('[data-testid="organizations-retry"]');
+
+    await retryButton.trigger('click');
+    await flushPromises();
+
+    expect(testMocks.listOrganizations).toHaveBeenCalledTimes(2);
+    expect(
+      wrapper.get('[data-testid="organization-tag-bar"]').text(),
+    ).not.toContain('Organization list unavailable');
+    expect(testMocks.errorToast).toHaveBeenCalledTimes(1);
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'Organization list unavailable',
+      expect.objectContaining({
+        logContext: { action: 'load-organizations', feature: 'organizations' },
+      }),
+    );
   });
 
   it('keeps the initial skeleton until workspace member data resolves', async () => {
@@ -1945,7 +1973,7 @@ describe('ProjectsView', () => {
 
     testMocks.listProjects.mockRejectedValueOnce(new Error('Org data failed'));
     await wrapper
-      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
 
@@ -1962,39 +1990,6 @@ describe('ProjectsView', () => {
     );
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
       '1 rows',
-    );
-    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
-      organizationId: ALLOWED_ORG_ID,
-    });
-    wrapper.unmount();
-  });
-
-  it('keeps the selected organization in the mobile selector while search excludes it', async () => {
-    scopeProjectDataByOrganization([createProject()], [
-      createProject(),
-      createProject(),
-    ]);
-    const wrapper = mountProjectsView(workspaceToken('A'), { mobile: true });
-    await flushPromises();
-
-    const select = wrapper
-      .findAllComponents(Select)
-      .find(
-        (component) =>
-          component.attributes('data-testid') === 'organizations-mobile-select',
-      );
-    if (!select) throw new Error('mobile organization select not found');
-    await select.vm.$emit('update:modelValue', ALLOWED_ORG_ID);
-    await flushPromises();
-
-    await wrapper
-      .get('input[aria-label="Search organizations"]')
-      .setValue('zzz-no-match');
-    await flushPromises();
-
-    expect(select.text()).toContain('Acme Corp · 3 projects');
-    expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe(
-      'Acme Corp',
     );
     expect(testMocks.listProjects).toHaveBeenLastCalledWith({
       organizationId: ALLOWED_ORG_ID,
@@ -2030,7 +2025,7 @@ describe('ProjectsView', () => {
     expect(table.props('page')).toBe(2);
 
     await wrapper
-      .get(`[data-testid="organization-option-${ALLOWED_ORG_ID}"]`)
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
     expect(table.props('page')).toBe(1);
@@ -2044,10 +2039,10 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     await wrapper
-      .get(
-        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
-      )
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Promote to allowed').command?.();
     const dialog = wrapper.getComponent({
       name: 'OrganizationConvertDialog',
     });
@@ -2076,10 +2071,10 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     await wrapper
-      .get(
-        `[data-testid="organization-action-convert-to-allowed-${EXTERNAL_ORG_ID}"]`,
-      )
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
       .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Promote to allowed').command?.();
     const dialog = wrapper.getComponent({
       name: 'OrganizationConvertDialog',
     });
@@ -2102,7 +2097,7 @@ describe('ProjectsView', () => {
     wrapper.unmount();
   });
 
-  it('exposes mobile Manage organization actions and the archived filter', async () => {
+  it('exposes the Manage menu and archived organization actions on mobile', async () => {
     scopeProjectDataByOrganization([createProject()], [
       createProject(),
       createProject(),
@@ -2111,21 +2106,16 @@ describe('ProjectsView', () => {
     await flushPromises();
 
     expect(
-      wrapper.find('[data-testid="organizations-mobile-manage"]').exists(),
+      wrapper.find('[data-testid="organization-manage-menu"]').exists(),
     ).toBe(false);
 
-    const mobileSelect = wrapper
-      .findAllComponents(Select)
-      .find(
-        (component) =>
-          component.attributes('data-testid') === 'organizations-mobile-select',
-      );
-    if (!mobileSelect) throw new Error('mobile organization select not found');
-    await mobileSelect.vm.$emit('update:modelValue', ALLOWED_ORG_ID);
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
     await flushPromises();
 
     const manageButton = wrapper.get(
-      '[data-testid="organizations-mobile-manage"]',
+      '[data-testid="organization-manage-menu"]',
     );
     expect(manageButton.attributes('aria-label')).toBe('Manage Acme Corp');
 
@@ -2140,19 +2130,6 @@ describe('ProjectsView', () => {
       'Unlink',
     ]);
 
-    const archivedSelect = wrapper
-      .findAllComponents(Select)
-      .find(
-        (component) =>
-          component.attributes('data-testid') === 'organizations-archived-select',
-      );
-    if (!archivedSelect) throw new Error('mobile archived select not found');
-    await archivedSelect.vm.$emit('update:modelValue', 'archived');
-    await flushPromises();
-    expect(
-      wrapper.findComponent({ name: 'OrganizationsList' }).props('archivedFilter'),
-    ).toBe('archived');
-
     items.find((item) => item.label === 'Archive')!.command!();
     await flushPromises();
     const dialog = wrapper.getComponent({
@@ -2163,6 +2140,54 @@ describe('ProjectsView', () => {
       .trigger('click');
     await flushPromises();
     expect(testMocks.archiveOrganization).toHaveBeenCalledWith(ALLOWED_ORG_ID);
+    wrapper.unmount();
+  });
+
+  it('toggles the manage menu popup from the manage button click', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    // Preset selections keep the management actions hidden; only a real
+    // organization exposes the manage button.
+    expect(
+      wrapper.find('[data-testid="organization-manage-menu"]').exists(),
+    ).toBe(false);
+
+    await wrapper
+      .get('[data-testid="organization-tag-ungrouped"]')
+      .trigger('click');
+    await flushPromises();
+    expect(
+      wrapper.find('[data-testid="organization-manage-menu"]').exists(),
+    ).toBe(false);
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    const manageButton = wrapper.get(
+      '[data-testid="organization-manage-menu"]',
+    );
+    expect(manageButton.attributes('aria-label')).toBe('Manage Acme Corp');
+    expect(manageButton.attributes('aria-haspopup')).toBe('menu');
+
+    // The popup is teleported to the document body, so a real toggle must be
+    // verified there instead of through the wrapper.
+    await manageButton.trigger('click');
+    await flushPromises();
+
+    const menu = document.body.querySelector('ul[role="menu"]');
+    expect(menu?.getAttribute('aria-label')).toBe('Organization actions');
+    const menuItems = Array.from(
+      menu?.querySelectorAll('[role="menuitem"]') ?? [],
+    );
+    expect(menuItems.map((item) => item.getAttribute('aria-label'))).toEqual([
+      'Rename',
+      'Archive',
+      'Unlink',
+    ]);
+
     wrapper.unmount();
   });
 });

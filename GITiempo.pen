@@ -26155,7 +26155,7 @@
                                       "type": "frame",
                                       "id": "CIEaZ",
                                       "name": "ITSUA-team",
-                                      "width": 115,
+                                      "width": 141,
                                       "height": 32,
                                       "stroke": "$color-divider",
                                       "strokeWidth": 1,
@@ -26169,6 +26169,29 @@
                                       ],
                                       "alignItems": "center",
                                       "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "bJ4qvN",
+                                          "name": "ITSUA-team avatar",
+                                          "width": 20,
+                                          "height": 20,
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "kT9wzM",
+                                              "name": "ITSUA-team avatar initials",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "$font-sans",
+                                              "fontSize": 10,
+                                              "fontWeight": "600",
+                                              "content": "IT"
+                                            }
+                                          ]
+                                        },
                                         {
                                           "type": "text",
                                           "id": "FSGFM",
@@ -26196,7 +26219,7 @@
                                       "id": "X14b7R",
                                       "name": "Studio North",
                                       "context": "Selected organization context.",
-                                      "width": 114,
+                                      "width": 140,
                                       "height": 32,
                                       "stroke": "$color-accent-tint",
                                       "strokeWidth": 1,
@@ -26210,6 +26233,29 @@
                                       ],
                                       "alignItems": "center",
                                       "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "dR7nQx",
+                                          "name": "Studio North avatar",
+                                          "width": 20,
+                                          "height": 20,
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "mL2sPk",
+                                              "name": "Studio North avatar initials",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "$font-sans",
+                                              "fontSize": 10,
+                                              "fontWeight": "600",
+                                              "content": "SN"
+                                            }
+                                          ]
+                                        },
                                         {
                                           "type": "text",
                                           "id": "h5gONO",
@@ -28119,7 +28165,7 @@
                               "type": "frame",
                               "id": "A4Kri",
                               "name": "ITSUA-team",
-                              "width": 115,
+                              "width": 141,
                               "height": 32,
                               "stroke": "$color-divider",
                               "strokeWidth": 1,
@@ -28133,6 +28179,29 @@
                               ],
                               "alignItems": "center",
                               "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "eW5tHf",
+                                  "name": "ITSUA-team avatar",
+                                  "width": 20,
+                                  "height": 20,
+                                  "fill": "$color-accent-tint",
+                                  "cornerRadius": 10,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "qZ8cXa",
+                                      "name": "ITSUA-team avatar initials",
+                                      "fill": "$color-brand",
+                                      "fontFamily": "$font-sans",
+                                      "fontSize": 10,
+                                      "fontWeight": "600",
+                                      "content": "IT"
+                                    }
+                                  ]
+                                },
                                 {
                                   "type": "text",
                                   "id": "xzQfJ",
@@ -28160,7 +28229,7 @@
                               "id": "LY2QE",
                               "name": "Studio North",
                               "context": "Selected organization context.",
-                              "width": 114,
+                              "width": 140,
                               "height": 32,
                               "stroke": "$color-accent-tint",
                               "strokeWidth": 1,
@@ -28174,6 +28243,29 @@
                               ],
                               "alignItems": "center",
                               "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "fX3gRy",
+                                  "name": "Studio North avatar",
+                                  "width": 20,
+                                  "height": 20,
+                                  "fill": "$color-accent-tint",
+                                  "cornerRadius": 10,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "nB6jWc",
+                                      "name": "Studio North avatar initials",
+                                      "fill": "$color-brand",
+                                      "fontFamily": "$font-sans",
+                                      "fontSize": 10,
+                                      "fontWeight": "600",
+                                      "content": "SN"
+                                    }
+                                  ]
+                                },
                                 {
                                   "type": "text",
                                   "id": "g3WTR",
@@ -29493,7 +29585,7 @@
                                   "type": "frame",
                                   "id": "R7OFS",
                                   "name": "ITSUA-team",
-                                  "width": 115,
+                                  "width": 141,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29507,6 +29599,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "gL7pHc",
+                                      "name": "ITSUA-team avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "rM3wYb",
+                                          "name": "ITSUA-team avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "IT"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "u3BKuT",
@@ -29533,7 +29648,7 @@
                                   "type": "frame",
                                   "id": "xf0bI",
                                   "name": "Studio North",
-                                  "width": 114,
+                                  "width": 140,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29547,6 +29662,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "hY9qXd",
+                                      "name": "Studio North avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "sT5nWf",
+                                          "name": "Studio North avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "SN"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "NwDGX",
@@ -29763,7 +29901,7 @@
                                   "type": "frame",
                                   "id": "MtUV9",
                                   "name": "ITSUA-team",
-                                  "width": 115,
+                                  "width": 141,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29777,6 +29915,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "iU2kRb",
+                                      "name": "ITSUA-team avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "vC7sYg",
+                                          "name": "ITSUA-team avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "IT"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "t8K4xi",
@@ -29803,7 +29964,7 @@
                                   "type": "frame",
                                   "id": "rUSCs",
                                   "name": "Studio North",
-                                  "width": 114,
+                                  "width": 140,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29817,6 +29978,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "jV4mTe",
+                                      "name": "Studio North avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "wD8qZd",
+                                          "name": "Studio North avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "SN"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "jgULe",
