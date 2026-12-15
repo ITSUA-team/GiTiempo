@@ -31,6 +31,7 @@ const validConfig = {
   grouping: ['project', 'user'],
   memberId: null,
   projectIds: null,
+  organizationIds: null,
 };
 
 describe('Saved reports (e2e)', () => {
