@@ -43,10 +43,12 @@ const canAccessReports = computed(() =>
   Boolean(authStore.accessToken && scope.value.workspaceId && scope.value.userId) &&
   (scope.value.role === 'admin' || scope.value.role === 'pm'),
 );
+const isAdminScope = computed(() => scope.value.role === 'admin');
 
 // Must precede useReportsData: the selectedProjectIds getter is read during its setup.
 const tableFilters = ref(createDefaultReportTableFilters());
 const {
+  allProjectOptions,
   dateRange,
   exportReportPdf,
   grouping,
@@ -57,7 +59,11 @@ const {
   loadError,
   loading,
   memberOptions,
+  organizationOptions,
+  organizationsLoaded,
   projectOptions,
+  projectOrganizationById,
+  projectsLoaded,
   refresh,
   rows,
   summary,
@@ -70,6 +76,7 @@ const {
     });
   },
   scope,
+  selectedOrganizationIds: () => tableFilters.value.organizationIds,
   selectedProjectIds: () => tableFilters.value.projectIds,
 });
 
@@ -97,11 +104,25 @@ const savedReports = useSavedReports({
     if (fallbacks.length > 0) {
       const messages: string[] = [];
 
+      if (fallbacks.includes('organization')) {
+        messages.push(
+          state.filters.organizationIds === null
+            ? 'This report referenced organizations you can no longer see. Showing all instead.'
+            : 'Some organizations in this report are no longer available and were removed from the filter.',
+        );
+      }
+
       if (fallbacks.includes('project')) {
         messages.push(
           state.filters.projectIds === null
             ? 'This report referenced projects you can no longer see. Showing all instead.'
             : 'Some projects in this report are no longer available and were removed from the filter.',
+        );
+      }
+
+      if (fallbacks.includes('project-org-mismatch')) {
+        messages.push(
+          'Some projects in this report don\'t belong to the selected organizations and were removed from the filter.',
         );
       }
 
@@ -116,7 +137,24 @@ const savedReports = useSavedReports({
   },
   resolveOptions: () => ({
     availableMemberIds: memberOptions.value.map((option) => option.value),
-    availableProjectIds: projectOptions.value.map((option) => option.value),
+    // PMs never load the admin-only organization list: null skips the
+    // availability check and the server scopes their report rows instead.
+    availableOrganizationIds:
+      isAdminScope.value && organizationsLoaded.value
+        ? organizationOptions.value.map((option) => option.value)
+        : null,
+    // Availability is the workspace-wide project list: a preset project from
+    // another organization is still visible here and is handled by the
+    // project↔organization consistency check below.
+    availableProjectIds: projectsLoaded.value
+      ? allProjectOptions.value.map((option) => option.value)
+      : null,
+    // An empty map before the projects load would drop every preset project,
+    // so undefined skips the cross-check instead.
+    projectOrganizationById:
+      projectOrganizationById.value.size > 0
+        ? projectOrganizationById.value
+        : undefined,
   }),
 });
 
@@ -131,6 +169,7 @@ watch(
   () => {
     presetVisit.value += 1;
     savedReports.reset();
+    tableFilters.value.organizationIds = null;
     tableFilters.value.projectIds = null;
     tableFilters.value.memberId = null;
     if (canAccessReports.value) {
@@ -172,7 +211,9 @@ async function handleDeleteReport(id: string): Promise<void> {
   await savedReports.remove(id);
 }
 const tableRows = computed(() =>
-  filterReportRows(rows.value, tableFilters.value),
+  // The organization scope is also applied before the server responds, hiding
+  // stale rows from organizations that are no longer selected.
+  filterReportRows(rows.value, tableFilters.value, projectOrganizationById.value),
 );
 const reportDateRangeError = computed(() =>
   getReportDateRangeError(dateRange.value),
@@ -200,6 +241,21 @@ const selectedProjectLabel = computed(() => {
     .filter((option) => selectedIds.includes(option.value))
     .map((option) => option.label)
     .join(', ');
+});
+const selectedOrganizationLabel = computed(() => {
+  const selectedIds = tableFilters.value.organizationIds;
+
+  if (!selectedIds || selectedIds.length === 0) {
+    return null;
+  }
+
+  // PM scopes never load organization options, leaving no labels to join.
+  return (
+    organizationOptions.value
+      .filter((option) => selectedIds.includes(option.value))
+      .map((option) => option.label)
+      .join(', ') || null
+  );
 });
 const selectedMemberLabel = computed(
   () =>
@@ -292,6 +348,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           grouping: grouping.value,
           memberLabel: selectedMemberLabel.value,
           now: new Date(),
+          organizationLabel: selectedOrganizationLabel.value,
           projectLabel: selectedProjectLabel.value,
           rows: displayRows,
           totals,
@@ -396,7 +453,9 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           v-model:grouping="grouping"
           :rows="tableRows"
           :loading="loading || isDateRangeChangePending"
+          :organization-options="organizationOptions"
           :project-options="projectOptions"
+          :project-organization-by-id="projectOrganizationById"
           :member-options="memberOptions"
         >
           <template #actions>

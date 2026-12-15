@@ -37,6 +37,12 @@ describe("timeReportRequestSchema", () => {
     expect(result.projectIds).toEqual([]);
   });
 
+  it("accepts an empty organizationIds array as all in-scope organizations", () => {
+    const result = timeReportRequestSchema.parse({ organizationIds: [] });
+
+    expect(result.organizationIds).toEqual([]);
+  });
+
   it("parses a one-level groupBy path", () => {
     const result = timeReportRequestSchema.parse({ groupBy: ["user"] });
 
@@ -151,6 +157,21 @@ describe("timeReportRequestSchema", () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path[0]).toBe("projectIds");
+  });
+
+  it("rejects an organizationIds array with more than 100 entries", () => {
+    // Caps the array so one request cannot carry unboundedly many
+    // organization IDs.
+    const manyOrganizationIds = Array.from(
+      { length: 101 },
+      (_, index) => `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${8000 + index}`,
+    );
+    const result = timeReportRequestSchema.safeParse({
+      organizationIds: manyOrganizationIds,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path[0]).toBe("organizationIds");
   });
 });
 

@@ -4,7 +4,7 @@
 
 ### 1. Shared Contracts
 
-- [x] 1.1 In `packages/shared/src/contracts/reports.ts`, replace `projectId: z.uuid().optional()` with `projectIds: z.array(z.uuid()).min(1).optional()` in `timeReportFilterShape`. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
+- [x] 1.1 In `packages/shared/src/contracts/reports.ts`, replace `projectId: z.uuid().optional()` with `projectIds: z.array(z.uuid()).max(100).optional()` in `timeReportFilterShape`. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
 - [x] 1.2 In `packages/shared/src/contracts/saved-reports.ts`, replace `projectId: z.uuid().nullable().default(null)` with `projectIds: z.array(z.uuid()).nullable().default(null)` in both `savedReportConfigSchema` and `storedSavedReportConfigSchema`. Add a `.transform()` on `storedSavedReportConfigSchema` that migrates legacy `{ projectId: "<uuid>" }` to `{ projectIds: ["<uuid>"] }` on read. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
 - [x] 1.3 Add unit tests for the legacy `projectId` → `projectIds` transform in the stored schema: single UUID becomes a one-element array; null stays null; missing field defaults to null. Verify `pnpm --filter @gitiempo/shared test` passes.
 - [x] 1.4 Run `pnpm openapi:export` and verify the exported OpenAPI spec reflects `projectIds` as an array. Commit the regenerated spec.
@@ -50,33 +50,33 @@
 - [x] 7.5 Run `pnpm --filter admin-web test` and verify all admin-web tests pass including updated reports tests.
 - [x] 7.6 Run `openspec validate --strict` for this change and verify it passes.
 
-## Phase 2 — Organization Filter (BLOCKED on issue #617 / PR #618)
+## Phase 2 — Organization Filter
 
-> Phase 2 tasks are defined here for planning completeness. They MUST NOT be started until the `workspace_organizations` table and `projects.organizationId` FK from PR #618 are merged into main.
+> Phase 2 was unblocked after PR #618 merged the `workspace_organizations` table and `projects.organizationId` FK into main.
 
 ### 8. Shared Contracts — Organization Filter
 
-- [ ] 8.1 In `packages/shared/src/contracts/reports.ts`, add `organizationIds: z.array(z.uuid()).min(1).optional()` to `timeReportFilterShape`. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
-- [ ] 8.2 In `packages/shared/src/contracts/saved-reports.ts`, add `organizationIds: z.array(z.uuid()).nullable().default(null)` to both `savedReportConfigSchema` and `storedSavedReportConfigSchema`. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
-- [ ] 8.3 Run `pnpm openapi:export` and verify the exported spec includes `organizationIds`.
+- [x] 8.1 In `packages/shared/src/contracts/reports.ts`, add `organizationIds: z.array(z.uuid()).max(100).optional()` to `timeReportFilterShape`. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
+- [x] 8.2 In `packages/shared/src/contracts/saved-reports.ts`, add `organizationIds: z.array(z.uuid()).nullable().default(null)` to both `savedReportConfigSchema` and `storedSavedReportConfigSchema`. Verify `pnpm --filter @gitiempo/shared typecheck` passes.
+- [x] 8.3 Run `pnpm openapi:export` and verify the exported spec includes `organizationIds`.
 
 ### 9. Backend API — Organization Filter
 
-- [ ] 9.1 In `apps/api/src/reports/services/reports.service.ts`, add: when `query.organizationIds` is a non-empty array, push `inArray(projects.organizationId, query.organizationIds)` to conditions. Verify `pnpm --filter @gitiempo/api typecheck` passes.
-- [ ] 9.2 Add unit tests: single organization filter, multiple organizations, combined `projectIds` + `organizationIds` AND logic, PM scope with organization filter. Verify `pnpm --filter @gitiempo/api test` passes.
-- [ ] 9.3 Add e2e tests for `POST /reports/time` with `organizationIds`. Verify e2e suite passes.
+- [x] 9.1 In `apps/api/src/reports/services/reports.service.ts`, add: when `query.organizationIds` is a non-empty array, push `inArray(projects.organizationId, query.organizationIds)` to conditions. Verify `pnpm --filter @gitiempo/api typecheck` passes.
+- [x] 9.2 Add unit tests: single organization filter, multiple organizations, combined `projectIds` + `organizationIds` AND logic, PM scope with organization filter. Verify `pnpm --filter @gitiempo/api test` passes.
+- [x] 9.3 Add e2e tests for `POST /reports/time` with `organizationIds`. Verify e2e suite passes.
 
 ### 10. Frontend — Organization Filter UI
 
-- [ ] 10.1 Add an organization multi-select filter control to `ReportsTable.vue` next to the project multi-select. Populate options from the organizations API (from #617). When organizations are selected, the project multi-select can optionally narrow to projects in those organizations (UX decision — see Open Questions in design.md). Verify `pnpm --filter admin-web typecheck` passes.
-- [ ] 10.2 Update `useReportFilters.ts`, `report-view-model.ts`, and `report-data-helpers.ts` to carry `organizationIds` through the filter and fetch pipeline. Verify typecheck passes.
-- [ ] 10.3 Update saved-report config to persist and restore `organizationIds[]` with array-aware availability checking. Verify tests pass.
-- [ ] 10.4 Add component and composable tests for the organization filter. Verify `pnpm --filter admin-web test` passes.
+- [x] 10.1 Add an organization multi-select filter control to `ReportsTable.vue` next to the project multi-select. Populate options from the organizations API (from #617). When organizations are selected, the project multi-select can optionally narrow to projects in those organizations (UX decision — see Open Questions in design.md). Verify `pnpm --filter admin-web typecheck` passes.
+- [x] 10.2 Update `useReportFilters.ts`, `report-view-model.ts`, and `report-data-helpers.ts` to carry `organizationIds` through the filter and fetch pipeline. Verify typecheck passes.
+- [x] 10.3 Update saved-report config to persist and restore `organizationIds[]` with array-aware availability checking. Verify tests pass.
+- [x] 10.4 Add component and composable tests for the organization filter. Verify `pnpm --filter admin-web test` passes.
 
 ### 11. Docs — Phase 2
 
-- [ ] 11.1 Update `docs/ui/pages-admin.md` Reports section to document the organization filter and the combination of project + organization filters.
+- [x] 11.1 Update `docs/ui/pages-admin.md` Reports section to document the organization filter and the combination of project + organization filters.
 
 ### 12. Integration Verification — Phase 2
 
-- [ ] 12.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `openspec validate --strict`. Verify all pass.
+- [x] 12.1 Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `openspec validate --strict`. Verify all pass.

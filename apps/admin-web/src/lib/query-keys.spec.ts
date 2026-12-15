@@ -30,6 +30,7 @@ describe('admin-web query keys', () => {
         dateTo: '2026-05-08T00:00:00.000Z',
         groupBy: ['project'],
         limit: 100,
+        organizationIds: ['org-1'],
         page: 2,
         projectIds: ['project-1'],
         search: 'reports',
@@ -42,6 +43,7 @@ describe('admin-web query keys', () => {
       dateTo: '2026-05-08T00:00:00.000Z',
       groupBy: ['project'],
       limit: 100,
+      organizationIds: ['org-1'],
       page: 2,
       projectIds: ['project-1'],
       search: 'reports',
@@ -57,8 +59,20 @@ describe('admin-web query keys', () => {
     ).toEqual(normalizeTimeReportQuery({ projectIds: ['project-a', 'project-b'] }));
   });
 
+  it('normalizes report organizationIds order-insensitively', () => {
+    expect(
+      normalizeTimeReportQuery({ organizationIds: ['org-b', 'org-a'] }),
+    ).toEqual(normalizeTimeReportQuery({ organizationIds: ['org-a', 'org-b'] }));
+  });
+
   it('normalizes an empty report project selection to null', () => {
     expect(normalizeTimeReportQuery({ projectIds: [] }).projectIds).toBeNull();
+  });
+
+  it('normalizes an empty report organization selection to null', () => {
+    expect(
+      normalizeTimeReportQuery({ organizationIds: [] }).organizationIds,
+    ).toBeNull();
   });
 
   it('includes role/user/workspace scope and report filters in keys', () => {
@@ -74,6 +88,7 @@ describe('admin-web query keys', () => {
         dateTo: null,
         groupBy: ['project'],
         limit: null,
+        organizationIds: null,
         page: 1,
         projectIds: null,
         search: null,

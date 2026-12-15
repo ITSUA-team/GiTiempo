@@ -8,7 +8,7 @@ GitHub issue #602 asks for the ability to see all time tracked for a client that
 
 ### Phase 1 — Multi-project filter (independent of #617)
 
-- **BREAKING**: Replace `projectId: z.uuid().optional()` with `projectIds: z.array(z.uuid()).min(1).optional()` in the `POST /reports/time` request contract (`packages/shared/src/contracts/reports.ts`)
+- **BREAKING**: Replace `projectId: z.uuid().optional()` with `projectIds: z.array(z.uuid()).max(100).optional()` in the `POST /reports/time` request contract (`packages/shared/src/contracts/reports.ts`)
 - **BREAKING**: Replace `projectId: z.uuid().nullable()` with `projectIds: z.array(z.uuid()).nullable()` in `savedReportConfigSchema` and `storedSavedReportConfigSchema` (`packages/shared/src/contracts/saved-reports.ts`)
 - Update the reports service (`apps/api/src/reports/services/reports.service.ts`) to use `inArray(projects.id, query.projectIds)` instead of `eq(projects.id, query.projectId)`
 - Update the admin-web reports page to send a single `POST /reports/time` with `projectIds` instead of looping visible projects with N requests
@@ -18,7 +18,7 @@ GitHub issue #602 asks for the ability to see all time tracked for a client that
 
 ### Phase 2 — Organization filter (blocked on #617 landing)
 
-- Add `organizationIds: z.array(z.uuid()).min(1).optional()` to the `POST /reports/time` request contract
+- Add `organizationIds: z.array(z.uuid()).max(100).optional()` to the `POST /reports/time` request contract
 - Add `organizationIds: z.array(z.uuid()).nullable()` to saved report config schemas
 - Update the reports service to filter by `inArray(projects.organizationId, query.organizationIds)` when provided — both `projectIds` and `organizationIds` can be combined (AND logic: entries must match at least one selected project AND at least one selected organization)
 - Add an organization multi-select filter to the admin-web reports page UI

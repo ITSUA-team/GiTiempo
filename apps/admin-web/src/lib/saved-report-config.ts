@@ -6,6 +6,7 @@ import {
 import {
   createDefaultReportTableFilters,
   getDefaultReportDateRange,
+  reconcileProjectSelection,
 } from './report-view-model';
 import type { DateRangeValue } from '@gitiempo/web-shared';
 import {
@@ -33,13 +34,26 @@ export interface SavedReportState {
   filters: ReportTableFilters;
 }
 
-/** Which identity filters were dropped because they are no longer available. */
-export type SavedReportFallback = 'project' | 'member';
+/**
+ * Which identity filters were dropped when loading a preset (no longer
+ * available, or outside the surviving organization scope).
+ */
+export type SavedReportFallback =
+  | 'project'
+  | 'project-org-mismatch'
+  | 'member'
+  | 'organization';
 
 export interface ApplyConfigOptions {
   /** Ids the user can currently choose. `null` skips the availability check. */
+  availableOrganizationIds?: readonly string[] | null;
   availableProjectIds?: readonly string[] | null;
   availableMemberIds?: readonly string[] | null;
+  /**
+   * Organization id (or null when unassigned) per available project. Omitting
+   * it skips the preset's project↔organization consistency check.
+   */
+  projectOrganizationById?: ReadonlyMap<string, string | null>;
 }
 
 export interface AppliedConfig {
@@ -96,6 +110,7 @@ export function buildConfigFromState(
     },
     grouping: toApiGrouping(state.grouping),
     memberId: state.filters.memberId,
+    organizationIds: state.filters.organizationIds,
     projectIds: state.filters.projectIds,
   });
 
@@ -151,11 +166,25 @@ export function applyConfigToState(
   config: SavedReportConfig,
   options: ApplyConfigOptions = {},
 ): AppliedConfig {
+  const organizations = keepAvailableIds(
+    config.organizationIds,
+    options.availableOrganizationIds,
+  );
   const projects = keepAvailableIds(config.projectIds, options.availableProjectIds);
   const member = keepAvailable(config.memberId, options.availableMemberIds);
+  // Keeps the preset's projects inside its surviving organizations (see
+  // reconcileProjectSelection).
+  const reconciledProjects = reconcileProjectSelection(
+    projects.ids,
+    options.projectOrganizationById,
+    organizations.ids,
+  );
+  const hasProjectOrganizationMismatch = reconciledProjects !== projects.ids;
 
   const fallbacks: SavedReportFallback[] = [];
+  if (organizations.dropped) fallbacks.push('organization');
   if (projects.dropped) fallbacks.push('project');
+  if (hasProjectOrganizationMismatch) fallbacks.push('project-org-mismatch');
   if (member.dropped) fallbacks.push('member');
 
   const dateRange: ReportDateRange = [
@@ -174,7 +203,8 @@ export function applyConfigToState(
         global: config.filters.global,
         hours: config.filters.hours,
         memberId: member.id,
-        projectIds: projects.ids,
+        organizationIds: organizations.ids,
+        projectIds: reconciledProjects,
       },
       grouping: toUiGrouping(config.grouping),
     },
@@ -210,6 +240,7 @@ function countActiveFilters(config: SavedReportConfig): number {
     filters.billableShare !== 'any',
     filters.hours !== 'any',
     filters.global.trim() !== '',
+    config.organizationIds !== null && config.organizationIds.length > 0,
     config.projectIds !== null && config.projectIds.length > 0,
     config.memberId !== null,
   ].filter(Boolean).length;
@@ -262,6 +293,7 @@ export function normaliseConfig(config: SavedReportConfig): string {
   return JSON.stringify([
     ['absolute', parsed.dateRange.dateFrom, parsed.dateRange.dateTo],
     parsed.grouping,
+    [...(parsed.organizationIds ?? [])].sort(),
     [...(parsed.projectIds ?? [])].sort(),
     parsed.memberId ?? '',
     parsed.filters.activity,

@@ -3,6 +3,8 @@ import { defineComponent, ref, shallowRef } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  OrganizationSummary,
+  OrganizationsListResponse,
   ProjectListResponse,
   ProjectResponse,
   ReportDocument,
@@ -11,7 +13,10 @@ import type {
   WorkspaceMemberListResponse,
 } from '@gitiempo/shared';
 
-import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
+import {
+  createTestQueryClient,
+  createTestQueryPlugin,
+} from '@/test/query-client';
 import { reportsKeys, adminProjectsKeys } from '@/lib/query-keys';
 import { useReportsData } from './useReportsData';
 
@@ -19,6 +24,7 @@ const workspaceId = '44444444-4444-4444-8444-444444444444';
 const projectOrionId = '11111111-1111-4111-8111-111111111111';
 const projectBillingId = '11111111-1111-4111-8111-111111111112';
 const projectInactiveId = '11111111-1111-4111-8111-111111111113';
+const organizationOrionId = '22222222-2222-4222-8222-222222222222';
 const alexId = '33333333-3333-4333-8333-333333333333';
 const ninaId = '33333333-3333-4333-8333-333333333334';
 const zoeId = '33333333-3333-4333-8333-333333333335';
@@ -90,7 +96,10 @@ function createLeafReportRow({
 }
 
 function createReportResponse(items: TimeReportRow[]): TimeReportResponse {
-  const totalSeconds = items.reduce((total, item) => total + item.totalSeconds, 0);
+  const totalSeconds = items.reduce(
+    (total, item) => total + item.totalSeconds,
+    0,
+  );
   const billableSeconds = items.reduce(
     (total, item) => total + item.billableSeconds,
     0,
@@ -115,22 +124,33 @@ function createReportResponse(items: TimeReportRow[]): TimeReportResponse {
 }
 
 const projects: ProjectListResponse = [
-  createProject(projectOrionId, 'Project Orion', [
+  createProject(
+    projectOrionId,
+    'Project Orion',
+    [
+      {
+        avatarUrl: null,
+        displayName: 'Alex Admin',
+        email: 'alex@example.com',
+        role: 'admin',
+        userId: alexId,
+      },
+      {
+        avatarUrl: null,
+        displayName: 'Nina PM',
+        email: 'nina@example.com',
+        role: 'pm',
+        userId: ninaId,
+      },
+    ],
     {
-      avatarUrl: null,
-      displayName: 'Alex Admin',
-      email: 'alex@example.com',
-      role: 'admin',
-      userId: alexId,
+      organization: {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationOrionId,
+      },
     },
-    {
-      avatarUrl: null,
-      displayName: 'Nina PM',
-      email: 'nina@example.com',
-      role: 'pm',
-      userId: ninaId,
-    },
-  ]),
+  ),
   createProject(projectBillingId, 'Billing API', [
     {
       avatarUrl: null,
@@ -238,14 +258,18 @@ function mountWithQuery(
 function createReportsClientMocks() {
   return {
     exportReportPdf: vi.fn(),
-    getTimeReport: vi.fn(async (query: { projectIds?: string[] }) => {
-      const requestedProjectIds = query.projectIds ?? [...reportRowsByProject.keys()];
-      const rows = requestedProjectIds.flatMap(
-        (projectId) => reportRowsByProject.get(projectId) ?? [],
-      );
+    getTimeReport: vi.fn(
+      async (query: { organizationIds?: string[]; projectIds?: string[] }) => {
+        const requestedProjectIds = query.projectIds ?? [
+          ...reportRowsByProject.keys(),
+        ];
+        const rows = requestedProjectIds.flatMap(
+          (projectId) => reportRowsByProject.get(projectId) ?? [],
+        );
 
-      return createReportResponse(rows);
-    }),
+        return createReportResponse(rows);
+      },
+    ),
   };
 }
 
@@ -269,17 +293,54 @@ function createMembersClientMocks(members = workspaceMembers) {
   };
 }
 
+function createOrganization(
+  id: string,
+  displayName: string,
+  overrides: Partial<OrganizationSummary> = {},
+): OrganizationSummary {
+  return {
+    activeProjectCount: 0,
+    activeTaskCount: 0,
+    avatarUrl: null,
+    canonicalLogin: null,
+    classification: 'manual',
+    createdAt: '2026-05-01T10:00:00.000Z',
+    displayName,
+    id,
+    isArchived: false,
+    projectCount: 0,
+    runningTimeEntryCount: 0,
+    updatedAt: '2026-05-01T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+const organizations: OrganizationsListResponse = {
+  data: [createOrganization(organizationOrionId, 'Orion Group')],
+};
+
+function createOrganizationsClientMocks(
+  data: OrganizationsListResponse = { data: [] },
+) {
+  return {
+    listOrganizations: vi.fn().mockResolvedValue(data),
+  };
+}
+
 function mountReports(
   options: Parameters<typeof useReportsData>[0],
   queryClient = createTestQueryClient(),
 ) {
   let reports!: ReturnType<typeof useReportsData>;
-  const wrapper = mountWithQuery(defineComponent({
-    setup() {
-      reports = useReportsData(options);
-      return () => null;
-    },
-  }), queryClient);
+  const wrapper = mountWithQuery(
+    defineComponent({
+      setup() {
+        reports = useReportsData(options);
+        return () => null;
+      },
+    }),
+    queryClient,
+  );
   return { reports, wrapper, queryClient };
 }
 
@@ -309,6 +370,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -318,7 +380,9 @@ describe('useReportsData', () => {
 
     // One unscoped request covers every project when nothing is selected.
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds,
+    ).toBeUndefined();
     expect(membersClient.listMembers).toHaveBeenCalledTimes(1);
     expect(reports.memberOptions.value).toEqual([
       { label: 'Alex Admin', value: alexId },
@@ -367,6 +431,7 @@ describe('useReportsData', () => {
             reports = useReportsData({
               enabled,
               membersClient,
+              organizationsClient: createOrganizationsClientMocks(),
               projectsClient: { listProjects },
               reportsClient,
               scope: createScope(),
@@ -399,7 +464,11 @@ describe('useReportsData', () => {
     staleReturn.unmount();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
-    expect(queryClient.getQueriesData({ queryKey: reportsKeys.all(createScope().value) })).toEqual([]);
+    expect(
+      queryClient.getQueriesData({
+        queryKey: reportsKeys.all(createScope().value),
+      }),
+    ).toEqual([]);
     const expiredReturn = mountReports();
     expect(reports.hasRetainedRows.value).toBe(false);
     await flushPromises();
@@ -415,30 +484,48 @@ describe('useReportsData', () => {
     ];
     const reportsClient = {
       exportReportPdf: vi.fn(),
-      getTimeReport: vi.fn(async (query: { page?: number; projectIds?: string[] }) => {
-        const page = query?.page ?? 1;
-        const response = createReportResponse(allRows.slice(page - 1, page));
-        response.meta = { limit: 100, page, total: allRows.length, totalPages: allRows.length };
-        return response;
-      }),
+      getTimeReport: vi.fn(
+        async (query: { page?: number; projectIds?: string[] }) => {
+          const page = query?.page ?? 1;
+          const response = createReportResponse(allRows.slice(page - 1, page));
+          response.meta = {
+            limit: 100,
+            page,
+            total: allRows.length,
+            totalPages: allRows.length,
+          };
+          return response;
+        },
+      ),
     };
     let reports!: ReturnType<typeof useReportsData>;
-    const wrapper = mountWithQuery(defineComponent({
-      setup() {
-        reports = useReportsData({
-          enabled: ref(true),
-          membersClient: createMembersClientMocks(),
-          projectsClient: { listProjects: vi.fn().mockResolvedValue(projects) },
-          reportsClient,
-          scope: createScope(),
-        });
-        return () => null;
-      },
-    }));
+    const wrapper = mountWithQuery(
+      defineComponent({
+        setup() {
+          reports = useReportsData({
+            enabled: ref(true),
+            membersClient: createMembersClientMocks(),
+            organizationsClient: createOrganizationsClientMocks(),
+            projectsClient: {
+              listProjects: vi.fn().mockResolvedValue(projects),
+            },
+            reportsClient,
+            scope: createScope(),
+          });
+          return () => null;
+        },
+      }),
+    );
     await flushPromises();
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
-    expect(reportsClient.getTimeReport.mock.calls.map(([query]) => query?.page)).toEqual([1, 2, 3]);
-    expect(reportsClient.getTimeReport.mock.calls.every(([query]) => query?.projectIds === undefined)).toBe(true);
+    expect(
+      reportsClient.getTimeReport.mock.calls.map(([query]) => query?.page),
+    ).toEqual([1, 2, 3]);
+    expect(
+      reportsClient.getTimeReport.mock.calls.every(
+        ([query]) => query?.projectIds === undefined,
+      ),
+    ).toBe(true);
     expect(reports.rows.value).toHaveLength(3);
     expect(reports.summary.value.totalSeconds).toBe(12600);
     expect(reports.summary.value.entryCount).toBe(3);
@@ -454,7 +541,8 @@ describe('useReportsData', () => {
 
   it('refreshes report inputs once after dependencies settle and keeps the fetch unscoped', async () => {
     const enabled = ref(true);
-    const listProjects = vi.fn()
+    const listProjects = vi
+      .fn()
       .mockResolvedValueOnce(projects)
       .mockResolvedValueOnce([projects[0]]);
     const membersClient = createMembersClientMocks();
@@ -462,6 +550,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -474,7 +563,9 @@ describe('useReportsData', () => {
     await flushPromises();
 
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds,
+    ).toBeUndefined();
     expect(reports.rows.value).toHaveLength(3);
   });
 
@@ -483,8 +574,12 @@ describe('useReportsData', () => {
     const listProjects = vi.fn().mockResolvedValue([projects[0]]);
     const reportsClient = createReportsClientMocks();
     const { reports, wrapper, queryClient } = mountReports({
-      enabled: ref(true), scope, reportsClient,
-      membersClient: createMembersClientMocks(), projectsClient: { listProjects },
+      enabled: ref(true),
+      scope,
+      reportsClient,
+      membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects },
     });
     await flushPromises();
     queryClient.setQueryData(adminProjectsKeys.list(scope.value), projects);
@@ -493,35 +588,59 @@ describe('useReportsData', () => {
     await reports.refresh();
     await flushPromises();
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds,
+    ).toBeUndefined();
     wrapper.unmount();
   });
 
-  it.each([false, true])('rejects late rows after visibility narrows, same tick: %s', async (sameTick) => {
-    const scope = createScope();
-    const listProjects = vi.fn().mockResolvedValue(projects);
-    const reportsClient = createReportsClientMocks();
-    const { reports, wrapper, queryClient } = mountReports({
-      enabled: ref(true), scope, reportsClient,
-      membersClient: createMembersClientMocks(), projectsClient: { listProjects },
-    });
-    await flushPromises();
-    let resolveOld!: (value: TimeReportResponse) => void;
-    reportsClient.getTimeReport
-      .mockImplementationOnce(() => new Promise<TimeReportResponse>((resolve) => { resolveOld = resolve; }))
-      .mockImplementationOnce(() => new Promise<TimeReportResponse>(() => undefined))
-      .mockResolvedValueOnce(createReportResponse(reportRowsByProject.get(projectBillingId) ?? []));
-    const refresh = queryClient.refetchQueries({ queryKey: reportsKeys.all(scope.value) });
-    await flushPromises();
-    queryClient.setQueryData(adminProjectsKeys.list(scope.value), [projects[1]]);
-    if (!sameTick) await flushPromises();
-    resolveOld(createReportResponse(reportRowsByProject.get(projectOrionId) ?? []));
-    await refresh;
-    await flushPromises();
-    expect(reports.rows.value).toEqual([]);
-    expect(reports.hasRetainedRows.value).toBe(false);
-    wrapper.unmount();
-  });
+  it.each([false, true])(
+    'rejects late rows after visibility narrows, same tick: %s',
+    async (sameTick) => {
+      const scope = createScope();
+      const listProjects = vi.fn().mockResolvedValue(projects);
+      const reportsClient = createReportsClientMocks();
+      const { reports, wrapper, queryClient } = mountReports({
+        enabled: ref(true),
+        scope,
+        reportsClient,
+        membersClient: createMembersClientMocks(),
+        organizationsClient: createOrganizationsClientMocks(),
+        projectsClient: { listProjects },
+      });
+      await flushPromises();
+      let resolveOld!: (value: TimeReportResponse) => void;
+      reportsClient.getTimeReport
+        .mockImplementationOnce(
+          () =>
+            new Promise<TimeReportResponse>((resolve) => {
+              resolveOld = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () => new Promise<TimeReportResponse>(() => undefined),
+        )
+        .mockResolvedValueOnce(
+          createReportResponse(reportRowsByProject.get(projectBillingId) ?? []),
+        );
+      const refresh = queryClient.refetchQueries({
+        queryKey: reportsKeys.all(scope.value),
+      });
+      await flushPromises();
+      queryClient.setQueryData(adminProjectsKeys.list(scope.value), [
+        projects[1],
+      ]);
+      if (!sameTick) await flushPromises();
+      resolveOld(
+        createReportResponse(reportRowsByProject.get(projectOrionId) ?? []),
+      );
+      await refresh;
+      await flushPromises();
+      expect(reports.rows.value).toEqual([]);
+      expect(reports.hasRetainedRows.value).toBe(false);
+      wrapper.unmount();
+    },
+  );
 
   it('does not let an older workspace response replace the active report scope', async () => {
     const enabled = ref(true);
@@ -536,44 +655,57 @@ describe('useReportsData', () => {
     let resolveOlder: ((value: TimeReportResponse) => void) | undefined;
     const reportsClient = {
       exportReportPdf: vi.fn(),
-      getTimeReport: vi.fn()
-        .mockImplementationOnce(() => new Promise<TimeReportResponse>((resolve) => {
-          resolveOlder = resolve;
-        }))
-        .mockResolvedValueOnce(createReportResponse([
-          createLeafReportRow({
-            billableSeconds: 42,
-            displayName: 'Current workspace',
-            email: 'current@example.com',
-            entryCount: 1,
-            project: { id: projectOrionId, name: 'Project Orion' },
-            totalSeconds: 42,
-            userId: alexId,
-          }),
-        ])),
+      getTimeReport: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<TimeReportResponse>((resolve) => {
+              resolveOlder = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(
+          createReportResponse([
+            createLeafReportRow({
+              billableSeconds: 42,
+              displayName: 'Current workspace',
+              email: 'current@example.com',
+              entryCount: 1,
+              project: { id: projectOrionId, name: 'Project Orion' },
+              totalSeconds: 42,
+              userId: alexId,
+            }),
+          ]),
+        ),
     };
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope,
     });
 
     await flushPromises();
-    scope.value = { role: 'admin', userId: 'user-2', workspaceId: 'workspace-2' };
+    scope.value = {
+      role: 'admin',
+      userId: 'user-2',
+      workspaceId: 'workspace-2',
+    };
     await flushPromises();
-    resolveOlder!(createReportResponse([
-      createLeafReportRow({
-        billableSeconds: 1,
-        displayName: 'Older workspace',
-        email: 'older@example.com',
-        entryCount: 1,
-        project: { id: projectOrionId, name: 'Project Orion' },
-        totalSeconds: 1,
-        userId: alexId,
-      }),
-    ]));
+    resolveOlder!(
+      createReportResponse([
+        createLeafReportRow({
+          billableSeconds: 1,
+          displayName: 'Older workspace',
+          email: 'older@example.com',
+          entryCount: 1,
+          project: { id: projectOrionId, name: 'Project Orion' },
+          totalSeconds: 1,
+          userId: alexId,
+        }),
+      ]),
+    );
     await flushPromises();
 
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
@@ -590,13 +722,16 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
     });
 
     await flushPromises();
-    reportsClient.getTimeReport.mockRejectedValueOnce(new Error('Temporary outage'));
+    reportsClient.getTimeReport.mockRejectedValueOnce(
+      new Error('Temporary outage'),
+    );
 
     await reports.refresh();
     await flushPromises();
@@ -609,7 +744,10 @@ describe('useReportsData', () => {
 
     let resolveRetry: (() => void) | undefined;
     reportsClient.getTimeReport.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveRetry = () => resolve(createReportResponse([])); }),
+      () =>
+        new Promise((resolve) => {
+          resolveRetry = () => resolve(createReportResponse([]));
+        }),
     );
     const retry = reports.refresh();
     await flushPromises();
@@ -622,7 +760,8 @@ describe('useReportsData', () => {
 
   it('keeps populated reports mounted while project metadata retry is in flight', async () => {
     const enabled = ref(true);
-    const listProjects = vi.fn()
+    const listProjects = vi
+      .fn()
       .mockResolvedValueOnce(projects)
       .mockRejectedValueOnce(new Error('Projects unavailable'));
     const membersClient = createMembersClientMocks();
@@ -631,6 +770,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -645,7 +785,10 @@ describe('useReportsData', () => {
     expect(reports.isInitialLoading.value).toBe(false);
 
     listProjects.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveRetry = resolve; }),
+      () =>
+        new Promise((resolve) => {
+          resolveRetry = resolve;
+        }),
     );
     const retry = reports.refresh();
     await flushPromises();
@@ -691,6 +834,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope('pm'),
@@ -708,7 +852,9 @@ describe('useReportsData', () => {
       { label: 'Nina PM', value: ninaId },
     ]);
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds,
+    ).toBeUndefined();
     expect(reports.rows.value).toHaveLength(3);
   });
 
@@ -732,6 +878,7 @@ describe('useReportsData', () => {
             reports = useReportsData({
               enabled,
               membersClient: createMembersClientMocks(),
+              organizationsClient: createOrganizationsClientMocks(),
               projectsClient: { listProjects },
               reportsClient,
               scope: createScope('pm'),
@@ -752,9 +899,9 @@ describe('useReportsData', () => {
 
     // A selection is sent verbatim, including ids outside the PM scope: the
     // backend's workspace and PM conditions silently narrow the rows.
-    await expect(requestedProjectIds([projectInactiveId, projectOrionId])).resolves.toEqual([
-      [projectInactiveId, projectOrionId],
-    ]);
+    await expect(
+      requestedProjectIds([projectInactiveId, projectOrionId]),
+    ).resolves.toEqual([[projectInactiveId, projectOrionId]]);
     // No request may fan out per project anymore.
   });
 
@@ -766,6 +913,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled: ref(true),
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -774,14 +922,18 @@ describe('useReportsData', () => {
 
     await flushPromises();
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toBeUndefined();
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds,
+    ).toBeUndefined();
     reportsClient.getTimeReport.mockClear();
 
     selection.value = [projectOrionId];
     await flushPromises();
 
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
-    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toEqual([projectOrionId]);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toEqual([
+      projectOrionId,
+    ]);
     expect(reports.rows.value).toEqual([
       expect.objectContaining({
         memberIds: [alexId],
@@ -796,6 +948,180 @@ describe('useReportsData', () => {
     ]);
   });
 
+  it('exposes organization options for the report filter', async () => {
+    const enabled = ref(true);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const organizationsClient = createOrganizationsClientMocks(organizations);
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled,
+      membersClient: createMembersClientMocks(),
+      organizationsClient,
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+    });
+
+    await flushPromises();
+
+    expect(organizationsClient.listOrganizations).toHaveBeenCalledTimes(1);
+    expect(organizationsClient.listOrganizations).toHaveBeenCalledWith({
+      includeArchived: true,
+    });
+    expect(reports.organizationOptions.value).toEqual([
+      { label: 'Orion Group', value: organizationOrionId },
+    ]);
+  });
+
+  it('skips the admin-only organization fetch for a PM scope even when the client is wired', async () => {
+    const enabled = ref(true);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const organizationsClient = createOrganizationsClientMocks(organizations);
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled,
+      membersClient: createMembersClientMocks(),
+      organizationsClient,
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope('pm'),
+    });
+
+    await flushPromises();
+
+    expect(organizationsClient.listOrganizations).not.toHaveBeenCalled();
+    expect(reports.organizationOptions.value).toEqual([]);
+    expect(reports.loadError.value).toBeNull();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reports.rows.value).toHaveLength(3);
+  });
+
+  it('narrows project options to the selected organizations', async () => {
+    const selection = ref<string[] | null>(null);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(organizations),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedOrganizationIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reports.loadError.value).toBeNull();
+    expect(reports.projectOptions.value).toEqual([
+      { label: 'Billing API', value: projectBillingId },
+      { label: 'Project Orion', value: projectOrionId },
+    ]);
+
+    selection.value = [organizationOrionId];
+    await flushPromises();
+
+    // Billing has no organization, so it cannot co-exist with an organization
+    // filter and leaves the dropdown; label lookups keep every project.
+    expect(reports.projectOptions.value).toEqual([
+      { label: 'Project Orion', value: projectOrionId },
+    ]);
+    expect(reports.allProjectOptions.value).toEqual([
+      { label: 'Billing API', value: projectBillingId },
+      { label: 'Project Orion', value: projectOrionId },
+    ]);
+    expect(reports.projectOrganizationById.value.get(projectOrionId)).toBe(
+      organizationOrionId,
+    );
+    expect(
+      reports.projectOrganizationById.value.get(projectBillingId),
+    ).toBeNull();
+
+    // An organization without visible projects empties the dropdown instead
+    // of keeping unreachable options, and clearing restores the full list.
+    selection.value = ['22222222-2222-4222-8222-222222222223'];
+    await flushPromises();
+    expect(reports.projectOptions.value).toEqual([]);
+
+    selection.value = null;
+    await flushPromises();
+    expect(reports.projectOptions.value).toEqual([
+      { label: 'Billing API', value: projectBillingId },
+      { label: 'Project Orion', value: projectOrionId },
+    ]);
+  });
+
+  it('sends the narrowed organization-project fetch scope with reconciled labels', async () => {
+    const selection = ref<string[] | null>([organizationOrionId]);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(organizations),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedOrganizationIds: () => selection.value,
+      selectedProjectIds: () => [projectBillingId],
+    });
+
+    await flushPromises();
+
+    // A project selection outside the selected organizations is a view-level
+    // concern; the composable keeps sending it verbatim while its options and
+    // row labels stay organization-aware.
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.organizationIds,
+    ).toEqual([organizationOrionId]);
+    expect(reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds).toEqual([
+      projectBillingId,
+    ]);
+    expect(reports.allProjectOptions.value).toEqual([
+      { label: 'Billing API', value: projectBillingId },
+      { label: 'Project Orion', value: projectOrionId },
+    ]);
+    expect(reports.projectOptions.value).toEqual([
+      { label: 'Project Orion', value: projectOrionId },
+    ]);
+    expect(reports.loadError.value).toBeNull();
+  });
+
+  it('applies a changed organization selection into the fetch scope', async () => {
+    const selection = ref<string[] | null>(null);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(organizations),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedOrganizationIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reports.loadError.value).toBeNull();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.organizationIds,
+    ).toBeUndefined();
+    reportsClient.getTimeReport.mockClear();
+
+    // The selection is sent verbatim: the backend's workspace conditions
+    // silently narrow rows to organizations the viewer can actually see.
+    selection.value = [organizationOrionId];
+    await flushPromises();
+
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.organizationIds,
+    ).toEqual([organizationOrionId]);
+  });
+
   it('refetches rows when the date range changes', async () => {
     const enabled = ref(true);
     const listProjects = vi.fn().mockResolvedValue(projects);
@@ -804,6 +1130,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -836,6 +1163,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -843,12 +1171,12 @@ describe('useReportsData', () => {
 
     await flushPromises();
     reportsClient.getTimeReport.mockClear();
-    reportsClient.getTimeReport
-      .mockImplementationOnce(
-        () => new Promise<TimeReportResponse>((resolve) => {
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
           resolveChangedRange = resolve;
         }),
-      );
+    );
 
     reports.dateRange.value = [
       new Date('2026-05-01T12:00:00.000Z'),
@@ -863,17 +1191,19 @@ describe('useReportsData', () => {
     expect(reports.rows.value).toHaveLength(3);
     expect(reports.summary.value.totalSeconds).toBe(12600);
 
-    resolveChangedRange!(createReportResponse([
-      createLeafReportRow({
-        billableSeconds: 17,
-        displayName: 'Alex Admin',
-        email: 'alex@example.com',
-        entryCount: 1,
-        project: { id: projectOrionId, name: 'Project Orion' },
-        totalSeconds: 17,
-        userId: alexId,
-      }),
-    ]));
+    resolveChangedRange!(
+      createReportResponse([
+        createLeafReportRow({
+          billableSeconds: 17,
+          displayName: 'Alex Admin',
+          email: 'alex@example.com',
+          entryCount: 1,
+          project: { id: projectOrionId, name: 'Project Orion' },
+          totalSeconds: 17,
+          userId: alexId,
+        }),
+      ]),
+    );
     await flushPromises();
 
     expect(reports.isShowingPreviousRows.value).toBe(false);
@@ -889,13 +1219,16 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects: vi.fn().mockResolvedValue(projects) },
       reportsClient,
       scope: createScope(),
     });
 
     await flushPromises();
-    reportsClient.getTimeReport.mockRejectedValueOnce(new Error('Range unavailable'));
+    reportsClient.getTimeReport.mockRejectedValueOnce(
+      new Error('Range unavailable'),
+    );
     reports.dateRange.value = [
       new Date('2026-05-01T12:00:00.000Z'),
       new Date('2026-05-02T12:00:00.000Z'),
@@ -911,9 +1244,10 @@ describe('useReportsData', () => {
     let resolveThirdRange: ((value: TimeReportResponse) => void) | undefined;
     reportsClient.getTimeReport
       .mockImplementationOnce(
-        () => new Promise<TimeReportResponse>((resolve) => {
-          resolveThirdRange = resolve;
-        }),
+        () =>
+          new Promise<TimeReportResponse>((resolve) => {
+            resolveThirdRange = resolve;
+          }),
       )
       .mockResolvedValueOnce(createReportResponse([]));
     reports.dateRange.value = [
@@ -947,6 +1281,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope,
@@ -955,12 +1290,17 @@ describe('useReportsData', () => {
     await flushPromises();
     expect(reports.rows.value).toHaveLength(3);
     reportsClient.getTimeReport.mockImplementationOnce(
-      () => new Promise<TimeReportResponse>((resolve) => {
-        resolveNewScope = resolve;
-      }),
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveNewScope = resolve;
+        }),
     );
 
-    scope.value = { role: 'admin', userId: 'user-2', workspaceId: 'workspace-2' };
+    scope.value = {
+      role: 'admin',
+      userId: 'user-2',
+      workspaceId: 'workspace-2',
+    };
     await flushPromises();
 
     expect(reports.hasRetainedRows.value).toBe(false);
@@ -979,6 +1319,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -1009,6 +1350,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -1031,6 +1373,7 @@ describe('useReportsData', () => {
     const { reports } = mountReports({
       enabled,
       membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -1061,6 +1404,7 @@ describe('useReportsData', () => {
       enabled,
       membersClient,
       onError,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -1088,6 +1432,7 @@ describe('useReportsData', () => {
       enabled,
       membersClient,
       onError,
+      organizationsClient: createOrganizationsClientMocks(),
       projectsClient: { listProjects },
       reportsClient,
       scope: createScope(),
@@ -1099,6 +1444,37 @@ describe('useReportsData', () => {
     expect(reports.isEmpty.value).toBe(false);
     expect(onError).toHaveBeenCalledWith(
       'No scope',
+      expect.any(Error),
+      'load-reports',
+    );
+  });
+
+  it('treats organization fetch failures as non-fatal while rows still load', async () => {
+    const enabled = ref(true);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const organizationsClient = {
+      listOrganizations: vi
+        .fn()
+        .mockRejectedValue(new Error('Organizations unavailable')),
+    };
+    const reportsClient = createReportsClientMocks();
+    const onError = vi.fn();
+    const { reports } = mountReports({
+      enabled,
+      membersClient: createMembersClientMocks(),
+      onError,
+      organizationsClient,
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+    });
+
+    await flushPromises();
+
+    expect(reports.rows.value).toHaveLength(3);
+    expect(reports.loadError.value).toBeNull();
+    expect(onError).toHaveBeenCalledWith(
+      'Organizations unavailable',
       expect.any(Error),
       'load-reports',
     );

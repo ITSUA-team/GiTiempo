@@ -41,6 +41,7 @@ import { useReportDatePickerWidth } from '@/composables/reports/use-report-date-
 import { useReportTableTree } from '@/composables/reports/useReportTableTree';
 import {
   formatReportPercent,
+  reconcileProjectSelection,
   reportGroupingDimensionLabels,
   type ReportActivityFilter,
   type ReportBillableFilter,
@@ -61,6 +62,9 @@ interface AutoCompleteCompleteEvent {
 const props = defineProps<{
   loading: boolean;
   memberOptions: ReportFilterOption[];
+  organizationOptions: ReportFilterOption[];
+  /** Organization id per available project; reconciles the project selection. */
+  projectOrganizationById: ReadonlyMap<string, string | null>;
   projectOptions: ReportFilterOption[];
   rows: ReportTableRow[];
 }>();
@@ -218,6 +222,20 @@ function handleProjectFilterUpdate(value: string[] | null | undefined): void {
   filters.value.projectIds = value?.length ? value : null;
 }
 
+function handleOrganizationFilterUpdate(
+  value: string[] | null | undefined,
+): void {
+  const organizationIds = value?.length ? value : null;
+  filters.value.organizationIds = organizationIds;
+  // Keeps the project selection inside the chosen organizations (see
+  // reconcileProjectSelection).
+  filters.value.projectIds = reconcileProjectSelection(
+    filters.value.projectIds,
+    props.projectOrganizationById,
+    organizationIds,
+  );
+}
+
 function handleMemberFilterComplete(event: AutoCompleteCompleteEvent): void {
   memberFilterSuggestions.value = filterAutocompleteOptions(
     props.memberOptions,
@@ -295,6 +313,29 @@ function handleMemberFilterUpdate(
             show-clear
             :pt="managementTableFilterMultiSelectPt"
             @update:model-value="handleProjectFilterUpdate"
+          />
+        </div>
+
+        <div
+          v-if="organizationOptions.length > 0"
+          class="flex flex-col gap-1.5"
+        >
+          <label
+            for="mobile-report-organization-filter"
+            class="text-text-muted text-[12px] font-medium"
+          >Organizations</label>
+          <MultiSelect
+            input-id="mobile-report-organization-filter"
+            :model-value="filters.organizationIds"
+            :options="organizationOptions"
+            display="chip"
+            filter
+            option-label="label"
+            option-value="value"
+            placeholder="All organizations"
+            show-clear
+            :pt="managementTableFilterMultiSelectPt"
+            @update:model-value="handleOrganizationFilterUpdate"
           />
         </div>
 
@@ -581,6 +622,21 @@ function handleMemberFilterUpdate(
             :class="adminTableMinWidthClass"
           >
             <div class="flex min-w-0 flex-1 items-center gap-2 px-3">
+              <MultiSelect
+                v-if="organizationOptions.length > 0"
+                class="w-[180px]"
+                :model-value="filters.organizationIds"
+                :options="organizationOptions"
+                aria-label="Filter report rows by organization"
+                display="chip"
+                filter
+                option-label="label"
+                option-value="value"
+                placeholder="All organizations"
+                show-clear
+                :pt="managementTableFilterMultiSelectPt"
+                @update:model-value="handleOrganizationFilterUpdate"
+              />
               <MultiSelect
                 class="w-[180px]"
                 :model-value="filters.projectIds"

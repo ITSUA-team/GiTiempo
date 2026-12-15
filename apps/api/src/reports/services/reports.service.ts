@@ -179,6 +179,14 @@ export class ReportsService {
     if (query.projectIds !== undefined && query.projectIds.length > 0) {
       conditions.push(inArray(projects.id, query.projectIds));
     }
+    if (
+      query.organizationIds !== undefined &&
+      query.organizationIds.length > 0
+    ) {
+      // Projects without an organization never match, narrowing the report
+      // to the requested organizations.
+      conditions.push(inArray(projects.organizationId, query.organizationIds));
+    }
     if (query.userId !== undefined) {
       conditions.push(eq(timeEntries.userId, query.userId));
     }

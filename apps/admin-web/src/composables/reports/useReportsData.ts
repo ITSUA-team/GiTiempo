@@ -1,9 +1,14 @@
-import { computed, nextTick, ref, type ComputedRef, type Ref } from 'vue';
+import { computed, nextTick, ref, watch, type ComputedRef, type Ref } from 'vue';
 import {
+  useAdminOrganizationsQuery,
   useAdminProjectsQuery,
   useWorkspaceMembersQuery,
 } from '@/composables/query';
 
+import {
+  adminOrganizationsClient,
+  type AdminOrganizationsClient,
+} from '@/services/admin-organizations-client';
 import {
   adminProjectsClient,
   type AdminProjectsClient,
@@ -19,6 +24,7 @@ import {
 import type { AdminServerStateScope } from '@/lib/query-keys';
 import type { DateRangeValue } from '@gitiempo/web-shared';
 
+import { getReportErrorMessage } from './report-data-helpers';
 import { useReportExport } from './useReportExport';
 import { useReportFilters } from './useReportFilters';
 import { useReportLoadErrorNotifications } from './useReportLoadErrorNotifications';
@@ -29,10 +35,13 @@ import { useReportRowsData } from './useReportRowsData';
 interface UseReportsDataOptions {
   enabled: Ref<boolean> | ComputedRef<boolean>;
   membersClient?: Pick<AdminMembersClient, 'listMembers'>;
+  organizationsClient?: Pick<AdminOrganizationsClient, 'listOrganizations'>;
   projectsClient?: Pick<AdminProjectsClient, 'listProjects'>;
   reportsClient?: AdminReportsClient;
   onError?: (message: string, error: unknown, action: string) => void;
   scope: Ref<AdminServerStateScope> | ComputedRef<AdminServerStateScope>;
+  /** Reads the table's organization filter selection for the fetch scope. */
+  selectedOrganizationIds?: () => string[] | null;
   /** Reads the table's project filter selection for the fetch scope. */
   selectedProjectIds?: () => string[] | null;
 }
@@ -48,20 +57,32 @@ function hasChangedDateRange(
 export function useReportsData({
   enabled,
   membersClient = adminMembersClient,
+  organizationsClient = adminOrganizationsClient,
   projectsClient = adminProjectsClient,
   reportsClient = adminReportsClient,
   onError,
   scope,
+  selectedOrganizationIds,
   selectedProjectIds,
 }: UseReportsDataOptions) {
   const currentAction = ref('load-reports');
-  const filters = useReportFilters({ selectedProjectIds });
+  const filters = useReportFilters({
+    selectedOrganizationIds,
+    selectedProjectIds,
+  });
+  const isAdminScope = computed(() => scope.value.role === 'admin');
+  // GET /organizations is admin-only (WorkspaceAdminGuard), so PM scopes never
+  // fetch it; their presets are reconciled without organization availability.
+  const organizationsQuery = useAdminOrganizationsQuery({
+    client: organizationsClient,
+    enabled: computed(() => enabled.value && isAdminScope.value),
+    scope,
+  });
   const projectsQuery = useAdminProjectsQuery({
     client: projectsClient,
     enabled,
     scope,
   });
-  const isAdminScope = computed(() => scope.value.role === 'admin');
   const membersQuery = useWorkspaceMembersQuery({
     client: membersClient,
     enabled: computed(() => enabled.value && isAdminScope.value),
@@ -72,11 +93,20 @@ export function useReportsData({
   const reportOptions = useReportOptions({
     isAdminScope,
     members: computed(() => membersQuery.data.value ?? []),
+    organizations: computed(() => organizationsQuery.data.value ?? { data: [] }),
     projects: computed(() => projectsQuery.data.value ?? []),
+    selectedOrganizationIds,
   });
   const membersLoaded = computed(
     () => !isAdminScope.value || membersQuery.data.value !== undefined,
   );
+  // Saved-report availability checks distinguish "not yet loaded" (undefined)
+  // from "loaded but empty" so a preset click before the options resolve does
+  // not falsely report identities as unavailable.
+  const organizationsLoaded = computed(
+    () => organizationsQuery.data.value !== undefined,
+  );
+  const projectsLoaded = computed(() => projectsQuery.data.value !== undefined);
   const rowsData = useReportRowsData({
     appliedFilters: filters.appliedFilters,
     enabled,
@@ -84,7 +114,9 @@ export function useReportsData({
     memberOptions: reportOptions.memberOptions,
     membersLoaded,
     membersQuery,
-    projectOptions: reportOptions.projectOptions,
+    // Row labels fall back to the workspace-wide project list, not the
+    // organization-narrowed dropdown options.
+    projectOptions: reportOptions.allProjectOptions,
     projects: reportOptions.projects,
     projectsQuery,
     reportsClient,
@@ -108,6 +140,7 @@ export function useReportsData({
     onRefreshScheduled() {
       currentAction.value = 'refresh-reports';
     },
+    selectedOrganizationIds,
     selectedProjectIds,
   });
 
@@ -118,6 +151,14 @@ export function useReportsData({
     onError,
     projectsError: projectsQuery.error,
     rowsError: rowsData.rowsError,
+  });
+
+  // The organization list is filter chrome, not report data: a failed fetch is
+  // surfaced as a notification while rows keep loading normally.
+  watch(organizationsQuery.error, (error) => {
+    if (error) {
+      onError?.(getReportErrorMessage(error), error, currentAction.value);
+    }
   });
 
   async function refresh(): Promise<void> {
@@ -131,6 +172,7 @@ export function useReportsData({
     await Promise.all([
       projectsQuery.refetch(),
       isAdminScope.value ? membersQuery.refetch() : Promise.resolve(),
+      isAdminScope.value ? organizationsQuery.refetch() : Promise.resolve(),
     ]);
     await nextTick();
     const currentKey = JSON.stringify(rowsData.key.value);
@@ -146,6 +188,7 @@ export function useReportsData({
   }
 
   return {
+    allProjectOptions: reportOptions.allProjectOptions,
     dateRange: filters.dateRange,
     // CSV is built client-side; only the PDF renders through the backend, from
     // the on-screen document the view builds.
@@ -160,8 +203,12 @@ export function useReportsData({
     loadError: rowsData.loadError,
     loading: rowsData.loading,
     memberOptions: reportOptions.memberOptions,
+    organizationOptions: reportOptions.organizationOptions,
+    organizationsLoaded,
     projectOptions: reportOptions.projectOptions,
+    projectOrganizationById: reportOptions.projectOrganizationById,
     projects: reportOptions.projects,
+    projectsLoaded,
     refresh,
     rows: rowsData.rows,
     summary: rowsData.summary,

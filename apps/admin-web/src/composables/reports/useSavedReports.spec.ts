@@ -23,6 +23,7 @@ function makeConfig(
     },
     grouping: ['project'],
     memberId: null,
+    organizationIds: null,
     projectIds: null,
     ...overrides,
   };

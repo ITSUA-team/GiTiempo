@@ -1,5 +1,6 @@
 import {
   timeReportRequestSchema,
+  type OrganizationsListResponse,
   type ProjectListResponse,
   type ProjectMember,
   type TimeReportRequest,
@@ -110,6 +111,7 @@ export function createDefaultReportTableFilters(): ReportTableFilters {
     global: '',
     hours: 'any',
     memberId: null,
+    organizationIds: null,
     projectIds: null,
   });
 }
@@ -175,14 +177,92 @@ function addProjectMemberOption(
   });
 }
 
+/**
+ * Narrowed to the selected organizations when any are chosen, keeping the
+ * options inside them (see reconcileProjectSelection). With no selection every
+ * workspace project is offered.
+ */
 export function deriveProjectOptions(
   projects: ProjectListResponse,
+  selectedOrganizationIds?: readonly string[] | null,
+): ReportFilterOption[] {
+  const organizations = selectedOrganizationIds?.length
+    ? new Set(selectedOrganizationIds)
+    : null;
+
+  return reportFilterOptionSchema.array().parse(
+    sortByLabel(
+      (organizations
+        ? projects.filter((project) => {
+            const organizationId = project.organization?.id ?? null;
+            return organizationId !== null && organizations.has(organizationId);
+          })
+        : projects
+      ).map((project) => ({
+        label: project.name,
+        value: project.id,
+      })),
+    ),
+  );
+}
+
+/**
+ * Organization id (or null when unassigned) per available project, letting
+ * filter state be reconciled against the organization selection.
+ */
+export function buildProjectOrganizationMap(
+  projects: ProjectListResponse,
+): ReadonlyMap<string, string | null> {
+  return new Map(
+    projects.map((project) => [project.id, project.organization?.id ?? null]),
+  );
+}
+
+/**
+ * Drops a project selection that cannot co-exist with the chosen
+ * organizations: the server would AND both filter conditions and return a
+ * silently empty report. A project whose organization is unknown or unassigned
+ * cannot belong to any selected organization and drops as well. A fully
+ * dropped selection resolves to null—the "all projects in scope" state,
+ * mirroring the saved-preset fallback. Without an organization mapping the
+ * selection is kept as-is. Returns the input reference when nothing is
+ * dropped.
+ */
+export function reconcileProjectSelection(
+  selectedProjectIds: string[] | null,
+  projectOrganizationById: ReadonlyMap<string, string | null> | undefined,
+  selectedOrganizationIds: string[] | null,
+): string[] | null {
+  if (
+    projectOrganizationById === undefined ||
+    selectedOrganizationIds === null ||
+    selectedOrganizationIds.length === 0 ||
+    selectedProjectIds === null
+  ) {
+    return selectedProjectIds;
+  }
+
+  const organizations = new Set(selectedOrganizationIds);
+  const kept = selectedProjectIds.filter((projectId) => {
+    const organizationId = projectOrganizationById.get(projectId) ?? null;
+    return organizationId !== null && organizations.has(organizationId);
+  });
+
+  if (kept.length === selectedProjectIds.length) {
+    return selectedProjectIds;
+  }
+
+  return kept.length > 0 ? kept : null;
+}
+
+export function deriveOrganizationOptions(
+  organizations: OrganizationsListResponse,
 ): ReportFilterOption[] {
   return reportFilterOptionSchema.array().parse(
     sortByLabel(
-      projects.map((project) => ({
-        label: project.name,
-        value: project.id,
+      organizations.data.map((organization) => ({
+        label: organization.displayName,
+        value: organization.id,
       })),
     ),
   );
@@ -246,6 +326,10 @@ export function toTimeReportQuery(
     ...toReportDateQuery(parsedFilters.dateRange),
     groupBy: parsedFilters.groupBy,
     limit,
+    organizationIds:
+      parsedFilters.organizationIds && parsedFilters.organizationIds.length > 0
+        ? parsedFilters.organizationIds
+        : undefined,
     page,
     projectIds:
       parsedFilters.projectIds && parsedFilters.projectIds.length > 0
@@ -759,14 +843,23 @@ export function sumReportTreeTotals(nodes: ReportTreeNode[]): ReportRowTotals {
 /**
  * Leaf-level filtering: identity and text search only. Aggregate thresholds
  * live in filterReportTreeGroups because they must compare displayed group
- * totals, not the invisible leaves underneath.
+ * totals, not the invisible leaves underneath. The optional
+ * project→organization map bridges an organization selection onto already
+ * loaded rows, hiding rows the scoped refetch would not return; projects
+ * missing from the map (e.g. archived) stay visible because the server
+ * response already applied the organization scope. Without a map the
+ * organization check is skipped entirely.
  */
 export function filterReportRows(
   rows: ReportTableRow[],
   filters: ReportTableFilters,
+  projectOrganizationById?: ReadonlyMap<string, string | null>,
 ): ReportTableRow[] {
   const parsedFilters = reportTableFiltersSchema.parse(filters);
   const search = parsedFilters.global.trim().toLowerCase();
+  const selectedOrganizations = parsedFilters.organizationIds?.length
+    ? new Set(parsedFilters.organizationIds)
+    : null;
 
   return rows.filter((row) => {
     if (
@@ -774,6 +867,23 @@ export function filterReportRows(
       !parsedFilters.projectIds.some((projectId) =>
         row.projectIds.includes(projectId),
       )
+    ) {
+      return false;
+    }
+
+    if (
+      selectedOrganizations !== null &&
+      projectOrganizationById !== undefined &&
+      !row.projectIds.some((projectId) => {
+        const organizationId = projectOrganizationById.get(projectId);
+        if (organizationId === undefined) {
+          // Not in the active-projects map (e.g. archived): the server already
+          // applied the organization scope, so the row is left to that response.
+          return true;
+        }
+
+        return organizationId !== null && selectedOrganizations.has(organizationId);
+      })
     ) {
       return false;
     }

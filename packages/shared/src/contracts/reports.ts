@@ -47,6 +47,7 @@ const timeReportFilterShape = {
   dateFrom: dateTimeSchema.optional(),
   dateTo: dateTimeSchema.optional(),
   projectIds: z.array(z.uuid()).max(100).optional(),
+  organizationIds: z.array(z.uuid()).max(100).optional(),
   userId: z.uuid().optional(),
   groupBy: timeReportGroupByPathSchema.default(["project"]),
   search: optionalSearchSchema,

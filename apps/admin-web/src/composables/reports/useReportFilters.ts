@@ -12,6 +12,12 @@ import {
 
 interface UseReportFiltersOptions {
   /**
+   * Reads the table's organization filter selection at filter-apply and setup
+   * time so the fetch covers only the chosen organizations; an empty selection
+   * stays null so the API returns every in-scope organization.
+   */
+  selectedOrganizationIds?: () => string[] | null;
+  /**
    * Reads the table's project filter selection at filter-apply and setup
    * time so the fetch covers only the chosen projects; an empty selection
    * stays null so the API returns every in-scope project.
@@ -19,7 +25,7 @@ interface UseReportFiltersOptions {
   selectedProjectIds?: () => string[] | null;
 }
 
-function resolveSelectedProjectIds(
+function resolveSelectedIds(
   readSelection: (() => string[] | null) | undefined,
 ): string[] | null {
   const selected = readSelection?.() ?? null;
@@ -28,7 +34,7 @@ function resolveSelectedProjectIds(
 }
 
 export function useReportFilters(
-  { selectedProjectIds }: UseReportFiltersOptions = {},
+  { selectedOrganizationIds, selectedProjectIds }: UseReportFiltersOptions = {},
 ) {
   const dateRange = shallowRef<DateRangeValue>(getDefaultReportDateRange());
   const grouping = ref<ReportGrouping>(defaultReportGrouping);
@@ -38,8 +44,8 @@ export function useReportFilters(
    * and the configured grouping path is deliberately absent: every grouping is
    * presented from these same leaf rows, so grouping must not reach the query
    * key or changing it would refetch identical data. The member column filter
-   * stays client-side, while the chosen project scope is sent so the API
-   * returns only those projects.
+   * stays client-side, while the chosen organization and project scopes are
+   * sent so the API returns only those organizations and projects.
    */
   function getCurrentFetchFilters(): ReportSetupFilters {
     const current = dateRange.value;
@@ -53,7 +59,8 @@ export function useReportFilters(
       dateRange: start && end ? [start, end] : null,
       groupBy: ['project', 'user', 'task'],
       memberId: null,
-      projectIds: resolveSelectedProjectIds(selectedProjectIds),
+      organizationIds: resolveSelectedIds(selectedOrganizationIds),
+      projectIds: resolveSelectedIds(selectedProjectIds),
       // search is omitted: the table's global search filters loaded rows
       // client-side, so sending it would narrow the fetch and desync the table
       // from its own search box.

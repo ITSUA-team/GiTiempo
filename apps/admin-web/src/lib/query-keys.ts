@@ -43,6 +43,9 @@ export function normalizeTimeReportQuery(query: Partial<TimeReportRequest> = {})
     dateTo: query.dateTo ?? null,
     groupBy: query.groupBy ?? null,
     limit: query.limit ?? null,
+    organizationIds: query.organizationIds?.length
+      ? [...query.organizationIds].sort()
+      : null,
     page: query.page ?? null,
     projectIds: query.projectIds?.length ? [...query.projectIds].sort() : null,
     search: query.search ?? null,

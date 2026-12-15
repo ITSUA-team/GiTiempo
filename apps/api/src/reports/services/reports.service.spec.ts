@@ -45,6 +45,8 @@ function createService(role: 'admin' | 'pm' | 'member') {
 const projectAlphaId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9010';
 const projectBetaId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9011';
 const unassignedProjectId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9012';
+const orgAlphaId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9020';
+const orgBetaId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9021';
 
 const pgDialect = new PgDialect();
 
@@ -199,6 +201,23 @@ describe('ReportsService', () => {
     ).toBe(false);
   });
 
+  it('returns all in-scope projects when the organization list is empty or omitted', async () => {
+    const { service } = createService('admin');
+
+    const omitted = await buildQueryContext(service, adminUser, {});
+    const empty = await buildQueryContext(service, adminUser, {
+      organizationIds: [],
+    });
+
+    const renderedOmitted = renderedConditions(omitted);
+    expect(renderedConditions(empty)).toEqual(renderedOmitted);
+    expect(
+      renderedOmitted.some((query) =>
+        query.sql.includes('"projects"."organization_id" in ('),
+      ),
+    ).toBe(false);
+  });
+
   it('keeps the PM scope intact when the list includes out-of-scope project ids', async () => {
     const { service, members } = createService('pm');
 
@@ -219,6 +238,80 @@ describe('ReportsService', () => {
     ).toBe(true);
     expect(
       rendered.some((query) => query.sql.includes('"projects"."id" in (')),
+    ).toBe(true);
+  });
+
+  it('filters entries to projects in the requested organization', async () => {
+    const { service } = createService('admin');
+
+    const context = await buildQueryContext(service, adminUser, {
+      organizationIds: [orgAlphaId],
+    });
+    const orgFilter = renderedConditions(context).find((query) =>
+      query.sql.includes('"projects"."organization_id" in ('),
+    );
+
+    expect(orgFilter?.sql).toContain('"projects"."organization_id" in ($1)');
+    expect(orgFilter?.params).toEqual([orgAlphaId]);
+  });
+
+  it('filters entries to projects in any of the requested organizations', async () => {
+    const { service } = createService('admin');
+
+    const context = await buildQueryContext(service, adminUser, {
+      organizationIds: [orgAlphaId, orgBetaId],
+    });
+    const orgFilter = renderedConditions(context).find((query) =>
+      query.sql.includes('"projects"."organization_id" in ('),
+    );
+
+    expect(orgFilter?.sql).toContain(
+      '"projects"."organization_id" in ($1, $2)',
+    );
+    expect(orgFilter?.params).toEqual([orgAlphaId, orgBetaId]);
+  });
+
+  it('applies project and organization filters together as AND conditions', async () => {
+    const { service } = createService('admin');
+
+    const context = await buildQueryContext(service, adminUser, {
+      projectIds: [projectAlphaId],
+      organizationIds: [orgAlphaId, orgBetaId],
+    });
+    const rendered = renderedConditions(context);
+
+    expect(
+      rendered.some((query) => query.sql.includes('"projects"."id" in (')),
+    ).toBe(true);
+    expect(
+      rendered.some((query) =>
+        query.sql.includes('"projects"."organization_id" in ('),
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps the PM scope intact when the org list includes out-of-scope organizations', async () => {
+    const { service, members } = createService('pm');
+
+    const context = await buildQueryContext(service, pmUser, {
+      organizationIds: [orgAlphaId, orgBetaId],
+    });
+
+    expect(members.requireRole).toHaveBeenCalledWith(
+      pmUser.sub,
+      pmUser.workspaceId,
+      ['admin', 'pm'],
+    );
+    const rendered = renderedConditions(context);
+    // PM visibility limits and the org list combine, so projects under an
+    // out-of-scope organization silently match no rows instead of erroring.
+    expect(
+      rendered.some((query) => query.sql.includes('"projects"."visibility"')),
+    ).toBe(true);
+    expect(
+      rendered.some((query) =>
+        query.sql.includes('"projects"."organization_id" in ('),
+      ),
     ).toBe(true);
   });
 

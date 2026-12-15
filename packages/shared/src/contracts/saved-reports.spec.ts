@@ -54,6 +54,7 @@ describe('savedReportConfigSchema', () => {
       grouping: ['project'],
       memberId: null,
       projectIds: null,
+      organizationIds: null,
     });
     expect(() => savedReportConfigSchema.parse({})).toThrow();
   });
@@ -123,6 +124,7 @@ describe('storedSavedReportConfigSchema', () => {
     expect(storedSavedReportConfigSchema.parse(config)).toEqual({
       ...configWithoutProjectId,
       projectIds: [projectId],
+      organizationIds: null,
       filters: { ...config.filters, hours: 'any' },
     });
     expect(createSavedReportSchema.safeParse({ config, name: 'Legacy' }).success).toBe(false);
@@ -153,6 +155,22 @@ describe('storedSavedReportConfigSchema', () => {
     const parsed = storedSavedReportConfigSchema.parse({ dateRange });
 
     expect(parsed.projectIds).toBeNull();
+  });
+
+  it('keeps organizationIds null by default', () => {
+    const parsed = storedSavedReportConfigSchema.parse({ dateRange });
+
+    expect(parsed.organizationIds).toBeNull();
+  });
+
+  it('accepts a stored organizationIds array without dropping it', () => {
+    const organizationId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003';
+    const parsed = storedSavedReportConfigSchema.parse({
+      dateRange,
+      organizationIds: [organizationId],
+    });
+
+    expect(parsed.organizationIds).toEqual([organizationId]);
   });
 
   it('prefers projectIds over legacy projectId when both are present', () => {

@@ -86,6 +86,7 @@ export const savedReportConfigSchema = z.object({
   grouping: timeReportGroupByPathSchema.default(["project"]),
   memberId: z.uuid().nullable().default(null),
   projectIds: z.array(z.uuid()).max(100).nullable().default(null),
+  organizationIds: z.array(z.uuid()).max(100).nullable().default(null),
 });
 
 // Tolerant config for the persistence-read boundary. Unlike the transport
@@ -103,6 +104,7 @@ export const storedSavedReportConfigSchema = z
     grouping: timeReportGroupByPathSchema.default(["project"]),
     memberId: z.uuid().nullable().default(null),
     projectIds: z.array(z.uuid()).max(100).nullable().default(null),
+    organizationIds: z.array(z.uuid()).max(100).nullable().default(null),
     projectId: z.uuid().nullable().optional(),
   })
   .transform((data) => {

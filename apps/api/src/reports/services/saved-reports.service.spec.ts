@@ -178,6 +178,7 @@ describe('SavedReportsService reads', () => {
         grouping: ['project'],
         memberId: null,
         projectIds: null,
+        organizationIds: null,
       },
       createdAt: '2026-07-01T10:00:00.000Z',
       createdBy: adminUser.sub,

@@ -28,7 +28,7 @@ See proposal.md for motivation and the two-phase split.
 
 ### 1. Contract change: `projectId` → `projectIds[]` (clean break, no deprecation period)
 
-**Decision:** Replace `projectId: z.uuid().optional()` with `projectIds: z.array(z.uuid()).min(1).optional()` in `timeReportRequestSchema`. Replace `projectId: z.uuid().nullable()` with `projectIds: z.array(z.uuid()).nullable()` in saved report config schemas. No backward-compatible alias.
+**Decision:** Replace `projectId: z.uuid().optional()` with `projectIds: z.array(z.uuid()).max(100).optional()` in `timeReportRequestSchema`. Replace `projectId: z.uuid().nullable()` with `projectIds: z.array(z.uuid()).nullable()` in saved report config schemas. No backward-compatible alias.
 
 **Why:** The `POST /reports/time` body uses `.strict()`, which rejects unknown properties. The admin-web SPA is the only consumer of this endpoint. A deprecation period would add complexity (accept both fields, resolve precedence) for no benefit when there is one client and one deploy cycle.
 

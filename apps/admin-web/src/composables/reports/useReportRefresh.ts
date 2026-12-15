@@ -8,6 +8,11 @@ interface UseReportRefreshOptions {
   initialLoaded: ComputedRef<boolean>;
   onRefreshScheduled: () => void;
   /**
+   * Reads the table's organization selection; promoting it into the applied
+   * fetch filters is required because the fetch carries that scope itself.
+   */
+  selectedOrganizationIds?: () => string[] | null;
+  /**
    * Reads the table's project selection; promoting it into the applied fetch
    * filters is required because the fetch carries that scope itself.
    */
@@ -28,14 +33,16 @@ export function useReportRefresh({
   dateRange,
   initialLoaded,
   onRefreshScheduled,
+  selectedOrganizationIds,
   selectedProjectIds,
 }: UseReportRefreshOptions) {
-  // Date range and project scope refetch. Grouping is absent by design: it
-  // regroups loaded rows and needs no request.
+  // Date range and project/organization scope refetch. Grouping is absent by
+  // design: it regroups loaded rows and needs no request.
   watch(
     [
       () => dateRange.value?.[0]?.getTime() ?? null,
       () => dateRange.value?.[1]?.getTime() ?? null,
+      () => JSON.stringify(selectedOrganizationIds?.() ?? null),
       () => JSON.stringify(selectedProjectIds?.() ?? null),
     ],
     () => {

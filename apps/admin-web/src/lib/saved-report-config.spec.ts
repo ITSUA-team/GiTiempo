@@ -12,6 +12,8 @@ import {
 } from './saved-report-config';
 
 const NOW = new Date(2026, 6, 15, 13, 45);
+const ORGANIZATION_ID = '00000000-0000-4000-8000-000000000003';
+const OTHER_ORGANIZATION_ID = '00000000-0000-4000-8000-000000000004';
 const PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_PROJECT_ID = '00000000-0000-4000-8000-000000000009';
 const MEMBER_ID = '00000000-0000-4000-8000-000000000002';
@@ -40,6 +42,7 @@ function makeConfig(
     },
     grouping: ['user', 'project'],
     memberId: MEMBER_ID,
+    organizationIds: null,
     projectIds: [PROJECT_ID],
     ...overrides,
   };
@@ -98,6 +101,7 @@ describe('buildConfigFromState', () => {
           global: 'orion',
           hours: 'gte8',
           memberId: MEMBER_ID,
+          organizationIds: [ORGANIZATION_ID],
           projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
         },
         grouping: ['project', 'member'],
@@ -107,6 +111,7 @@ describe('buildConfigFromState', () => {
 
     expect(config.grouping).toEqual(['project', 'user']);
     expect(config.filters).toMatchObject({ global: 'orion', hours: 'gte8' });
+    expect(config.organizationIds).toEqual([ORGANIZATION_ID]);
     expect(config.projectIds).toEqual([PROJECT_ID, OTHER_PROJECT_ID]);
     expect(config.memberId).toBe(MEMBER_ID);
   });
@@ -114,6 +119,7 @@ describe('buildConfigFromState', () => {
   it('stores a null project selection when no projects are chosen', () => {
     const config = buildConfigFromState(makeState(), NOW);
 
+    expect(config.organizationIds).toBeNull();
     expect(config.projectIds).toBeNull();
     expect(config.memberId).toBeNull();
   });
@@ -142,6 +148,16 @@ describe('applyConfigToState', () => {
     expect(state.filters.projectIds).toEqual([OTHER_PROJECT_ID, PROJECT_ID]);
   });
 
+  it('keeps every selected organization when all are still available', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({ organizationIds: [ORGANIZATION_ID] }),
+      { availableOrganizationIds: [ORGANIZATION_ID] },
+    );
+
+    expect(fallbacks).toEqual([]);
+    expect(state.filters.organizationIds).toEqual([ORGANIZATION_ID]);
+  });
+
   it('drops unavailable projects and reports the fallback', () => {
     const { fallbacks, state } = applyConfigToState(
       makeConfig({ projectIds: [PROJECT_ID, OTHER_PROJECT_ID] }),
@@ -161,6 +177,16 @@ describe('applyConfigToState', () => {
     expect(state.filters.projectIds).toBeNull();
   });
 
+  it('drops unavailable organizations and clears the selection when none remain', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({ organizationIds: [ORGANIZATION_ID] }),
+      { availableOrganizationIds: [] },
+    );
+
+    expect(fallbacks).toEqual(['organization']);
+    expect(state.filters.organizationIds).toBeNull();
+  });
+
   it('keeps stored selections when no availability list is supplied', () => {
     const { fallbacks, state } = applyConfigToState(
       makeConfig({ projectIds: [PROJECT_ID, OTHER_PROJECT_ID] }),
@@ -171,15 +197,124 @@ describe('applyConfigToState', () => {
     expect(state.filters.projectIds).toEqual([PROJECT_ID, OTHER_PROJECT_ID]);
   });
 
-  it('drops unavailable identities and reports each fallback', () => {
-    const { fallbacks, state } = applyConfigToState(makeConfig(), {
-      availableMemberIds: [],
-      availableProjectIds: [OTHER_PROJECT_ID],
-    });
+  it('restores a preset whose projects all belong to its saved organizations', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+        projectOrganizationById: new Map([
+          [PROJECT_ID, ORGANIZATION_ID],
+          [OTHER_PROJECT_ID, ORGANIZATION_ID],
+        ]),
+      },
+    );
 
-    expect(fallbacks).toEqual(['project', 'member']);
+    expect(fallbacks).toEqual([]);
+    expect(state.filters).toMatchObject({
+      organizationIds: [ORGANIZATION_ID],
+      projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+    });
+  });
+
+  it('drops projects outside the saved organizations and reports the mismatch', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+        projectOrganizationById: new Map([
+          [PROJECT_ID, ORGANIZATION_ID],
+          [OTHER_PROJECT_ID, OTHER_ORGANIZATION_ID],
+        ]),
+      },
+    );
+
+    expect(fallbacks).toEqual(['project-org-mismatch']);
+    expect(state.filters.projectIds).toEqual([PROJECT_ID]);
+  });
+
+  it('clears the project selection when no project belongs to the saved organizations', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID],
+        projectOrganizationById: new Map([
+          [PROJECT_ID, OTHER_ORGANIZATION_ID],
+        ]),
+      },
+    );
+
+    expect(fallbacks).toEqual(['project-org-mismatch']);
+    expect(state.filters.projectIds).toBeNull();
+  });
+
+  it('keeps the saved project scope when the preset organizations no longer resolve', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [],
+        availableProjectIds: [PROJECT_ID],
+        projectOrganizationById: new Map([[PROJECT_ID, ORGANIZATION_ID]]),
+      },
+    );
+
+    expect(fallbacks).toEqual(['organization']);
+    expect(state.filters).toMatchObject({
+      organizationIds: null,
+      projectIds: [PROJECT_ID],
+    });
+  });
+
+  it('reports both fallbacks when availability and organization scope drop different projects', () => {
+    const removedProjectId = '00000000-0000-4000-8000-000000000007';
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [removedProjectId, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID],
+        // Only OTHER_PROJECT_ID is still visible; it belongs to another
+        // organization, so the cross-check drops it too.
+        availableProjectIds: [OTHER_PROJECT_ID],
+        projectOrganizationById: new Map([
+          [OTHER_PROJECT_ID, OTHER_ORGANIZATION_ID],
+        ]),
+      },
+    );
+
+    expect(fallbacks).toEqual(['project', 'project-org-mismatch']);
+    expect(state.filters.projectIds).toBeNull();
+  });
+
+  it('drops unavailable identities and reports each fallback', () => {
+    const { fallbacks, state } = applyConfigToState(
+      makeConfig({ organizationIds: [ORGANIZATION_ID] }),
+      {
+        availableMemberIds: [],
+        availableOrganizationIds: [],
+        availableProjectIds: [OTHER_PROJECT_ID],
+      },
+    );
+
+    expect(fallbacks).toEqual(['organization', 'project', 'member']);
     expect(state.filters).toMatchObject({
       memberId: null,
+      organizationIds: null,
       projectIds: null,
     });
   });
@@ -226,18 +361,37 @@ describe('dirty comparison', () => {
       }),
       NOW,
     );
+    const withOrganizationIds = buildConfigFromState(
+      makeState({
+        filters: { ...makeState().filters, organizationIds: [ORGANIZATION_ID] },
+      }),
+      NOW,
+    );
 
     expect(isSameSavedReportConfig(base, changedRange)).toBe(false);
     expect(isSameSavedReportConfig(base, changedGrouping)).toBe(false);
     expect(isSameSavedReportConfig(base, changedFilter)).toBe(false);
     expect(isSameSavedReportConfig(base, withProjectIds)).toBe(false);
     expect(isSameSavedReportConfig(withProjectIds, base)).toBe(false);
+    expect(isSameSavedReportConfig(base, withOrganizationIds)).toBe(false);
+    expect(isSameSavedReportConfig(withOrganizationIds, base)).toBe(false);
   });
 
   it('treats reordered project selections as unchanged', () => {
     const saved = makeConfig({ projectIds: [PROJECT_ID, OTHER_PROJECT_ID] });
     const reordered = makeConfig({
       projectIds: [OTHER_PROJECT_ID, PROJECT_ID],
+    });
+
+    expect(isSameSavedReportConfig(saved, reordered)).toBe(true);
+  });
+
+  it('treats reordered organization selections as unchanged', () => {
+    const saved = makeConfig({
+      organizationIds: [ORGANIZATION_ID, OTHER_ORGANIZATION_ID],
+    });
+    const reordered = makeConfig({
+      organizationIds: [OTHER_ORGANIZATION_ID, ORGANIZATION_ID],
     });
 
     expect(isSameSavedReportConfig(saved, reordered)).toBe(true);
@@ -292,6 +446,41 @@ describe('describeSavedReportConfig', () => {
       { icon: 'pi pi-calendar', label: 'Jun 1 – Jun 30' },
       { icon: 'pi pi-sitemap', label: 'Project › Member › Task' },
       { icon: 'pi pi-filter', label: '3 filters' },
+    ]);
+  });
+
+  it('ignores an empty organization selection when counting filters', () => {
+    const items = describeSavedReportConfig(
+      makeConfig({
+        filters: { ...makeConfig().filters, global: '', hours: 'any' },
+        grouping: ['project', 'user', 'task'],
+        memberId: null,
+        organizationIds: [],
+        projectIds: [],
+      }),
+    );
+
+    expect(items).toEqual([
+      { icon: 'pi pi-calendar', label: 'Jun 1 – Jun 30' },
+      { icon: 'pi pi-sitemap', label: 'Project › Member › Task' },
+      { icon: 'pi pi-filter', label: '3 filters' },
+    ]);
+  });
+
+  it('counts selected organizations as their own filter', () => {
+    const items = describeSavedReportConfig(
+      makeConfig({
+        filters: { ...makeConfig().filters, global: '', hours: 'any' },
+        grouping: ['project', 'user', 'task'],
+        memberId: null,
+        organizationIds: [ORGANIZATION_ID],
+      }),
+    );
+
+    expect(items).toEqual([
+      { icon: 'pi pi-calendar', label: 'Jun 1 – Jun 30' },
+      { icon: 'pi pi-sitemap', label: 'Project › Member › Task' },
+      { icon: 'pi pi-filter', label: '5 filters' },
     ]);
   });
 });
