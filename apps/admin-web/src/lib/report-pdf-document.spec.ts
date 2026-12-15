@@ -15,7 +15,7 @@ import {
 function displayRow(overrides: Partial<ReportDisplayRow> = {}): ReportDisplayRow {
   return {
     billableSeconds: 3600,
-    billableShare: 0.5,
+    billableShare: 3600 / 5400,
     childCountLabel: null,
     dimension: 'project',
     entryCount: 2,
@@ -33,7 +33,7 @@ function displayRow(overrides: Partial<ReportDisplayRow> = {}): ReportDisplayRow
 
 const totals: ReportRowTotals = {
   billableSeconds: 3600,
-  billableShare: 0.5,
+  billableShare: 3600 / 5400,
   entryCount: 2,
   lastStartedAt: null,
   nonBillableSeconds: 1800,
@@ -71,7 +71,7 @@ describe('buildReportPdfDocument', () => {
       billable: '1h 00m',
       hours: '1h 30m',
       label: 'Total',
-      share: '50%',
+      share: '67%',
     });
     // The output must satisfy the contract the backend renderer enforces.
     expect(() => reportDocumentSchema.parse(doc)).not.toThrow();
@@ -125,7 +125,7 @@ describe('buildReportPdfDocument', () => {
         isLeaf: false,
         label: 'Project Orion',
         level: 0,
-        share: '50%',
+        share: '67%',
       },
       {
         billable: '1h 00m',
@@ -134,7 +134,7 @@ describe('buildReportPdfDocument', () => {
         isLeaf: true,
         label: 'Alex Admin',
         level: 1,
-        share: '50%',
+        share: '67%',
       },
     ]);
   });
@@ -144,7 +144,7 @@ describe('buildReportPdfDocument', () => {
 
     expect(doc.stats).toEqual([
       { label: 'TRACKED HOURS', value: '1h 30m' },
-      { label: 'BILLABLE', value: '1h 00m · 50%' },
+      { label: 'BILLABLE', value: '1h 00m · 67%' },
     ]);
     expect(doc.footerNote).toContain('GiTiempo');
   });
