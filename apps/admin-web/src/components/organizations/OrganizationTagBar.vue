@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { PlusIcon } from '@heroicons/vue/24/outline';
-import type { OrganizationSummary } from '@gitiempo/shared';
+import { deriveProfileInitials, type OrganizationSummary } from '@gitiempo/shared';
 import Avatar from 'primevue/avatar';
 import Button from 'primevue/button';
 import Skeleton from 'primevue/skeleton';
@@ -64,8 +64,27 @@ watch(
   },
 );
 
-const pills = computed<OrganizationTagPill[]>(() => {
-  const organizationPills = props.organizations.map(
+const presetPills = computed<OrganizationTagPill[]>(() => [
+  {
+    avatarUrl: null,
+    canonicalLogin: null,
+    count: props.allProjectsCount,
+    id: null,
+    isArchived: false,
+    name: 'All projects',
+  },
+  {
+    avatarUrl: null,
+    canonicalLogin: null,
+    count: props.ungroupedCount,
+    id: UNGROUPED_ORGANIZATION_ID,
+    isArchived: false,
+    name: 'Ungrouped',
+  },
+]);
+
+const organizationPills = computed<OrganizationTagPill[]>(() =>
+  props.organizations.map(
     (organization): OrganizationTagPill => ({
       avatarUrl: organization.avatarUrl,
       canonicalLogin: organization.canonicalLogin,
@@ -74,41 +93,20 @@ const pills = computed<OrganizationTagPill[]>(() => {
       isArchived: organization.isArchived,
       name: organization.displayName,
     }),
-  );
-
-  return [
-    {
-      avatarUrl: null,
-      canonicalLogin: null,
-      count: props.allProjectsCount,
-      id: null,
-      isArchived: false,
-      name: 'All projects',
-    },
-    {
-      avatarUrl: null,
-      canonicalLogin: null,
-      count: props.ungroupedCount,
-      id: UNGROUPED_ORGANIZATION_ID,
-      isArchived: false,
-      name: 'Ungrouped',
-    },
-    ...organizationPills,
-  ];
-});
+  ),
+);
 
 const showSkeletons = computed(
   () => props.loading && props.organizations.length === 0,
 );
 
-function organizationInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]!.toUpperCase())
-    .join('');
-}
+// Presets stay rendered while organizations load (docs/ui/pages-admin.md,
+// Projects Page): skeletons stand in for the pending organization pills only.
+const pills = computed<OrganizationTagPill[]>(() =>
+  showSkeletons.value
+    ? presetPills.value
+    : [...presetPills.value, ...organizationPills.value],
+);
 
 function select(id: string | null): void {
   emit('select', id);
@@ -142,25 +140,7 @@ function select(id: string | null): void {
       ref="scrollContainer"
       class="organization-tag-scroll min-w-0 flex-1 overflow-x-auto"
     >
-      <div
-        v-if="showSkeletons"
-        class="flex items-center gap-2"
-        role="status"
-      >
-        <span class="sr-only">Loading organizations…</span>
-        <Skeleton
-          v-for="pill in 3"
-          :key="pill"
-          aria-hidden="true"
-          class="rounded-full"
-          height="2rem"
-          width="7rem"
-        />
-      </div>
-      <div
-        v-else
-        class="flex items-center gap-2"
-      >
+      <div class="flex items-center gap-2">
         <Button
           v-for="pill in pills"
           :key="pill.id ?? ALL_PROJECTS_PRESET_ID"
@@ -191,7 +171,7 @@ function select(id: string | null): void {
           <Avatar
             v-if="pill.canonicalLogin"
             :image="pill.avatarUrl ?? undefined"
-            :label="pill.avatarUrl ? undefined : organizationInitials(pill.name)"
+            :label="pill.avatarUrl ? undefined : deriveProfileInitials(pill.name, '')"
             aria-hidden="true"
             class="size-8 shrink-0 overflow-hidden"
             shape="circle"
@@ -221,6 +201,21 @@ function select(id: string | null): void {
             {{ pill.count }}
           </span>
         </Button>
+
+        <template v-if="showSkeletons">
+          <span
+            class="sr-only"
+            role="status"
+          >Loading organizations…</span>
+          <Skeleton
+            v-for="pill in 3"
+            :key="pill"
+            aria-hidden="true"
+            class="rounded-full"
+            height="2rem"
+            width="7rem"
+          />
+        </template>
 
         <template v-if="error">
           <span

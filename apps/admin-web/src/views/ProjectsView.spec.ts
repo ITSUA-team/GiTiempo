@@ -329,6 +329,8 @@ const ProjectsTableStub = {
     'update:page',
   ],
   props: {
+    archivedOrganizationIds: { type: Object, default: null },
+    busyProjectId: { type: String, default: null },
     emptyDescription: { type: String, required: true },
     expandedRows: { type: Object, required: true },
     filters: { type: Object, required: true },
@@ -346,7 +348,7 @@ const ProjectsTableStub = {
   template: `<div data-testid="projects-table">
     <h2 data-testid="projects-panel-title">{{ title }}</h2>
     <slot name="badge" />
-    {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }}
+    {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }} | archived-orgs={{ archivedOrganizationIds ? archivedOrganizationIds.size : 0 }} | busy={{ busyProjectId }}
     <button
       v-if="rows[0]"
       data-testid="project-edit-intent"
@@ -428,7 +430,7 @@ const BillableDefaultBackfillDialogStub = {
 
 const OrganizationAddGitHubDialogStub = {
   name: 'OrganizationAddGitHubDialog',
-  emits: ['add', 'close', 'retry', 'retryAvailable'],
+  emits: ['add', 'close', 'retry', 'retryAvailable', 'update:login'],
   props: {
     availableOrganizations: { type: Array, default: () => [] },
     availableOrganizationsEmptyMessage: { default: null },
@@ -442,11 +444,31 @@ const OrganizationAddGitHubDialogStub = {
     isOpen: { type: Boolean, required: true },
     recoveryChecklist: { default: null },
   },
+  data() {
+    return { current: '' };
+  },
   template: `
     <div v-if="isOpen" data-testid="organization-add-github-dialog">
       OrganizationAddGitHubDialog busy={{ busy }} error={{ error }} canAdd={{ canAdd }} gate={{ gateMessage }}
-      <button data-testid="organization-add-github-dialog-add" @click="$emit('add', 'acme-corp')" />
+      <input
+        data-testid="organization-add-github-dialog-login"
+        :value="current || 'acme-corp'"
+        @input="current = $event.target.value; $emit('update:login', current)"
+      />
+      <button
+        data-testid="organization-add-github-dialog-add"
+        :disabled="!canAdd || busy"
+        @click="$emit('add', current || 'acme-corp')"
+      />
       <button data-testid="organization-add-github-dialog-close" @click="$emit('close')" />
+      <button
+        data-testid="organization-add-github-dialog-retry"
+        @click="$emit('retry', current || 'acme-corp')"
+      />
+      <button
+        data-testid="organization-add-github-dialog-retry-available"
+        @click="$emit('retryAvailable')"
+      />
     </div>
   `,
 };
@@ -609,7 +631,9 @@ function scopeProjectDataByOrganization(
 interface MenuItemModel {
   command?: () => void;
   disabled?: boolean;
+  icon?: string;
   label: string;
+  title?: string;
 }
 
 // There are two popup menus in the template, and PrimeVue does not inherit
@@ -965,7 +989,7 @@ describe('ProjectsView', () => {
 
     const items = createMenuItems(wrapper);
     const githubItem = items.find((item) => item.label === 'GitHub organization');
-    expect(githubItem?.disabled).toBe(false);
+    expect(githubItem?.disabled).toBeFalsy();
 
     createMenuItem(wrapper, 'GitHub organization').command?.();
     await flushPromises();
@@ -981,9 +1005,70 @@ describe('ProjectsView', () => {
     expect(testMocks.addWorkspaceGitHubOrganization).toHaveBeenCalledWith({
       organizationLogin: 'acme-corp',
     });
+    // The tag bar reads a separate organizations list, so a successful add
+    // must refresh it for the new pill and classification to appear.
+    expect(testMocks.listOrganizations).toHaveBeenCalledTimes(2);
     expect(
       wrapper.find('[data-testid="organization-add-github-dialog"]').exists(),
     ).toBe(false);
+  });
+
+  it('adds the organization login the dialog retry targets instead of the failed one', async () => {
+    testMocks.addWorkspaceGitHubOrganization
+      .mockRejectedValueOnce(new Error('GitHub organization access is required'))
+      .mockResolvedValueOnce(createWorkspaceGitHubOrganizationFixture());
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    createMenuItem(wrapper, 'GitHub organization').command?.();
+    await flushPromises();
+    const dialog = wrapper.get('[data-testid="organization-add-github-dialog"]');
+    await dialog
+      .get('[data-testid="organization-add-github-dialog-add"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.addWorkspaceGitHubOrganization).toHaveBeenNthCalledWith(
+      1,
+      { organizationLogin: 'acme-corp' },
+    );
+    expect(dialog.exists()).toBe(true);
+
+    await dialog
+      .get('[data-testid="organization-add-github-dialog-login"]')
+      .setValue('b-org');
+    await dialog
+      .get('[data-testid="organization-add-github-dialog-retry"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.addWorkspaceGitHubOrganization).toHaveBeenNthCalledWith(
+      2,
+      { organizationLogin: 'b-org' },
+    );
+    expect(
+      wrapper.find('[data-testid="organization-add-github-dialog"]').exists(),
+    ).toBe(false);
+    expect(testMocks.listOrganizations).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it('refetches the available GitHub organizations when the add dialog emits a retry', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    createMenuItem(wrapper, 'GitHub organization').command?.();
+    await flushPromises();
+    const dialog = wrapper.get('[data-testid="organization-add-github-dialog"]');
+    expect(testMocks.listAvailableGitHubOrganizations).toHaveBeenCalledTimes(1);
+
+    await dialog
+      .get('[data-testid="organization-add-github-dialog-retry-available"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.listAvailableGitHubOrganizations).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the GitHub organization dialog open when the add is rejected', async () => {
@@ -1081,6 +1166,25 @@ describe('ProjectsView', () => {
     ).toBe(false);
   });
 
+  it('offers a disabled delete action with the archive-first explanation for active organizations', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    const deleteItem = manageMenuItem(wrapper, 'Delete permanently');
+    expect(deleteItem.disabled).toBe(true);
+    expect(deleteItem.title).toBe(
+      'Archive the organization first to enable deletion.',
+    );
+    expect(manageMenuItem(wrapper, 'Archive').disabled).toBeFalsy();
+    expect(testMocks.deleteOrganization).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('opens the delete confirmation from an archived organization and submits it', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -1089,7 +1193,10 @@ describe('ProjectsView', () => {
       .get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
-    manageMenuItem(wrapper, 'Delete permanently').command?.();
+    const deleteItem = manageMenuItem(wrapper, 'Delete permanently');
+    expect(deleteItem.disabled).toBeFalsy();
+    expect(deleteItem.title).toBeUndefined();
+    deleteItem.command?.();
     await flushPromises();
     expect(
       wrapper.find('[data-testid="organization-delete-confirm"]').exists(),
@@ -1167,6 +1274,45 @@ describe('ProjectsView', () => {
     ).toBe(false);
   });
 
+  it('completes verification without navigation when conversion returns an existing installation', async () => {
+    testMocks.convertToAllowed.mockResolvedValueOnce({
+      installationSetup: {
+        existingInstallationId: '4',
+        expiresAt: '2026-05-01T10:30:00.000Z',
+        installationUrl: 'https://github.com/apps/example/installations/new',
+        state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+      },
+      organization: {
+        ...createOrganizationsFixture()[1],
+        classification: 'allowed',
+      },
+    });
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    manageMenuItem(wrapper, 'Promote to allowed').command?.();
+    await flushPromises();
+    await wrapper
+      .get('[data-testid="organization-convert-dialog-submit"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="organization-convert-dialog"]').exists(),
+    ).toBe(false);
+    expect(testMocks.completeWorkspaceGitHubInstallation).toHaveBeenCalledWith({
+      installationId: '4',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    });
+    expect(testMocks.navigateToExternalHref).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('opens the unlink confirmation from the organization row and submits it', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -1226,6 +1372,87 @@ describe('ProjectsView', () => {
       installationId: '4',
       state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
     });
+  });
+
+  it('offers Install App for an allowed organization with a locally disconnected installation', async () => {
+    testMocks.listWorkspaceGitHubInstallations.mockResolvedValue({
+      items: [createInstallationFixture('disconnected')],
+    });
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="organization-install-status"]').exists(),
+    ).toBe(false);
+
+    const installItem = manageMenuItem(wrapper, 'Install App');
+    expect(installItem.disabled).toBeFalsy();
+
+    installItem.command?.();
+    await flushPromises();
+
+    expect(testMocks.setupWorkspaceGitHubInstallation).toHaveBeenCalledWith({
+      organizationLogin: 'acme-corp',
+    });
+    wrapper.unmount();
+  });
+
+  it('disables setup triggers while a manual installation is pending', async () => {
+    const setupRequest = createDeferred<unknown>();
+    testMocks.setupWorkspaceGitHubInstallation.mockReturnValue(
+      setupRequest.promise,
+    );
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+
+    manageMenuItem(wrapper, 'Install App').command?.();
+    await wrapper.vm.$nextTick();
+
+    const installItem = manageMenuItem(wrapper, 'Install App');
+    expect(installItem.disabled).toBe(true);
+    expect(installItem.icon).toBe('pi pi-spinner pi-spin');
+    expect(
+      wrapper
+        .get('[data-testid="organization-install-status"]')
+        .attributes('data-status'),
+    ).toBe('checking');
+    expect(testMocks.setupWorkspaceGitHubInstallation).toHaveBeenCalledWith({
+      organizationLogin: 'acme-corp',
+    });
+
+    setupRequest.resolve({
+      existingInstallationId: '4',
+      expiresAt: '2026-06-01T10:30:00.000Z',
+      installationUrl: 'https://github.com/apps/example/installations/new',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    });
+    await flushPromises();
+
+    expect(testMocks.completeWorkspaceGitHubInstallation).toHaveBeenCalledWith({
+      installationId: '4',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    });
+    expect(
+      manageMenuItem(wrapper, 'Install App').disabled,
+    ).toBeFalsy();
+    expect(
+      wrapper
+        .get('[data-testid="organization-install-status"]')
+        .attributes('data-status'),
+    ).toBe('needs-install');
+    wrapper.unmount();
   });
 
   it('offers Reverify App and rechecks a suspended installation', async () => {
@@ -1346,18 +1573,79 @@ describe('ProjectsView', () => {
     });
   });
 
+  it('does not navigate to add-project when the selected organization is archived', async () => {
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).not.toHaveBeenCalled();
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'Cannot create projects in an archived organization.',
+      expect.objectContaining({
+        logContext: {
+          action: 'open-add-project',
+          feature: 'projects',
+        },
+      }),
+    );
+    expect(
+      wrapper.findComponent({ name: 'ProjectsTable' }).props(
+        'archivedOrganizationIds',
+      ),
+    ).toEqual(new Set([ARCHIVED_ORG_ID]));
+    wrapper.unmount();
+  });
+
   it('selects the queried organization and fetches its projects on mount', async () => {
+    const organizationProject = createProject({
+      name: 'Org Project',
+      organization: {
+        classification: 'allowed',
+        displayName: 'Acme Corp',
+        id: ALLOWED_ORG_ID,
+      },
+    });
+    const ungroupedProject = createProject({ name: 'Standalone Project' });
+    const otherOrganizationProject = createProject({
+      name: 'Northwind Project',
+      organization: {
+        classification: 'external',
+        displayName: 'Northwind Labs',
+        id: EXTERNAL_ORG_ID,
+      },
+    });
+    scopeProjectDataByOrganization(
+      [organizationProject],
+      [organizationProject, otherOrganizationProject, ungroupedProject],
+    );
     testMocks.routeQuery = { organizationId: ALLOWED_ORG_ID };
     const wrapper = mountProjectsView();
     await flushPromises();
 
     expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('Acme Corp');
-    expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+    expect(testMocks.listProjects).toHaveBeenCalledWith({
       organizationId: ALLOWED_ORG_ID,
     });
     expect(testMocks.getManagementSummary).toHaveBeenLastCalledWith({
       organizationId: ALLOWED_ORG_ID,
     });
+    // The context fetch never commits the workspace-wide data, so the tag
+    // bar presets get their own fetch on mount.
+    expect(testMocks.listProjects).toHaveBeenCalledWith({
+      organizationId: undefined,
+    });
+    expect(
+      wrapper.get('[data-testid="organization-tag-all"]').text(),
+    ).toContain('3');
+    expect(
+      wrapper.get('[data-testid="organization-tag-ungrouped"]').text(),
+    ).toContain('1');
     wrapper.unmount();
   });
 
@@ -1783,7 +2071,9 @@ describe('ProjectsView', () => {
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
       isActive: false,
     });
-    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    // The project refresh also reloads the organization aggregates and the
+    // workspace-wide tag bar presets.
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(3);
     expect(testMocks.getManagementSummary).toHaveBeenCalledTimes(2);
     expect(testMocks.successToast).not.toHaveBeenCalled();
   });
@@ -1851,9 +2141,52 @@ describe('ProjectsView', () => {
     expect(testMocks.updateProject).toHaveBeenCalledWith('project-archived', {
       isActive: true,
     });
-    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    // The project refresh also reloads the organization aggregates and the
+    // workspace-wide tag bar presets.
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(3);
     expect(testMocks.getManagementSummary).toHaveBeenCalledTimes(2);
     expect(testMocks.successToast).not.toHaveBeenCalled();
+  });
+
+  it('does not unarchive a project whose organization is archived', async () => {
+    const project = createProject({
+      isActive: false,
+      organization: {
+        classification: 'allowed',
+        displayName: 'Legacy Holding',
+        id: ARCHIVED_ORG_ID,
+      },
+    });
+
+    testMocks.listProjects.mockResolvedValue([project]);
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    expect(
+      wrapper.findComponent({ name: 'ProjectsTable' }).props(
+        'archivedOrganizationIds',
+      ),
+    ).toEqual(new Set([ARCHIVED_ORG_ID]));
+
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    await wrapper.vm.$nextTick();
+    await wrapper
+      .get('[data-testid="project-edit-unarchive"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.errorToast).toHaveBeenCalledWith(
+      'Cannot unarchive a project whose organization is archived.',
+      expect.objectContaining({
+        logContext: {
+          action: 'unarchive-project',
+          feature: 'projects',
+        },
+      }),
+    );
+    wrapper.unmount();
   });
 
   it('reports the server-assigned name when unarchiving had to rename the project', async () => {
@@ -2428,6 +2761,7 @@ describe('ProjectsView', () => {
     expect(menu.map((item) => item.label)).toEqual([
       'Rename',
       'Archive',
+      'Delete permanently',
       'Unlink',
       'Install App',
     ]);
@@ -2489,9 +2823,16 @@ describe('ProjectsView', () => {
     expect(menuItems.map((item) => item.getAttribute('aria-label'))).toEqual([
       'Rename',
       'Archive',
+      'Delete permanently',
       'Unlink',
       'Install App',
     ]);
+    expect(
+      menuItems
+        .find((item) => item.getAttribute('aria-label') === 'Delete permanently')
+        ?.querySelector('a')
+        ?.getAttribute('title'),
+    ).toBe('Archive the organization first to enable deletion.');
 
     wrapper.unmount();
   });
@@ -2516,8 +2857,22 @@ describe('ProjectsView', () => {
       'Manual organization',
       'GitHub organization',
     ]);
-    expect(menuItemIn(items, 'GitHub organization').disabled).toBe(true);
+    expect(menuItemIn(items, 'GitHub organization').disabled).toBeFalsy();
     expect(menuItemIn(items, 'Manual organization').disabled).toBeFalsy();
+
+    createMenuItem(wrapper, 'GitHub organization').command?.();
+    await flushPromises();
+
+    const dialog = wrapper.get('[data-testid="organization-add-github-dialog"]');
+    expect(dialog.text()).toContain(
+      'Connect your GitHub account before adding workspace organizations.',
+    );
+    expect(dialog.text()).toContain('canAdd=false');
+    expect(
+      dialog.get('[data-testid="organization-add-github-dialog-add"]')
+        .attributes('disabled'),
+    ).toBeDefined();
+    expect(testMocks.addWorkspaceGitHubOrganization).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 

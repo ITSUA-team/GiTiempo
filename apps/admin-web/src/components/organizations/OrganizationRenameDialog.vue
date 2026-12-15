@@ -88,14 +88,6 @@ function submit(): void {
     </form>
     <template #footer-actions>
       <Button
-        data-testid="organization-rename-dialog-cancel"
-        :disabled="busy"
-        label="Cancel"
-        severity="secondary"
-        variant="text"
-        @click="emit('close')"
-      />
-      <Button
         data-testid="organization-rename-dialog-save"
         :disabled="!canSave"
         :loading="busy"

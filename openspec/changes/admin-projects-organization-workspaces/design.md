@@ -10,19 +10,19 @@ On the backend, organizations exist only as policy rows:
 - External organizations have no representation at all. They are only *derivable*: `project_external_refs` rows carry `external_key = 'owner/repo'`, and `GithubTaskMaterializationService.materializeExternalReference` → `createExternalProjectForRepo` creates a project + ref (provenance `user-supplied`), resolving owner casing via `resolveCanonicalOrganizationLogin`. Nobody can list, rename, archive, or delete an "external org" because it is not an entity.
 - `projects` has no organization association; `GET /projects` (`ProjectsController` @Controller('projects'), `ProjectsService.listProjects(AuthUser)`) takes no query params — the list is role-scoped only (admin sees all; non-admin sees public + assigned + own-time-external). Archiving a project (`PATCH isActive:false`) affects nothing else; only `stopRunningEntriesForProject` closes running timers.
 
-So this change introduces, for the first time, a persisted workspace organization entity with lifecycle, a project→organization link, cascade operations, and a master-detail UI on the Projects page. UI parity reference: a new `admin-projects-organizations.pen` file (desktop master-detail and mobile frames) will be created for this change and treated as the parity checklist per root `AGENTS.md`.
+So this change introduces, for the first time, a persisted workspace organization entity with lifecycle, a project→organization link, cascade operations, and a single-column Projects page UI organized around a horizontal organization tag bar. The Projects-page layout was migrated from the initial master-detail design to the tag bar during this change (`docs/ui/pages-admin.md` → Projects Page is the approved final layout). UI parity reference: a new `admin-projects-organizations.pen` file (desktop and mobile frames) will be created for this change and treated as the parity checklist per root `AGENTS.md`.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Persisted workspace organization entity (`workspace_organizations`) covering three observable kinds: allowed (GitHub, linked to a allow-list policy row), external (GitHub, not linked), and manual (not GitHub-tied).
-- Master-detail Projects page following the `TimeEntriesView.vue` pattern: organization list card on the left, org-scoped `ProjectsTable` on the right, with "All projects" and "Ungrouped" presets (InvoiceGroups selection semantics), Allowed/External badges, and client-side search/sort/type-filter on the org list.
+- Single-column Projects page: horizontal organization tag bar above the stats row and the org-scoped `ProjectsTable`, with "All projects" and "Ungrouped" presets (InvoiceGroups selection semantics), one pill per organization with its project count, the "New organization" create trigger on the bar, classification badges on the projects context heading, and no search/sort/filter controls on the bar.
 - Organization CRUD: list (with project counts), manual creation, rename (display-name override; canonical login immutable), cascade archive, cascade delete (archived-first guard).
 - Bidirectional conversion: External → Allowed (reuses allow-list validation + GitHub App setup) and Allowed → External (unlink policy row + installation, org survives as external).
 - Server-side project filtering: `GET /projects` accepts an organization filter honored for all roles, AND-ed with existing visibility rules.
 - New shared Zod contracts for organizations and extended project list responses, OpenAPI-exported.
-- Full mobile parity (< 640px): PrimeVue `Select` org picker, `MobileRecordCard` project list, chrome suppression via `@media` as in `TimeEntriesView.vue`.
+- Full mobile parity (< 640px): the same horizontal organization tag bar (horizontally scrollable like desktop), `MobileRecordCard` project list, hidden stat cards, chrome suppression via `@media` as in `TimeEntriesView.vue`.
 
 **Non-Goals:**
 
@@ -140,21 +140,21 @@ Delete order (bottom-up to satisfy `restrict` FKs; `time_entries.taskId`, `tasks
 
 Follows `apps/admin-web/AGENTS.md` and the `gitiempo-frontend-rules` skill: management tables are dumb/presentational (emit intents, parent owns mutations), desktop table + mobile `MobileRecordCard` below 640px, no PrimeVue responsiveLayout, parity against the `.pen` frames.
 
-**D8 — `ProjectsView.vue` rewritten to the master-detail grid.**
+**D8 — `ProjectsView.vue` rewritten to the single-column tag-bar layout.**
 
-Copy the `TimeEntriesView.vue` layout verbatim: `grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(20rem,2fr)] sm:gap-5 md:grid-cols-[312px_minmax(0,1fr)]`, plus its `@media` card-chrome suppression and `useIsMobileViewport`.
+The page stacks vertically: `OrganizationTagBar`, then the stats row, then the `ProjectsTable` card (see `docs/ui/pages-admin.md` → Projects Page). The initial master-detail proposal (the `TimeEntriesView.vue` two-column grid with an org-list search/sort/type-filter and a mobile `Select` org picker) was replaced by this tag bar design during the change; `useIsMobileViewport` and the mobile `MobileRecordCard` rendering remain.
 
-- **Left card:** new `OrganizationsList` presentational component — heading, loading/error (`RequestErrorCard`)/empty chain, then the entry list. Selection model copied from `InvoiceGroups.vue`: computed options `[{ id: null, name: 'All projects' }, { id: 'ungrouped', name: 'Ungrouped' }, ...orgs]`; `null` = All, `'ungrouped'` = sentinel for `organizationId=none`, otherwise the org UUID. Entries show an Allowed/External badge (and Archived state), project count, and a mobile PrimeVue `Select` / desktop button list with `bg-accent-tint` selected state and `aria-pressed`. Search input, sort control, and type filter (All / Allowed / External / Archived) are client-side on the fetched list — org counts per workspace are tens, not thousands, so the extra endpoint round-trips aren't justified.
-- **Right card:** existing `ProjectsTable` reused as-is, fed org-scoped rows; header shows the selected org's display name + classification badge + row of intent buttons (Rename, Archive/Delete, Convert to Allowed / Unlink, New Project). Below 640px the table is replaced by a `MobileRecordCard` list, matching `TimeEntriesView`. Empty/loading/error states use `EmptyStateBlock` / `RequestErrorCard`.
-- The workspace-level `StatCard`s (management summary) are unchanged and stay workspace-scoped — they describe the whole workspace, not the selected org; the org list carries its own counts.
-- All mutations live in `ProjectsView.vue`; `OrganizationsList` and the table emit intents only.
+- **Organization tag bar:** new `OrganizationTagBar` presentational component renders the 56px bar — an icon-only `New organization` create trigger (plus icon) on its left, opening a create menu with `Manual organization` and `GitHub organization`, followed by a horizontally scrollable pill row. Selection model copied from `InvoiceGroups.vue`: computed options `[{ id: null, name: 'All projects' }, { id: UNGROUPED_ORGANIZATION_ID, name: 'Ungrouped' }, ...orgs]`; `null` = All, the sentinel maps to `organizationId=none`, otherwise the org UUID. Pills show display name + project count (GitHub-linked pills show an avatar); the selected pill uses the accent-tint highlight and `aria-pressed`; archived orgs render dimmed with strikethrough names. While loading with no data yet the bar shows skeleton pills (sr-only `Loading organizations…`); a failed load renders an inline error + `Try again` inside the bar while the create trigger and preset pills stay visible; an empty org list is not a distinct empty state. The bar intentionally has no search/sort/filter controls — org counts per workspace are tens, not thousands, so the full list is always rendered; the selected pill scrolls into view on selection change.
+- **Projects card:** existing `ProjectsTable` reused as-is, fed org-scoped rows. Its card header is the organization context heading: the selected org's display name with its classification badge, the App installation status indicator (allowed orgs only), and an icon-only Manage menu (ellipsis) carrying Rename, Archive/Delete, Convert to Allowed / Unlink; preset selections render plain "All projects" / "Ungrouped" titles without badge, indicator, or menu; the primary icon-only `New project` action sits next to the search control. Below 640px the table is replaced by a `MobileRecordCard` list. Empty/loading/error states use `EmptyStateBlock` / `RequestErrorCard` / `ManagementPageSkeleton`.
+- The stats row (three `StatCard`s) sits below the tag bar and above the projects table and follows the selected organization context — superseding the original workspace-scoped note in this decision (the MODIFIED stats requirement drives this).
+- All mutations live in `ProjectsView.vue`; `OrganizationTagBar` and the table emit intents only.
 - Create/rename/convert/delete flows use PrimeVue Dialogs (create + rename forms, confirmation dialogs that restate cascade impact before firing).
 
 **D9 — Data layer: new client + composable.**
 
 - `services/admin-organizations-client.ts` (pattern of `admin-projects-client.ts`): typed fetchers over the new contracts, plus the `organizationId` param added to the projects list fetcher.
 - New `composables/organizations/useAdminOrganizationsData.ts`, modeled on `useManagedTimeEntries` / `InvoiceGroups` mutation pattern: shallowRef collections, per-resource generation counters (no stale-write races), flush-sync watchers on the query object, reselect-first on load, and `handleReadFailure` 401/403/404 escalation. Writes invalidate both the organizations query and the projects query (and management summary), and re-run through the generation guards.
-- Selection resilience mirrors InvoiceGroups: if the selected org is deleted or converted, selection falls back sanely (deleted → All; converted keeps selection with updated classification); archiving keeps selection so the admin sees the archived state they just created. If the selected org is an exact re-fetch miss, fall back to All rather than a stuck empty right panel.
+- Selection resilience mirrors InvoiceGroups: if the selected org is deleted or converted, selection falls back sanely (deleted → All; converted keeps selection with updated classification); archiving keeps selection so the admin sees the archived state they just created. If the selected org is an exact re-fetch miss, fall back to All rather than a stuck empty projects list.
 
 ### Shared
 
@@ -176,7 +176,8 @@ Contracts are the single source for both DTO validation and OpenAPI export (`pnp
 - **Allowed-org delete affects live auth paths.** Deleting an entity classified `allowed` removes its allow-list row and installations — OAuth membership checks (`assertOrganizationAllowed`) and installation webhooks stop working for that org. This is intended (the admin chose to delete it), but the confirmation dialog must state it explicitly; the archived-first guard guarantees it never happens as a single-click surprise.
 - **Classification drift.** `classification` is derivable-but-stored; a bug in add/unlink paths could desync it from the policy FK. Mitigation: single choke points (`add()`, `remove()`, `convert`/`unlink` endpoints) mutate classification; the CHECK constraint pins the invariant that allowed ⇒ login present; a reconciliation assertion can be added to the service tests.
 - **Single-param `none` sentinel.** Reusing `organizationId=none` keeps the API surface to one optional param, at the cost of an overloaded value space; a wrong `none`-handling on the client yields "ungrouped" results that are clearly distinguishable from empty, so the failure mode is visible, not silent.
-- **Client-side org filtering.** Search/sort/type-filter run against the fetched list (small cardinality); if org counts ever grow, the `includeArchived=false` param and a server-side search are the escape hatch — noted, not built.
+- **Full-list tag bar without filtering.** The tag bar always renders the full organization list with no search/sort/filter controls (small cardinality: tens per workspace); if org counts ever grow, the list endpoint's existing search/sort/filter params and `includeArchived` handling are the escape hatch — noted, not built.
+- **Monolithic ProjectsView setup (deferred refactor, PR #618 review P1 #21).** `ProjectsView.vue`'s setup script (~945 lines) still coordinates five responsibilities — project state, organization dialogs, GitHub setup, and installation-callback cleanup — so its lifecycle logic is only verifiable through view-level integration specs. Follow-up (task 5.7): extract app-local composables (`useProjectsOrganizationDialogs`, `useProjectsInstallationCallback`) so each lifecycle can be verified independently.
 
 ## Migration Plan
 
@@ -206,33 +207,28 @@ The following frames should be created in `admin-projects-organizations.pen` at 
 Full admin dashboard layout:
 - **Top bar** (64px): breadcrumb "Admin › Projects", user avatar on right
 - **Sidebar** (80px, icon-only): active Projects icon highlighted with bg-accent-tint + text-brand
-- **Main content** (bg-app-bg, p-6): master-detail grid
+- **Main content** (bg-app-bg, p-6): single-column layout — organization tag bar, stats row, projects card
 
-**Left card** (312px fixed, SurfaceCard, padding-class p-0 sm:p-3):
-- Heading: "Organizations" (text-base font-semibold, text-text-dark)
-- Search input below heading (InputText, 38px height, placeholder "Search organizations...")
-- Filter row: Select for type (All / Allowed / External / Manual) + Select for status (Active / Archived)
-- Divider (border-divider)
-- Preset entries:
-  - "All projects" with copy/folder icon, project count badge (e.g., "24")
-  - "Ungrouped" with inbox icon, project count (e.g., "3")
-- Divider (border-divider, hidden on mobile)
-- Organization entries (text Buttons, min-h-42px, justify-start):
-  - Each entry: org avatar (24px circle if GitHub-linked), org name (text-base, wrap-break-word), type badge (small Tag: "Allowed" in brand color / "External" in muted / "Manual" in secondary), project count
-  - Selected state: bg-accent-tint, severity=undefined (brand text)
+**Organization tag bar** (56px SurfaceCard below the top bar):
+- Icon-only "New organization" create button (plus icon, rounded-full secondary text button) on the left
+- Horizontally scrollable pill row takes the remaining width:
+  - Pills in order: "All projects" with total project count, "Ungrouped" with its count, then one pill per workspace organization (name + project count; GitHub-linked pills show a 24px avatar)
+  - Selected pill: bg-accent-tint + border-accent-tint, severity=undefined (brand text)
   - Unselected: severity=secondary
-  - aria-pressed on each button
-- Bottom of card: "New Organization" EntryActionButton (text, secondary, with plus icon)
-- Loading state: Skeleton (height 2rem, 3-4 rows)
-- Error state: inline text-destructive + "Try again" text button
-- Empty state: "No organizations yet." muted text
+  - aria-pressed on each pill
+  - Archived organizations: dimmed with strikethrough names
+- No search, sort, or filter controls — the full organization list is always rendered
+- Loading state: skeleton pills (3 × 2rem rounded pills) with sr-only "Loading organizations…" status; New organization button remains
+- Error state: inline text-destructive message + "Try again" text button inside the bar; preset pills and create button remain
+- Empty state: not a distinct empty state — preset pills and the create button remain
 
-**Right card** (flexible, SurfaceCard, padding-class p-0 sm:p-4):
-- Header row:
-  - Left: selected org name as title (text-lg font-semibold) or "All Projects" / "Ungrouped" for presets
-  - Right: "New Project" EntryActionButton (primary, with plus icon)
-- Stats row (3 StatCards, h-108px, hidden on mobile): Active / Private / Public counts scoped to selection
-- Filter row: global search InputText ("Search Projects Table", right-aligned), Select for source (GitHub Repo / Manual), MultiSelect for members, Select for hours (Any / Tracked / 40h+ / No hours), Select for visibility (All / Public / Private)
+**Stats row** (3 StatCards, h-108px, hidden on mobile, between the tag bar and the projects card): Active / Private / Public counts scoped to the selected context
+
+**Projects card** (full width, SurfaceCard, padding-class p-0 sm:p-4):
+- Header row (organization context heading):
+  - Left: selected org name as title (text-lg font-semibold) + classification Tag ("Allowed" in brand color / "External" in muted / "Manual" in secondary) + App installation status icon + icon-only Manage menu (ellipsis) for organization actions; presets render "All Projects" / "Ungrouped" titles without badge, status icon, or menu
+  - Right: "New Project" icon-only primary action next to the search control
+- Filter row: global search InputText ("Search Projects Table", right-aligned), Select for source (GitHub Repo / Manual), MultiSelect for members, Select for hours (Any / Tracked / 40h+ / No hours), Select for visibility (All / Public /Private)
 - Table (ManagementTableShell, PrimeVue DataTable):
   - Columns: project name (with expand toggle), members (Tag chips), total hours, source, visibility/status Tags
   - Expandable rows: inline ProjectEditForm (existing, unchanged)
@@ -251,14 +247,13 @@ Same page, mobile breakpoint (<640px):
 - **Bottom nav** (replaces sidebar): icon row with active Projects tab
 - **Main content** (bg-app-bg, p-4): single column, stacked
 
-**Organization selection** (replaces left card):
-- PrimeVue Select (fluid, w-full): shows "Org name · N projects" in #value slot
-- Options list: same entries as desktop (All projects, Ungrouped, org entries with badges)
-- Below Select: ellipsis "Manage" button (sm:hidden, text secondary) for org actions menu
+**Organization tag bar** (same as desktop):
+- Same horizontal organization tag bar as desktop with the "New organization" create button and the preset/organization pills, horizontally scrollable like the desktop bar
+- No separate organization Select — selection, create, and error retry all live on the bar
 
 **Projects panel** (SurfaceCard with transparent background on mobile via @media):
 - Card chrome suppressed (bg-transparent, shadow-none) via scoped @media (max-width: 639px)
-- Header: selected org name (sr-only if Select already shows it), "New Project" icon-only button
+- Header: organization context heading with the selected org name, classification badge, and icon-only Manage menu; "New Project" icon-only button
 - No stats cards on mobile (hidden below sm)
 - Filter row: wraps to 2 rows, selects go full-width
 - Record body: MobileRecordCard grid (grid min-w-0 gap-3) instead of DataTable

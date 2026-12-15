@@ -12,7 +12,6 @@ type CreateDialogProps =
 type CreateDialogWrapper = ReturnType<typeof mountClosedDialog>;
 
 const SUBMIT_TESTID = 'organization-create-dialog-submit';
-const CANCEL_TESTID = 'organization-create-dialog-cancel';
 
 function mountClosedDialog(overrides: Partial<CreateDialogProps> = {}) {
   return mount(OrganizationCreateDialog, {
@@ -106,17 +105,21 @@ describe('OrganizationCreateDialog', () => {
     expect(wrapper.emitted('create')).toEqual([[{ displayName: 'Acme Corp' }]]);
   });
 
-  it('emits close from the cancel action', async () => {
+  it('omits the footer Cancel button and closes via the built-in control', async () => {
     const wrapper = await mountDialog();
-    const cancel = dialogButton(wrapper, CANCEL_TESTID)!;
 
-    await cancel.trigger('click');
+    expect(
+      dialogButton(wrapper, 'organization-create-dialog-cancel'),
+    ).toBeUndefined();
+    expect(wrapper.emitted('close')).toBeUndefined();
+
+    await wrapper.find('.p-dialog-close-button').trigger('click');
 
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(wrapper.emitted('create')).toBeUndefined();
   });
 
-  it('keeps primary and cancel actions inert while the mutation runs', async () => {
+  it('keeps the primary action inert while the mutation runs', async () => {
     const wrapper = await mountDialog({ busy: true });
     const submit = dialogButton(wrapper, SUBMIT_TESTID)!;
 
@@ -125,9 +128,6 @@ describe('OrganizationCreateDialog', () => {
     expect(wrapper.emitted('create')).toBeUndefined();
     expect(submit.props('loading')).toBe(true);
     expect(submit.attributes('disabled')).toBeDefined();
-    expect(
-      dialogButton(wrapper, CANCEL_TESTID)!.attributes('disabled'),
-    ).toBeDefined();
   });
 
   it('surfaces the duplicate-name 409 message inline', async () => {

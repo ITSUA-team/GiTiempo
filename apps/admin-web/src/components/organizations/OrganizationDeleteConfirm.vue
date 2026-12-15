@@ -36,6 +36,7 @@ function handleDelete(): void {
     error-title="Could not delete this organization."
     header="Delete organization permanently"
     data-testid="organization-delete-confirm"
+    destructive-confirmation
     :is-open="isOpen"
     :busy="busy"
     :error="error"

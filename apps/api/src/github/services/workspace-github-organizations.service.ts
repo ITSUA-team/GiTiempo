@@ -7,7 +7,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   buildWorkspaceGitHubOrganizationRecoveryPayload,
   type AddWorkspaceGitHubOrganizationInput,
@@ -45,6 +45,7 @@ import {
   workspaceGitHubOrganizationRowSelection,
   workspaceGitHubOrganizations,
 } from '../schemas/workspace-github-organizations.schema';
+import { workspaceGitHubInstallations } from '../schemas/workspace-github-installations.schema';
 import { GithubApiClientService } from './github-api-client.service';
 import { GithubAccountService } from './github-account.service';
 
@@ -206,70 +207,6 @@ export class WorkspaceGitHubOrganizationsService {
     }
   }
 
-  async remove(workspaceId: string, organizationId: string): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const [row] = await tx
-        .select({
-          id: workspaceGitHubOrganizations.id,
-          entityOrganizationId: workspaceGitHubOrganizations.organizationId,
-        })
-        .from(workspaceGitHubOrganizations)
-        .where(
-          and(
-            eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
-            eq(workspaceGitHubOrganizations.id, organizationId),
-          ),
-        )
-        .limit(1);
-      if (!row) {
-        return;
-      }
-
-      if (row.entityOrganizationId) {
-        // Holding the entity lock serializes the demotion with add() and the
-        // convert/unlink flows: whichever policy row wins out, the stored
-        // classification can never claim 'allowed' without a linked policy row.
-        await tx
-          .select({ id: workspaceOrganizations.id })
-          .from(workspaceOrganizations)
-          .where(eq(workspaceOrganizations.id, row.entityOrganizationId))
-          .for('update')
-          .limit(1);
-
-        // Delete by the entity link, not just this row: a concurrent add()
-        // under the same entity lock could have committed a fresh policy row
-        // between the lookup above and the entity lock being granted.
-        await tx
-          .delete(workspaceGitHubOrganizations)
-          .where(
-            and(
-              eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
-              eq(
-                workspaceGitHubOrganizations.organizationId,
-                row.entityOrganizationId,
-              ),
-            ),
-          );
-
-        await tx
-          .update(workspaceOrganizations)
-          .set({ classification: 'external', updatedAt: new Date() })
-          .where(eq(workspaceOrganizations.id, row.entityOrganizationId));
-
-        return;
-      }
-
-      await tx
-        .delete(workspaceGitHubOrganizations)
-        .where(
-          and(
-            eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
-            eq(workspaceGitHubOrganizations.id, row.id),
-          ),
-        );
-    });
-  }
-
   /**
    * Resolves the canonical login and owner avatar of a GitHub organization the
    * promoting admin's connected account can access, running the allow-list
@@ -305,10 +242,12 @@ export class WorkspaceGitHubOrganizationsService {
   async resolveCanonicalOrganizationLogin(
     workspaceId: string,
     login: string,
+    executor?: Pick<DrizzleDB, 'select'>,
   ): Promise<string | null> {
     const row = await this.findByNormalizedLogin(
       workspaceId,
       normalizeGitHubLogin(login),
+      executor,
     );
     return row?.organizationLogin ?? null;
   }
@@ -432,11 +371,132 @@ export class WorkspaceGitHubOrganizationsService {
       .where(eq(workspaceOrganizations.id, entity.id));
   }
 
+  async remove(workspaceId: string, organizationId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({
+          id: workspaceGitHubOrganizations.id,
+          normalizedLogin: workspaceGitHubOrganizations.normalizedLogin,
+          entityOrganizationId: workspaceGitHubOrganizations.organizationId,
+        })
+        .from(workspaceGitHubOrganizations)
+        .where(
+          and(
+            eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+            eq(workspaceGitHubOrganizations.id, organizationId),
+          ),
+        )
+        .limit(1);
+      if (!row) {
+        return;
+      }
+
+      if (row.entityOrganizationId) {
+        // Holding the entity lock serializes the demotion with add() and the
+        // convert/unlink flows: whichever policy row wins out, the stored
+        // classification can never claim 'allowed' without a linked policy row.
+        await tx
+          .select({ id: workspaceOrganizations.id })
+          .from(workspaceOrganizations)
+          .where(eq(workspaceOrganizations.id, row.entityOrganizationId))
+          .for('update')
+          .limit(1);
+
+        // Delete by the entity link, not just this row: a concurrent add()
+        // under the same entity lock could have committed a fresh policy row
+        // between the lookup above and the entity lock being granted.
+        const linkedRows = await tx
+          .select({
+            normalizedLogin: workspaceGitHubOrganizations.normalizedLogin,
+          })
+          .from(workspaceGitHubOrganizations)
+          .where(
+            and(
+              eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+              eq(
+                workspaceGitHubOrganizations.organizationId,
+                row.entityOrganizationId,
+              ),
+            ),
+          );
+
+        await tx
+          .delete(workspaceGitHubOrganizations)
+          .where(
+            and(
+              eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+              eq(
+                workspaceGitHubOrganizations.organizationId,
+                row.entityOrganizationId,
+              ),
+            ),
+          );
+
+        await this.deleteInstallationsForPolicyLogins(
+          tx,
+          workspaceId,
+          linkedRows.map((linkedRow) => linkedRow.normalizedLogin),
+        );
+
+        await tx
+          .update(workspaceOrganizations)
+          .set({ classification: 'external', updatedAt: new Date() })
+          .where(eq(workspaceOrganizations.id, row.entityOrganizationId));
+
+        return;
+      }
+
+      await tx
+        .delete(workspaceGitHubOrganizations)
+        .where(
+          and(
+            eq(workspaceGitHubOrganizations.workspaceId, workspaceId),
+            eq(workspaceGitHubOrganizations.id, row.id),
+          ),
+        );
+
+      await this.deleteInstallationsForPolicyLogins(tx, workspaceId, [
+        row.normalizedLogin,
+      ]);
+    });
+  }
+
+  private async deleteInstallationsForPolicyLogins(
+    executor: Pick<DrizzleDB, 'delete'>,
+    workspaceId: string,
+    logins: string[],
+  ): Promise<void> {
+    // The policy table's normalized_login predates normalization and can hold
+    // mixed-case values, while the installations column is always normalized.
+    const normalizedLogins = [
+      ...new Set(logins.map((login) => normalizeGitHubLogin(login))),
+    ];
+    if (normalizedLogins.length === 0) {
+      return;
+    }
+
+    await executor
+      .delete(workspaceGitHubInstallations)
+      .where(
+        and(
+          eq(workspaceGitHubInstallations.workspaceId, workspaceId),
+          inArray(
+            workspaceGitHubInstallations.normalizedOrganizationLogin,
+            normalizedLogins,
+          ),
+        ),
+      );
+  }
+
   private async findByNormalizedLogin(
     workspaceId: string,
     normalizedLogin: string,
+    executor?: Pick<DrizzleDB, 'select'>,
   ): Promise<WorkspaceGitHubOrganizationRow | undefined> {
-    const [row] = await this.db
+    // The executor defaults to the pooled client only because callers outside
+    // a transaction (allow-list dedupe reads) have no snapshot to join;
+    // callers inside one must pass it so the read shares their locks.
+    const [row] = await (executor ?? this.db)
       .select(workspaceGitHubOrganizationRowSelection)
       .from(workspaceGitHubOrganizations)
       .where(
@@ -450,7 +510,14 @@ export class WorkspaceGitHubOrganizationsService {
     return row;
   }
 
-  private async reconcileExistingGitHubRefs(
+  /**
+   * Rewrites the mixed-case GitHub repository/issue refs already stored in
+   * the workspace onto this organization's canonical owner casing and rejects
+   * mappings that would collapse to different targets. Runs inside the
+   * caller's transaction so allow-list add/promote leave no half-normalized
+   * aliases on failure.
+   */
+  async reconcileExistingGitHubRefs(
     db: QueryExecutor,
     workspaceId: string,
     organizationLogin: string,

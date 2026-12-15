@@ -9,6 +9,7 @@ import {
   FilterAutoComplete,
   ListPagination,
   ManagementTableShell,
+  ManagementTableRowAction,
   MobileRecordCard,
   SectionHeader,
   filterAutocompleteStrings,
@@ -59,6 +60,8 @@ interface AutoCompleteCompleteEvent {
 
 const props = withDefaults(
   defineProps<{
+    archivedOrganizationIds?: Set<string> | null;
+    busyProjectId?: string | null;
     emptyDescription: string;
     expandedRows: ProjectsTableExpandedRows;
     filters: ProjectsTableFilters;
@@ -73,7 +76,7 @@ const props = withDefaults(
     title: string;
     visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
   }>(),
-  { page: 1 },
+  { archivedOrganizationIds: null, busyProjectId: null, page: 1 },
 );
 
 // The full filtered list stays on `rows` (it also drives the name-filter
@@ -149,6 +152,27 @@ function updateExpandedRows(value: ProjectsTableExpandedRows | undefined): void 
 }
 
 const columns = Object.values(projectsTableColumns);
+
+function isRowBusy(projectId: string): boolean {
+  return props.busyProjectId === projectId;
+}
+
+function isUnarchiveBlocked(row: ProjectsTableRow): boolean {
+  return (
+    props.archivedOrganizationIds?.has(row.project.organization?.id ?? '') ??
+    false
+  );
+}
+
+function getUnarchiveActionLabel(row: ProjectsTableRow): string {
+  return isUnarchiveBlocked(row)
+    ? 'Cannot unarchive: organization is archived.'
+    : `Unarchive project ${row.name}`;
+}
+
+function getProjectEditLabel(row: ProjectsTableRow): string {
+  return `Edit project ${row.name}${row.isExternal ? ' (External)' : ''}${row.isActive ? '' : ' (Archived)'}`;
+}
 
 </script>
 
@@ -341,8 +365,9 @@ const columns = Object.values(projectsTableColumns);
               type="button"
               variant="link"
               :aria-expanded="Boolean(expandedRows[row.id])"
-              :aria-label="`Edit project ${row.name}`"
+              :aria-label="getProjectEditLabel(row)"
               :data-testid="`project-mobile-name-${row.id}`"
+              :disabled="isRowBusy(row.id)"
               :pt="{
                 root: {
                   class: [
@@ -406,63 +431,35 @@ const columns = Object.values(projectsTableColumns);
         />
 
         <template #actions>
-          <Button
-            v-tooltip.bottom="'Edit project'"
-            type="button"
-            text
-            rounded
-            size="small"
-            :aria-label="`Edit project ${row.name}`"
+          <ManagementTableRowAction
             :data-testid="`project-mobile-edit-${row.id}`"
-            :pt="{ root: 'size-8 p-0' }"
+            :disabled="isRowBusy(row.id)"
+            :icon="PencilIcon"
+            :label="`Edit project ${row.name}`"
+            size="sm"
+            tone="brand"
             @click="emit('edit-project', row.project)"
-          >
-            <template #icon>
-              <PencilIcon
-                class="size-5"
-                aria-hidden="true"
-              />
-            </template>
-          </Button>
-          <Button
+          />
+          <ManagementTableRowAction
             v-if="row.isActive"
-            v-tooltip.bottom="'Archive project'"
-            type="button"
-            text
-            rounded
-            severity="danger"
-            size="small"
-            :aria-label="`Archive project ${row.name}`"
             :data-testid="`project-mobile-archive-${row.id}`"
-            :pt="{ root: 'size-8 p-0' }"
+            :disabled="isRowBusy(row.id)"
+            :icon="ArchiveBoxIcon"
+            :label="`Archive project ${row.name}`"
+            size="sm"
+            tone="destructive"
             @click="emit('archive-project', row.project)"
-          >
-            <template #icon>
-              <ArchiveBoxIcon
-                class="size-5"
-                aria-hidden="true"
-              />
-            </template>
-          </Button>
-          <Button
+          />
+          <ManagementTableRowAction
             v-else
-            v-tooltip.bottom="'Unarchive project'"
-            type="button"
-            text
-            rounded
-            size="small"
-            :aria-label="`Unarchive project ${row.name}`"
             :data-testid="`project-mobile-unarchive-${row.id}`"
-            :pt="{ root: 'size-8 p-0' }"
+            :disabled="isRowBusy(row.id) || isUnarchiveBlocked(row)"
+            :icon="ArchiveBoxXMarkIcon"
+            :label="getUnarchiveActionLabel(row)"
+            size="sm"
+            tone="brand"
             @click="emit('unarchive-project', row.project)"
-          >
-            <template #icon>
-              <ArchiveBoxXMarkIcon
-                class="size-5"
-                aria-hidden="true"
-              />
-            </template>
-          </Button>
+          />
         </template>
       </MobileRecordCard>
     </template>
@@ -581,8 +578,9 @@ const columns = Object.values(projectsTableColumns);
           type="button"
           variant="link"
           :aria-expanded="Boolean(expandedRows[data.id])"
-          :aria-label="`Edit project ${data.name}`"
+          :aria-label="getProjectEditLabel(data)"
           :data-testid="`project-name-${data.id}`"
+          :disabled="isRowBusy(data.id)"
           :pt="{
             root: {
               class: [

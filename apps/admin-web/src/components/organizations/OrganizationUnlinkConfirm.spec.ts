@@ -84,13 +84,16 @@ describe('OrganizationUnlinkConfirm', () => {
     expect(wrapper.text()).toContain(
       'Projects keep their current tracking mode. If the organization has no projects with external references, it will be hidden from the list.',
     );
+    expect(
+      wrapper.get('.p-dialog-footer span[autofocus]').exists(),
+    ).toBe(true);
   });
 
   it('emits unlink from the warning action and close from cancel', async () => {
     const wrapper = await mountDialog();
     const submit = dialogButton(wrapper, SUBMIT_TESTID)!;
 
-    expect(submit.props('severity')).toBe('warn');
+    expect(submit.props('severity')).toBe('danger');
     await submit.trigger('click');
 
     expect(wrapper.emitted('unlink')).toHaveLength(1);

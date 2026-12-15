@@ -13,6 +13,7 @@ import {
   CheckCircleIcon,
   ExclamationCircleIcon,
 } from '@heroicons/vue/24/outline';
+import Button from 'primevue/button';
 
 defineProps<{
   status: OrganizationInstallStatusValue;
@@ -38,19 +39,22 @@ const tooltips = {
     class="inline-flex shrink-0"
     data-testid="organization-install-status"
   >
-    <button
+    <Button
       v-if="status === 'needs-install'"
       :aria-label="tooltips[status]"
-      class="focus-visible:outline-brand inline-flex size-4 focus-visible:outline-2 focus-visible:outline-offset-2"
+      class="!p-1"
       data-testid="organization-install-status-needs-install"
-      type="button"
+      rounded
+      severity="warn"
+      size="small"
+      variant="text"
       @click="emit('install')"
     >
       <ExclamationCircleIcon
         aria-hidden="true"
         class="text-status-warn-text size-4"
       />
-    </button>
+    </Button>
     <span
       v-else
       :aria-label="tooltips[status]"

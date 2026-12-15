@@ -200,7 +200,17 @@ describe('OrganizationAddGitHubDialog', () => {
     ).toBeUndefined();
   });
 
-  it('emits retry from the recovery checklist action', async () => {
+  it('emits update:login with the edited login so the parent can sync its retry target', async () => {
+    const wrapper = await mountDialog();
+
+    await wrapper
+      .find(`input[data-testid="${INPUT_TESTID}"]`)
+      .setValue('acme');
+
+    expect(wrapper.emitted('update:login')?.at(-1)).toEqual(['acme']);
+  });
+
+  it('emits retry with the failed login from the checklist while the input is untouched', async () => {
     const wrapper = await mountDialog({
       recoveryChecklist: createRecoveryChecklist(),
     });
@@ -210,7 +220,64 @@ describe('OrganizationAddGitHubDialog', () => {
       'organization-add-github-recovery-retry',
     )!.trigger('click');
 
-    expect(wrapper.emitted('retry')).toHaveLength(1);
+    expect(wrapper.emitted('retry')).toEqual([['gi-tiempo']]);
+  });
+
+  it('retries with the re-selected login when it matches the failed organization', async () => {
+    const wrapper = await mountDialog({
+      recoveryChecklist: createRecoveryChecklist(),
+    });
+
+    await wrapper
+      .find(`input[data-testid="${INPUT_TESTID}"]`)
+      .setValue('gi-tiempo');
+
+    expect(
+      wrapper
+        .find('[data-testid="organization-add-github-recovery-retry"]')
+        .exists(),
+    ).toBe(true);
+
+    await dialogButton(
+      wrapper,
+      'organization-add-github-recovery-retry',
+    )!.trigger('click');
+
+    expect(wrapper.emitted('retry')).toEqual([['gi-tiempo']]);
+    expect(wrapper.emitted('update:login')?.at(-1)).toEqual(['gi-tiempo']);
+  });
+
+  it('keeps the recovery checklist when the re-selected login matches ignoring casing', async () => {
+    const wrapper = await mountDialog({
+      recoveryChecklist: createRecoveryChecklist(),
+    });
+
+    await wrapper
+      .find(`input[data-testid="${INPUT_TESTID}"]`)
+      .setValue('Gi-Tiempo');
+
+    expect(
+      wrapper
+        .find('[data-testid="organization-add-github-recovery-retry"]')
+        .exists(),
+    ).toBe(true);
+  });
+
+  it('hides the recovery checklist when the input targets a different organization', async () => {
+    const wrapper = await mountDialog({
+      recoveryChecklist: createRecoveryChecklist(),
+    });
+
+    await wrapper
+      .find(`input[data-testid="${INPUT_TESTID}"]`)
+      .setValue('acme');
+
+    expect(
+      wrapper
+        .find('[data-testid="organization-add-github-recovery-retry"]')
+        .exists(),
+    ).toBe(false);
+    expect(wrapper.text()).not.toContain('GitHub organization access');
   });
 
   it('emits close from the cancel action', async () => {

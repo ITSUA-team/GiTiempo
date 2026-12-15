@@ -74,6 +74,7 @@ export class GithubTaskMaterializationService {
    * against, so the key is left as received.
    */
   private async canonicalizeIssueKey(
+    executor: QueryExecutor,
     workspaceId: string,
     issueKey: string,
   ): Promise<string> {
@@ -83,10 +84,13 @@ export class GithubTaskMaterializationService {
       return issueKey;
     }
 
+    // Read through the caller's transaction so the canonical casing stays
+    // consistent with the row locks the same transaction takes.
     const canonicalOwner =
       await this.organizations.resolveCanonicalOrganizationLogin(
         workspaceId,
         parts.owner,
+        executor,
       );
     if (!canonicalOwner || canonicalOwner === parts.owner) {
       return issueKey;
@@ -214,6 +218,7 @@ export class GithubTaskMaterializationService {
     // Resolve the owner casing against the connected organization so both the
     // extension and the app converge on one canonical key for the same issue.
     const issueKey = await this.canonicalizeIssueKey(
+      executor,
       input.workspaceId,
       input.issueKey,
     );
@@ -445,19 +450,28 @@ export class GithubTaskMaterializationService {
    * Resolves a GitHub owner to a persisted organization entity, creating an
    * external one in the same transaction when the owner has never been
    * tracked. The lookup is case-insensitive so concurrent starts using
-   * different owner casing collapse onto one entity. An archived owner is
-   * skipped (the resolved id is null) so newly materialized projects stay
-   * organization-less instead of silently attaching to an inactive entity.
+   * different owner casing collapse onto one entity. Both reads take the
+   * entity row lock (FOR UPDATE): the same row is the first lock an archive
+   * takes, so an import either waits for the archive to commit and then sees
+   * the archived flag (returning null), or locks first and the archive waits
+   * before collecting the newly inserted projects. Lock order stays cycle
+   * free: import/create paths hold the project-name advisory lock before
+   * taking this row lock, and archive/convert paths never take the advisory
+   * lock — so the entity row is their only shared serialization point.
    */
   async resolveOwnerOrganizationId(
     executor: QueryExecutor,
     workspaceId: string,
     ownerLogin: string,
   ): Promise<string | null> {
+    // Read through the caller's transaction: a pooled-client read would miss
+    // rows/locks established in the same transaction and could observe an
+    // archive flip outside the import's own snapshot.
     const canonicalOwner =
       await this.organizations.resolveCanonicalOrganizationLogin(
         workspaceId,
         ownerLogin,
+        executor,
       );
     const owner = canonicalOwner ?? ownerLogin;
     const normalizedLogin = normalizeGitHubLogin(owner);
@@ -474,6 +488,7 @@ export class GithubTaskMaterializationService {
       })
       .from(workspaceOrganizations)
       .where(entityCondition)
+      .for('update')
       .limit(1);
     if (existing) {
       return existing.isArchived ? null : existing.id;
@@ -503,6 +518,7 @@ export class GithubTaskMaterializationService {
       })
       .from(workspaceOrganizations)
       .where(entityCondition)
+      .for('update')
       .limit(1);
     if (!winner) {
       throw DomainError.internal(
@@ -795,7 +811,11 @@ export class GithubTaskMaterializationService {
       const trackedIssue = await this.findGitHubTaskRefInWorkspace(
         executor,
         user.workspaceId,
-        await this.canonicalizeIssueKey(user.workspaceId, input.issueKey),
+        await this.canonicalizeIssueKey(
+          executor,
+          user.workspaceId,
+          input.issueKey,
+        ),
       );
 
       if (trackedIssue?.projectId === boardProject.id) {

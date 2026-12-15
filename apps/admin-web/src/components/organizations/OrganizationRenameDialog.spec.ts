@@ -12,7 +12,6 @@ type RenameDialogProps =
 type RenameDialogWrapper = ReturnType<typeof mountClosedDialog>;
 
 const SAVE_TESTID = 'organization-rename-dialog-save';
-const CANCEL_TESTID = 'organization-rename-dialog-cancel';
 
 function organizationSummary(
   overrides: Partial<OrganizationSummary>,
@@ -138,10 +137,15 @@ describe('OrganizationRenameDialog', () => {
     expect(wrapper.emitted('rename')).toBeUndefined();
   });
 
-  it('emits close from the cancel action', async () => {
+  it('omits the footer Cancel button and closes via the built-in control', async () => {
     const wrapper = await mountDialog();
 
-    await dialogButton(wrapper, CANCEL_TESTID)!.trigger('click');
+    expect(
+      dialogButton(wrapper, 'organization-rename-dialog-cancel'),
+    ).toBeUndefined();
+    expect(wrapper.emitted('close')).toBeUndefined();
+
+    await wrapper.find('.p-dialog-close-button').trigger('click');
 
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(wrapper.emitted('rename')).toBeUndefined();

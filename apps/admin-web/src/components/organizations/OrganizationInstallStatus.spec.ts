@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import PrimeVueButton from 'primevue/button';
 
 import OrganizationInstallStatus from './OrganizationInstallStatus.vue';
 
@@ -61,13 +62,19 @@ describe('OrganizationInstallStatus', () => {
     ).toBe(true);
   });
 
-  it('renders a warning icon when needs-install and emits install on click', async () => {
+  it('renders a compact warn call-to-action when needs-install and emits install on click', async () => {
     const wrapper = mountStatus('needs-install');
     const button = wrapper.get(
       '[data-testid="organization-install-status-needs-install"]',
     );
+    const trigger = wrapper.findComponent(PrimeVueButton);
 
+    expect(button.element.tagName).toBe('BUTTON');
     expect(button.attributes('aria-label')).toBe('Install App required');
+    expect(button.find('svg').exists()).toBe(true);
+    expect(trigger.props('severity')).toBe('warn');
+    expect(trigger.props('variant')).toBe('text');
+    expect(trigger.props('size')).toBe('small');
     expect(wrapper.attributes('data-tooltip')).toBe('Install App required');
 
     await button.trigger('click');

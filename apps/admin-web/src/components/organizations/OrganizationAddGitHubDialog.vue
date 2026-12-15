@@ -34,8 +34,9 @@ const props = withDefaults(
 const emit = defineEmits<{
   add: [organizationLogin: string];
   close: [];
-  retry: [];
+  retry: [organizationLogin: string];
   retryAvailable: [];
+  'update:login': [organizationLogin: string];
 }>();
 
 const autoCompleteInputId = useId();
@@ -64,6 +65,7 @@ function handleOrganizationComplete(event: AutoCompleteCompleteEvent): void {
 
 function handleOrganizationUpdate(value: GitHubOwner | string | null): void {
   selectedOrganization.value = value;
+  emit('update:login', organizationLogin.value);
 }
 
 const organizationLogin = computed(() => {
@@ -82,6 +84,27 @@ const canAttemptAdd = computed(
     !props.busy &&
     !props.availableOrganizationsLoading &&
     organizationLogin.value.length > 0,
+);
+
+// The checklist is tied to the login the failed add targeted, so it stops
+// rendering once the input targets a different organization instead of
+// offering a recovery flow for the wrong org.
+const showRecoveryChecklist = computed(() => {
+  const failedLogin = props.recoveryChecklist?.organizationLogin;
+
+  if (!props.recoveryChecklist) return false;
+  if (!failedLogin || !organizationLogin.value) return true;
+
+  return (
+    organizationLogin.value.trim().toLowerCase() ===
+    failedLogin.trim().toLowerCase()
+  );
+});
+
+// With an untouched input the checklist retry keeps targeting the login the
+// failed add used; otherwise it targets whatever the user re-selected.
+const recoveryRetryLogin = computed(
+  () => organizationLogin.value || props.recoveryChecklist?.organizationLogin || '',
 );
 
 function submitLogin(): void {
@@ -219,7 +242,7 @@ watch(
     </form>
 
     <section
-      v-if="recoveryChecklist"
+      v-if="showRecoveryChecklist"
       class="flex flex-col gap-3"
     >
       <div class="flex flex-col gap-1">
@@ -255,7 +278,7 @@ watch(
               :label="step.action.label"
               :disabled="!canAdd || busy"
               :loading="busy"
-              @click="emit('retry')"
+              @click="emit('retry', recoveryRetryLogin)"
             />
 
             <Button

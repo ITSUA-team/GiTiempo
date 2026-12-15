@@ -300,7 +300,9 @@ describe('GithubTaskMaterializationService', () => {
           table === workspaceOrganizations
             ? {
                 where: vi.fn().mockReturnValue({
-                  limit: vi.fn().mockResolvedValue([]),
+                  for: vi.fn().mockReturnValue({
+                    limit: vi.fn().mockResolvedValue([]),
+                  }),
                 }),
               }
             : {
@@ -368,9 +370,11 @@ describe('GithubTaskMaterializationService', () => {
           table === workspaceOrganizations
             ? {
                 where: vi.fn().mockReturnValue({
-                  limit: vi
-                    .fn()
-                    .mockResolvedValue([{ id: 'org-1', isArchived: false }]),
+                  for: vi.fn().mockReturnValue({
+                    limit: vi
+                      .fn()
+                      .mockResolvedValue([{ id: 'org-1', isArchived: false }]),
+                  }),
                 }),
               }
             : {
@@ -512,7 +516,8 @@ describe('GithubTaskMaterializationService', () => {
       .fn()
       .mockResolvedValueOnce(options.orgLookupRows)
       .mockResolvedValue(options.orgRecoveryRows ?? []);
-    const orgWhere = vi.fn().mockReturnValue({ limit: orgLimit });
+    const orgLock = vi.fn().mockReturnValue({ limit: orgLimit });
+    const orgWhere = vi.fn().mockReturnValue({ for: orgLock });
     const orgValues = vi
       .fn()
       .mockImplementation((v: Record<string, unknown>) => {
@@ -572,7 +577,7 @@ describe('GithubTaskMaterializationService', () => {
             : { where: vi.fn().mockResolvedValue([]) },
       })),
     };
-    return { executor, orgInsertValues, projectInsertValues };
+    return { executor, orgInsertValues, orgLock, projectInsertValues };
   }
 
   function externalMaterializationInput(repo: string) {
@@ -624,7 +629,7 @@ describe('GithubTaskMaterializationService', () => {
 
     expect(
       organizations.resolveCanonicalOrganizationLogin,
-    ).toHaveBeenCalledWith('workspace-1', 'OctoOrg');
+    ).toHaveBeenCalledWith('workspace-1', 'OctoOrg', executor);
     expect(orgInsertValues[0]).toMatchObject({
       workspaceId: 'workspace-1',
       classification: 'external',
@@ -717,7 +722,7 @@ describe('GithubTaskMaterializationService', () => {
 
     expect(
       organizations.resolveCanonicalOrganizationLogin,
-    ).toHaveBeenCalledWith('workspace-1', 'connected-org');
+    ).toHaveBeenCalledWith('workspace-1', 'connected-org', executor);
     expect(orgInsertValues).toHaveLength(0);
     expect(projectInsertValues[0]).toMatchObject({
       organizationId: 'org-existing',
@@ -768,5 +773,97 @@ describe('GithubTaskMaterializationService', () => {
     expect(projectInsertValues[0]).toMatchObject({
       organizationId: 'org-winner',
     });
+  });
+
+  it('skips a project under an owner entity that was archived before the row lock was granted', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, orgLock, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [{ id: 'org-1', isArchived: true }],
+        orgInsertResult: 'conflict',
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    // The owner read joins the archive's row lock, so the post-commit
+    // archived flag is what the import decides on.
+    expect(orgLock).toHaveBeenCalledWith('update');
+    expect(orgInsertValues).toHaveLength(0);
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: null });
+  });
+
+  it('skips a project under an owner entity a concurrent archive flipped before the conflict recovery', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, orgLock, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [],
+        orgInsertResult: 'conflict',
+        orgRecoveryRows: [{ id: 'org-1', isArchived: true }],
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    // Both the lookup and the conflict-winner re-read take the entity lock;
+    // the re-read sees the archive that committed between them.
+    expect(orgLock).toHaveBeenCalledTimes(2);
+    expect(orgLock).toHaveBeenCalledWith('update');
+    expect(orgInsertValues).toHaveLength(1);
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: null });
   });
 });

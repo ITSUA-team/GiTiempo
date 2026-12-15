@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { WorkspaceRoles } from '@gitiempo/shared';
 import { computed, watch } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
 import SettingsInvoiceDefaults from '@/components/settings/SettingsInvoiceDefaults.vue';
@@ -22,6 +22,8 @@ import { routeNames } from '@/constants/routes';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import { useAuthStore } from '@/stores/auth';
 
+const route = useRoute();
+const router = useRouter();
 const authStore = useAuthStore();
 const { errorToast } = useToasts();
 const canManageSettings = computed(
@@ -79,6 +81,34 @@ const {
 const { saveSettings: persistSettings, saving } = settingsPersistence;
 const canSave = computed(() => isDirty.value && !saving.value && !loading.value);
 const githubProfileHref = computed(() => buildGitHubProfileHref(appEnv.userAppUrl));
+
+// Deployments configured with the previous GitHub App Setup URL still return
+// the installation callback to Settings, but only the Projects page processes
+// it after the GitHub workspace access migration.
+const installationCallback = computed(() => {
+  const state = route.query.state;
+  const installationId = route.query.installation_id;
+  if (
+    typeof state !== 'string' ||
+    state.length === 0 ||
+    typeof installationId !== 'string' ||
+    installationId.length === 0
+  ) {
+    return null;
+  }
+
+  return { installationId, state };
+});
+
+if (installationCallback.value) {
+  void router.replace({
+    name: routeNames.projects,
+    query: {
+      installation_id: installationCallback.value.installationId,
+      state: installationCallback.value.state,
+    },
+  });
+}
 
 function syncWorkspaceName(values = persisted.value): void {
   if (!values) return;

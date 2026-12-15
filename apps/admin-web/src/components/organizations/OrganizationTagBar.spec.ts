@@ -281,7 +281,7 @@ describe('OrganizationTagBar', () => {
     expect(archived.text()).toContain('Legacy Holding');
   });
 
-  it('renders skeleton pills and keeps loaded pills away only on a fresh load', () => {
+  it('renders skeleton pills next to the always-visible presets only on a fresh load', () => {
     const wrapper = mountTagBar({ loading: true, organizations: [] });
     const bar = wrapper.get('[data-testid="organization-tag-bar"]');
 
@@ -290,8 +290,14 @@ describe('OrganizationTagBar', () => {
     expect(wrapper.find('[role="status"]').text()).toContain(
       'Loading organizations…',
     );
+    const allProjects = wrapper.get('[data-testid="organization-tag-all"]');
+    expect(allProjects.attributes('aria-pressed')).toBe('true');
+    expect(allProjects.text()).toContain('All projects');
     expect(
-      wrapper.find('[data-testid="organization-tag-all"]').exists(),
+      wrapper.get('[data-testid="organization-tag-ungrouped"]').text(),
+    ).toContain('Ungrouped');
+    expect(
+      wrapper.find(`[data-testid="organization-tag-${ALLOWED_ID}"]`).exists(),
     ).toBe(false);
     expect(
       wrapper.get('[data-testid="organizations-create"]').attributes(
@@ -303,6 +309,7 @@ describe('OrganizationTagBar', () => {
 
     expect(backgroundRefresh.findAllComponents(Skeleton)).toHaveLength(0);
     expect(backgroundRefresh.text()).toContain('All projects');
+    expect(backgroundRefresh.find('[role="status"]').exists()).toBe(false);
   });
 
   it('keeps the bar, presets, and create trigger with a retryable inline error', async () => {

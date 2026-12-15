@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { EllipsisHorizontalIcon } from '@heroicons/vue/24/outline';
 import type { ProjectResponse } from '@gitiempo/shared';
@@ -32,15 +32,6 @@ import {
   canUnlinkFromAllowList,
   organizationClassificationBadges,
 } from '@/components/organizations/organization-classification';
-import {
-  archiveOrganizationErrorMessage,
-  createOrganizationErrorMessage,
-  deleteOrganizationErrorMessage,
-  promoteOrganizationErrorMessage,
-  renameOrganizationErrorMessage,
-  unlinkOrganizationErrorMessage,
-  type OrganizationArchiveImpact,
-} from '@/components/organizations/organization-dialog-helpers';
 import { useConfirmation } from '@/composables/feedback/useConfirmation';
 import { useToasts } from '@/composables/feedback/useToasts';
 import {
@@ -51,6 +42,8 @@ import { useAdminProjectsData } from '@/composables/projects/useAdminProjectsDat
 import { useProjectArchiveActions } from '@/composables/projects/useProjectArchiveActions';
 import { useProjectBillableBackfillFlow } from '@/composables/projects/useProjectBillableBackfillFlow';
 import { useProjectEditActions } from '@/composables/projects/useProjectEditActions';
+import { useProjectsInstallationCallback } from '@/composables/projects/useProjectsInstallationCallback';
+import { useProjectsOrganizationDialogs } from '@/composables/projects/useProjectsOrganizationDialogs';
 import { useProjectsTableState } from '@/composables/useProjectsTableState';
 import { useAdminSettingsGitHubConnection } from '@/composables/settings/useAdminSettingsGitHubConnection';
 import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/useAdminWorkspaceGitHubInstallations';
@@ -58,6 +51,7 @@ import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/use
 import { appEnv } from '@/config/env';
 import { useWorkspaceRoundingSettings } from '@/composables/useWorkspaceRoundingSettings';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
+import { adminProjectsClient } from '@/services/admin-projects-client';
 import { navigateToExternalHref } from '@/services/external-navigation';
 import { routeNames } from '@/router';
 import { useAuthStore } from '@/stores/auth';
@@ -104,12 +98,35 @@ function notifyOrganizationsError(
 const allProjectsCount = ref(0);
 const ungroupedProjectCount = ref(0);
 let refreshProjectsData: (() => Promise<void>) | undefined;
+let workspaceCountsRequest = 0;
+let workspaceCountsCommitted = false;
+
+async function refreshWorkspaceProjectCounts(): Promise<void> {
+  if (!accessToken.value) return;
+  const request = ++workspaceCountsRequest;
+  try {
+    const workspaceProjects = await adminProjectsClient.listProjects({
+      organizationId: undefined,
+    });
+    if (request !== workspaceCountsRequest) return;
+    allProjectsCount.value = workspaceProjects.length;
+    ungroupedProjectCount.value = workspaceProjects.filter(
+      (project) => !project.organization,
+    ).length;
+    workspaceCountsCommitted = true;
+  } catch {
+    // The tag bar keeps its committed counts; the next mutation refresh or
+    // All projects load re-commits them.
+    console.warn('[ProjectsView] Failed to refresh workspace project counts');
+  }
+}
 
 const {
   archiveOrganization,
   convertToAllowed,
   createOrganization,
   deleteOrganization,
+  loadOrganizations,
   loadingOrganizations,
   mutating: organizationMutating,
   organizations,
@@ -166,8 +183,26 @@ watch(
     ungroupedProjectCount.value = loadedProjects.filter(
       (project) => !project.organization,
     ).length;
+    workspaceCountsCommitted = true;
   },
   { flush: 'sync' },
+);
+
+// Landing on an organization (e.g. returning from Add Project) never commits
+// a workspace-wide load, so the presets need their own one-time fetch.
+watch(
+  [canAccessProjects, selectedOrgId, initialLoaded],
+  ([canAccess, selection, loaded]) => {
+    if (
+      !canAccess ||
+      selection === null ||
+      !loaded ||
+      workspaceCountsCommitted
+    ) {
+      return;
+    }
+    void refreshWorkspaceProjectCounts();
+  },
 );
 
 const {
@@ -214,6 +249,7 @@ const workspaceGitHubInstallations = useAdminWorkspaceGitHubInstallations({
   organizations: workspaceGitHubOrganizations.items,
   scope,
 });
+const { installingOrganizationLogin } = workspaceGitHubInstallations;
 
 const selectedOrgInstallStatus = computed<OrganizationInstallStatusValue>(() => {
   const organization = selectedOrganization.value;
@@ -224,7 +260,8 @@ const selectedOrgInstallStatus = computed<OrganizationInstallStatusValue>(() => 
   if (
     workspaceGitHubInstallations.checkingOrganizationLogins.value.includes(
       canonicalLogin,
-    )
+    ) ||
+    installingOrganizationLogin.value?.toLowerCase() === canonicalLogin
   ) {
     return 'checking';
   }
@@ -262,6 +299,52 @@ const selectedOrgInstallStatus = computed<OrganizationInstallStatusValue>(() => 
     default:
       return 'needs-install';
   }
+});
+
+const isAppInstallationPending = computed(
+  () => installingOrganizationLogin.value !== null,
+);
+
+// The same conditions the install status uses, plus the locally disconnected
+// state the background recovery refuses to touch: those organizations still
+// support an explicit manual setup, so their Install App action must appear.
+const canInstallApp = computed(() => {
+  const organization = selectedOrganization.value;
+  if (
+    !organization ||
+    organization.classification !== 'allowed' ||
+    organization.isArchived ||
+    !organization.canonicalLogin
+  ) {
+    return false;
+  }
+
+  const canonicalLogin = organization.canonicalLogin.toLowerCase();
+
+  if (
+    workspaceGitHubInstallations.checkingOrganizationLogins.value.includes(
+      canonicalLogin,
+    )
+  ) {
+    return false;
+  }
+
+  if (workspaceGitHubInstallations.requestError.value) {
+    return false;
+  }
+
+  if (
+    workspaceGitHubInstallations.loading.value ||
+    !workspaceGitHubInstallations.isLoaded.value
+  ) {
+    return false;
+  }
+
+  const installation = workspaceGitHubInstallations.items.value.find(
+    (item) => item.organizationLogin.toLowerCase() === canonicalLogin,
+  );
+
+  return !installation || installation.status === 'disconnected';
 });
 
 const gitHubAddGateMessage = computed(() => {
@@ -398,49 +481,40 @@ const { handleProjectEditSubmitted, savingProjectEditId } =
     refreshProjects,
   });
 
-const { handleArchive, handleUnarchive } = useProjectArchiveActions({
-  getVisit,
-  accessToken,
-  collapseProjectRow,
-  onError: notifyProjectsError,
-  onRename: successToast,
-  refreshProjects,
-  requireConfirmation,
-});
-
-type OrganizationDialogKind =
-  | 'archive'
-  | 'convert'
-  | 'create'
-  | 'create-github'
-  | 'delete'
-  | 'rename'
-  | 'unlink';
-
-const openOrganizationDialogKind = ref<OrganizationDialogKind | null>(null);
-const organizationDialogTargetId = ref<string | null>(null);
-const organizationDialogError = ref('');
-
-const activeOrganization = computed(() => {
-  const targetId = organizationDialogTargetId.value;
-  if (targetId === null) return null;
-
-  return (
-    organizations.value.find((organization) => organization.id === targetId) ??
-    null
-  );
-});
-
-const archiveImpact = computed<OrganizationArchiveImpact | null>(() => {
-  const organization = activeOrganization.value;
-
-  return organization
-    ? {
-        projects: organization.activeProjectCount,
-        tasks: organization.activeTaskCount,
-        timeEntries: organization.runningTimeEntryCount,
-      }
-    : null;
+const {
+  activeOrganization,
+  archiveImpact,
+  beginSelectedOrganizationInstallation,
+  closeOrganizationDialog,
+  openOrganizationDialog,
+  openOrganizationDialogKind,
+  organizationDialogError,
+  retryAddGitHubOrganization,
+  submitAddGitHubOrganization,
+  submitArchiveOrganization,
+  submitConvertOrganization,
+  submitCreateOrganization,
+  submitDeleteOrganization,
+  submitRenameOrganization,
+  submitUnlinkOrganization,
+  syncGitHubOrganizationLogin,
+} = useProjectsOrganizationDialogs({
+  navigateToExternalHref,
+  organizations: {
+    archiveOrganization,
+    convertToAllowed,
+    createOrganization,
+    deleteOrganization,
+    organizations,
+    renameOrganization,
+    selectedOrgId,
+    selectedOrganization,
+    unlinkFromAllowList,
+  },
+  reloadOrganizations: () => void loadOrganizations(),
+  reloadWorkspaceCounts: () => void refreshWorkspaceProjectCounts(),
+  workspaceGitHubInstallations,
+  workspaceGitHubOrganizations,
 });
 
 const selectedPanelTitle = computed(() => {
@@ -460,32 +534,53 @@ const selectedPanelBadge = computed(() => {
     : null;
 });
 
-function openOrganizationDialog(
-  kind: OrganizationDialogKind,
-  organizationId?: string,
-): void {
-  organizationDialogError.value = '';
-  organizationDialogTargetId.value = organizationId ?? selectedOrgId.value;
-  openOrganizationDialogKind.value = kind;
-}
-
-function closeOrganizationDialog(): void {
-  openOrganizationDialogKind.value = null;
-  organizationDialogTargetId.value = null;
-  organizationDialogError.value = '';
-  workspaceGitHubOrganizations.selectedOrganization.value = null;
-}
-
-// The composable clears its validation error on organization selection change;
-// keep the copied dialog error in sync so it never goes stale.
-watch(
-  () => workspaceGitHubOrganizations.selectedOrganization.value,
-  () => {
-    if (openOrganizationDialogKind.value === 'create-github') {
-      organizationDialogError.value = '';
-    }
-  },
+const archivedOrganizationIds = computed<Set<string>>(
+  () =>
+    new Set(
+      organizations.value
+        .filter((organization) => organization.isArchived)
+        .map((organization) => organization.id),
+    ),
 );
+
+function isProjectUnderArchivedOrganization(project: ProjectResponse): boolean {
+  const organizationId = project.organization?.id;
+
+  return organizationId
+    ? archivedOrganizationIds.value.has(organizationId)
+    : false;
+}
+
+const projectArchiveActions = useProjectArchiveActions({
+  getVisit,
+  accessToken,
+  collapseProjectRow,
+  onError: notifyProjectsError,
+  onRename: successToast,
+  refreshProjects: refreshProjectsAndOrganizationAggregates,
+  requireConfirmation,
+});
+const { handleArchive } = projectArchiveActions;
+
+// Project archive/unarchive also changes the organization aggregates the
+// archive confirmation dialog and the tag bar show, plus the workspace-wide
+// preset counts.
+async function refreshProjectsAndOrganizationAggregates(): Promise<void> {
+  await refreshProjects();
+  void loadOrganizations();
+  void refreshWorkspaceProjectCounts();
+}
+
+function handleUnarchive(project: ProjectResponse): void {
+  if (isProjectUnderArchivedOrganization(project)) {
+    errorToast('Cannot unarchive a project whose organization is archived.', {
+      logContext: { action: 'unarchive-project', feature: 'projects' },
+    });
+    return;
+  }
+
+  void projectArchiveActions.handleUnarchive(project);
+}
 
 function selectOrganization(id: string | null): void {
   selectedOrgId.value = id;
@@ -498,10 +593,11 @@ const createMenuItems = computed<MenuItem[]>(() => [
     label: 'Manual organization',
     command: () => openOrganizationDialog('create'),
   },
+  // The dialog opens even without a ready connection: its gate message and
+  // the canAdd-gated add button keep the recovery guidance reachable.
   {
     label: 'GitHub organization',
     command: () => openOrganizationDialog('create-github'),
-    disabled: !canAddGitHubOrganization.value,
   },
 ]);
 
@@ -522,6 +618,11 @@ const manageMenuItems = computed<MenuItem[]>(() => {
     items.push({
       label: 'Archive',
       command: () => openOrganizationDialog('archive', organization.id),
+    });
+    items.push({
+      label: 'Delete permanently',
+      disabled: true,
+      title: 'Archive the organization first to enable deletion.',
     });
   } else {
     items.push({
@@ -550,9 +651,13 @@ const manageMenuItems = computed<MenuItem[]>(() => {
     const canonicalLogin = organization.canonicalLogin.toLowerCase();
     const installStatus = selectedOrgInstallStatus.value;
 
-    if (installStatus === 'needs-install') {
+    if (canInstallApp.value) {
       items.push({
         label: 'Install App',
+        disabled: isAppInstallationPending.value,
+        icon: isAppInstallationPending.value
+          ? 'pi pi-spinner pi-spin'
+          : undefined,
         command: () =>
           void workspaceGitHubInstallations.beginInstallation(canonicalLogin),
       });
@@ -576,157 +681,11 @@ const manageMenuItems = computed<MenuItem[]>(() => {
   return items;
 });
 
-async function submitCreateOrganization(input: {
-  displayName: string;
-}): Promise<void> {
-  try {
-    await createOrganization(input);
-    closeOrganizationDialog();
-  } catch (error) {
-    organizationDialogError.value = createOrganizationErrorMessage(error);
-  }
-}
-
-async function submitRenameOrganization(input: {
-  displayName: string;
-}): Promise<void> {
-  const organization = activeOrganization.value;
-  if (!organization) return;
-
-  try {
-    await renameOrganization(organization.id, input);
-    closeOrganizationDialog();
-  } catch (error) {
-    organizationDialogError.value = renameOrganizationErrorMessage(error);
-  }
-}
-
-async function submitArchiveOrganization(): Promise<void> {
-  const organization = activeOrganization.value;
-  if (!organization) return;
-
-  try {
-    await archiveOrganization(organization.id);
-    closeOrganizationDialog();
-  } catch (error) {
-    organizationDialogError.value = archiveOrganizationErrorMessage(error);
-  }
-}
-
-async function submitDeleteOrganization(): Promise<void> {
-  const organization = activeOrganization.value;
-  if (!organization) return;
-
-  try {
-    await deleteOrganization(organization.id);
-    closeOrganizationDialog();
-  } catch (error) {
-    organizationDialogError.value = deleteOrganizationErrorMessage(error);
-  }
-}
-
-async function submitUnlinkOrganization(): Promise<void> {
-  const organization = activeOrganization.value;
-  if (!organization) return;
-
-  try {
-    await unlinkFromAllowList(organization.id);
-    closeOrganizationDialog();
-  } catch (error) {
-    organizationDialogError.value = unlinkOrganizationErrorMessage(error);
-  }
-}
-
-async function submitConvertOrganization(): Promise<void> {
-  const organization = activeOrganization.value;
-  if (!organization) return;
-
-  try {
-    const result = await convertToAllowed(organization.id);
-    closeOrganizationDialog();
-    if (result.installationSetup) {
-      navigateToExternalHref(result.installationSetup.installationUrl);
-    }
-  } catch (error) {
-    organizationDialogError.value = promoteOrganizationErrorMessage(error);
-  }
-}
-
-async function submitAddGitHubOrganization(login: string): Promise<void> {
-  workspaceGitHubOrganizations.selectedOrganization.value = login;
-  organizationDialogError.value = '';
-
-  await workspaceGitHubOrganizations.addOrganization();
-
-  // The composable clears its selection on success and keeps it, with either
-  // a validation message or a recovery checklist, when GitHub rejects the add.
-  const validationError =
-    workspaceGitHubOrganizations.organizationLoginError.value;
-  if (validationError) {
-    organizationDialogError.value = validationError;
-    return;
-  }
-
-  if (workspaceGitHubOrganizations.selectedOrganization.value === null) {
-    closeOrganizationDialog();
-    return;
-  }
-
-  if (!workspaceGitHubOrganizations.recoveryChecklist.value) {
-    organizationDialogError.value =
-      'Unable to add this organization. Check the connection error above and try again.';
-  }
-}
-
-async function retryAddGitHubOrganization(): Promise<void> {
-  const selected = workspaceGitHubOrganizations.selectedOrganization.value;
-  const login =
-    typeof selected === 'string' ? selected : (selected?.login ?? '');
-
-  if (!login) return;
-
-  await submitAddGitHubOrganization(login);
-}
-
-function beginSelectedOrganizationInstallation(): void {
-  const canonicalLogin = selectedOrganization.value?.canonicalLogin;
-  if (!canonicalLogin) return;
-
-  void workspaceGitHubInstallations.beginInstallation(canonicalLogin);
-}
-
-const handledInstallationCallback = shallowRef(false);
-
-watch(
+const { handledInstallationCallback } = useProjectsInstallationCallback({
   canAccessProjects,
-  async (canAccess) => {
-    const callbackUrl = new URL(window.location.href);
-    const state = callbackUrl.searchParams.get('state');
-    const installationId = callbackUrl.searchParams.get('installation_id');
-    if (
-      handledInstallationCallback.value ||
-      !canAccess ||
-      !state ||
-      !installationId
-    ) {
-      return;
-    }
-
-    handledInstallationCallback.value = true;
-    try {
-      await workspaceGitHubInstallations.completeSetup(state, installationId);
-    } finally {
-      callbackUrl.searchParams.delete('state');
-      callbackUrl.searchParams.delete('installation_id');
-      window.history.replaceState(
-        {},
-        '',
-        `${callbackUrl.pathname}${callbackUrl.search}${callbackUrl.hash}`,
-      );
-    }
-  },
-  { immediate: true },
-);
+  completeSetup: workspaceGitHubInstallations.completeSetup,
+  onCallbackComplete: () => void loadOrganizations(),
+});
 
 async function fetchAll(): Promise<void> {
   await loadProjectsData({
@@ -742,6 +701,16 @@ function handleNewProject(): void {
     selectedId !== null && selectedId !== UNGROUPED_ORGANIZATION_ID
       ? selectedId
       : null;
+
+  if (
+    organizationId !== null &&
+    archivedOrganizationIds.value.has(organizationId)
+  ) {
+    errorToast('Cannot create projects in an archived organization.', {
+      logContext: { action: 'open-add-project', feature: 'projects' },
+    });
+    return;
+  }
 
   router.push({
     name: routeNames.addProject,
@@ -768,6 +737,8 @@ watch(
     savingProjectEditId.value = null;
     allProjectsCount.value = 0;
     ungroupedProjectCount.value = 0;
+    workspaceCountsRequest += 1;
+    workspaceCountsCommitted = false;
     if (canAccessProjects.value) void fetchAll();
   },
   { immediate: true, flush: 'sync' },
@@ -838,6 +809,8 @@ onScopeDispose(() => {
           padding-class="p-0 sm:p-4"
         >
           <ProjectsTable
+            :archived-organization-ids="archivedOrganizationIds"
+            :busy-project-id="savingProjectEditId"
             :empty-description="projectTableEmptyDescription"
             :expanded-rows="projectTableExpandedRows"
             :filters="projectTableFilters"
@@ -921,7 +894,16 @@ onScopeDispose(() => {
       aria-label="Organization actions"
       :model="manageMenuItems"
       popup
-    />
+    >
+      <template #item="{ item, label, props }">
+        <a
+          v-bind="props.action"
+          :title="item.title ?? undefined"
+        >
+          <span v-bind="props.label">{{ label }}</span>
+        </a>
+      </template>
+    </Menu>
 
     <BillableDefaultBackfillDialog
       v-if="projectBackfillDialog"
@@ -960,6 +942,7 @@ onScopeDispose(() => {
       @close="closeOrganizationDialog"
       @retry="retryAddGitHubOrganization"
       @retry-available="workspaceGitHubOrganizations.retryAvailableOrganizations"
+      @update:login="syncGitHubOrganizationLogin"
     />
     <OrganizationRenameDialog
       :busy="organizationMutating"

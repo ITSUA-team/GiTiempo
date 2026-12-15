@@ -93,6 +93,7 @@ describe('OrganizationDialogShell', () => {
         errorTitle: 'Could not process this request.',
         header: 'Stub dialog',
         isOpen: false,
+        destructiveConfirmation: true,
       },
       attachTo: document.body,
       global: {
@@ -113,8 +114,55 @@ describe('OrganizationDialogShell', () => {
       void wrapper.setProps({ isOpen: true });
       await flushPromises();
 
+      expect(
+        wrapper.find('.p-dialog-footer span[autofocus]').exists(),
+      ).toBe(true);
+
       await vi.waitFor(() => {
         expect(document.activeElement).toBe(
+          wrapper.get('[data-testid="shell-footer-action"]').element,
+        );
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('omits the footer focus proxy for non-destructive form dialogs', async () => {
+    const wrapper = mount(OrganizationDialogShell, {
+      props: {
+        errorTitle: 'Could not process this request.',
+        header: 'Stub dialog',
+        isOpen: false,
+      },
+      attachTo: document.body,
+      global: {
+        plugins: [[PrimeVue, giTiempoPrimeVueOptions]],
+        stubs: { Teleport: true, transition: false },
+      },
+      slots: {
+        default: { template: `<div data-testid="shell-body">Body content</div>` },
+        'footer-actions': {
+          template: `<button data-testid="shell-footer-action">Confirm</button>`,
+        },
+      },
+    });
+
+    try {
+      void wrapper.setProps({ isOpen: true });
+      await flushPromises();
+
+      expect(
+        wrapper.find('.p-dialog-footer span[autofocus]').exists(),
+      ).toBe(false);
+
+      await vi.waitFor(() => {
+        expect(
+          document.activeElement?.getAttribute(
+            'data-gitiempo-dialog-initial-focus',
+          ),
+        ).toBe('true');
+        expect(document.activeElement).not.toBe(
           wrapper.get('[data-testid="shell-footer-action"]').element,
         );
       });
@@ -129,6 +177,7 @@ describe('OrganizationDialogShell', () => {
         errorTitle: 'Could not process this request.',
         header: 'Stub dialog',
         isOpen: false,
+        destructiveConfirmation: true,
       },
       attachTo: document.body,
       global: {

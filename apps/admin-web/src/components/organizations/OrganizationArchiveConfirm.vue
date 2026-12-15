@@ -56,6 +56,7 @@ function handleArchive(): void {
     error-title="Could not archive this organization."
     header="Archive organization"
     data-testid="organization-archive-confirm"
+    destructive-confirmation
     :is-open="isOpen"
     :busy="busy"
     :error="error"

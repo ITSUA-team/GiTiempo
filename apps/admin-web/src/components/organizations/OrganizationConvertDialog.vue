@@ -80,7 +80,10 @@ function handleConvertToAllowed(): void {
         class="flex flex-col items-start gap-1"
         data-testid="organization-convert-dialog-github-status-error"
       >
-        <p class="text-destructive text-sm">
+        <p
+          class="text-destructive text-sm"
+          role="alert"
+        >
           Could not verify your GitHub connection: {{ githubStatusError }}
         </p>
         <Button

@@ -150,7 +150,13 @@ describe('OrganizationConvertDialog', () => {
         .find('[data-testid="organization-convert-dialog-github-status-error"]')
         .exists(),
     ).toBe(true);
-    expect(wrapper.text()).toContain(
+    expect(
+      wrapper
+        .get(
+          '[data-testid="organization-convert-dialog-github-status-error"] [role="alert"]',
+        )
+        .text(),
+    ).toContain(
       'Could not verify your GitHub connection: status check failed',
     );
     expect(

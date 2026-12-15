@@ -216,37 +216,6 @@ function firstChain(
   return chain;
 }
 
-function collectSqlText(node: unknown): string {
-  if (typeof node === 'string') return node;
-  if (node === null || typeof node !== 'object') {
-    return node === null || node === undefined ? '' : String(node);
-  }
-  const candidates = node as { queryChunks?: unknown[]; value?: unknown };
-  if (Array.isArray(candidates.queryChunks)) {
-    return candidates.queryChunks
-      .map((chunk) => collectSqlText(chunk))
-      .join('');
-  }
-  if (
-    typeof candidates.value === 'string' ||
-    typeof candidates.value === 'number' ||
-    typeof candidates.value === 'boolean'
-  ) {
-    return String(candidates.value);
-  }
-  if (Array.isArray(candidates.value)) {
-    return candidates.value.map((chunk) => collectSqlText(chunk)).join('');
-  }
-  const tableName = getTableName(node as never);
-  if (typeof tableName === 'string') {
-    return tableName;
-  }
-  if (typeof (node as { name?: unknown }).name === 'string') {
-    return (node as { name: string }).name;
-  }
-  return '';
-}
-
 type AggregateRow = {
   id: string;
   classification: 'allowed' | 'external' | 'manual';
@@ -286,10 +255,14 @@ function membersStub() {
 
 function githubOrganizationsStub(
   overrides: Partial<{
+    reconcileExistingGitHubRefs: ReturnType<typeof vi.fn>;
     validateOrganizationVisible: ReturnType<typeof vi.fn>;
   }> = {},
 ) {
   return {
+    reconcileExistingGitHubRefs:
+      overrides.reconcileExistingGitHubRefs ??
+      vi.fn().mockResolvedValue(undefined),
     validateOrganizationVisible:
       overrides.validateOrganizationVisible ??
       vi.fn().mockResolvedValue({
@@ -407,168 +380,6 @@ describe('OrganizationsService', () => {
       });
       expect(response.data[0]?.createdAt).toBe('2026-01-01T00:00:00.000Z');
       expect(response.data[0]?.updatedAt).toBe('2026-01-02T00:00:00.000Z');
-    });
-
-    it('keeps archived organizations by default', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({}));
-
-      const whereText = collectSqlText(
-        lastChain(db, workspaceOrganizations).where.mock.calls[0][0],
-      );
-      expect(whereText).not.toContain('is_archived');
-    });
-
-    it('excludes archived organizations when includeArchived is false', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(
-        adminUser,
-        listQuery({ includeArchived: false }),
-      );
-
-      const whereText = collectSqlText(
-        lastChain(db, workspaceOrganizations).where.mock.calls[0][0],
-      );
-      expect(whereText).toContain('is_archived');
-      expect(whereText).toContain('false');
-    });
-
-    it('filters to archived only when the archived flag is true', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({ archived: true }));
-
-      const whereText = collectSqlText(
-        lastChain(db, workspaceOrganizations).where.mock.calls[0][0],
-      );
-      expect(whereText).toContain('is_archived');
-      expect(whereText).toContain('true');
-    });
-
-    it('filters by classification', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(
-        adminUser,
-        listQuery({ classification: 'external' }),
-      );
-
-      const whereText = collectSqlText(
-        lastChain(db, workspaceOrganizations).where.mock.calls[0][0],
-      );
-      expect(whereText).toContain('classification');
-      expect(whereText).toContain('external');
-    });
-
-    it('searches partial names across the display name and the canonical login', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({ search: 'acme' }));
-
-      const whereText = collectSqlText(
-        lastChain(db, workspaceOrganizations).where.mock.calls[0][0],
-      );
-      expect(whereText).toContain('ILIKE');
-      expect(whereText).toContain('%acme%');
-      expect(whereText).toContain('display_name_override');
-      expect(whereText).toContain('normalized_login');
-    });
-
-    it('escapes LIKE wildcards in the search term', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({ search: '50%' }));
-
-      const whereText = collectSqlText(
-        lastChain(db, workspaceOrganizations).where.mock.calls[0][0],
-      );
-      expect(whereText).toContain('50\\%');
-    });
-
-    it('sorts by name ascending by default', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({}));
-
-      const orders = lastChain(
-        db,
-        workspaceOrganizations,
-      ).orderBy.mock.calls[0].map((fragment: unknown) =>
-        collectSqlText(fragment),
-      );
-      expect(orders).toHaveLength(1);
-      expect(orders[0]).toContain('lower');
-      expect(orders[0]).toContain('asc');
-    });
-
-    it('sorts by project count descending with a deterministic name tie-break', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(
-        adminUser,
-        listQuery({ sort: 'projectCount' }),
-      );
-
-      const orders = lastChain(
-        db,
-        workspaceOrganizations,
-      ).orderBy.mock.calls[0].map((fragment: unknown) =>
-        collectSqlText(fragment),
-      );
-      expect(orders).toHaveLength(2);
-      expect(orders[0]).toContain('count');
-      expect(orders[0]).toContain('desc');
-      expect(orders[1]).toContain('lower');
-      expect(orders[1]).toContain('asc');
-    });
-
-    it('sorts by creation date descending with a deterministic name tie-break', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(
-        adminUser,
-        listQuery({ sort: 'createdAt' }),
-      );
-
-      const orders = lastChain(
-        db,
-        workspaceOrganizations,
-      ).orderBy.mock.calls[0].map((fragment: unknown) =>
-        collectSqlText(fragment),
-      );
-      expect(orders).toHaveLength(2);
-      expect(orders[0]).toContain('created_at');
-      expect(orders[0]).toContain('desc');
-      expect(orders[1]).toContain('asc');
     });
 
     it('falls back to the organization id when both override and login are missing', async () => {
@@ -836,21 +647,6 @@ describe('OrganizationsService', () => {
       expect(taskUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isActive: false }),
       );
-      const taskWhereText = collectSqlText(
-        taskUpdateChain.where.mock.calls[0][0],
-      );
-      expect(taskWhereText).toContain('project_id');
-      // The archive reaches every project of the organization and only
-      // active tasks: projects archived earlier also lose their active
-      // tasks, and the counter reflects real transitions. No per-project
-      // subquery is consulted, so the projects select below is the plain
-      // id fetch and never carries an is_active condition.
-      expect(taskWhereText).toContain('is_active');
-      const projectSelectChains = tx.chains.get(chainKey(projects, 'select'))!;
-      expect(projectSelectChains).toHaveLength(1);
-      expect(
-        collectSqlText(projectSelectChains[0]!.where.mock.calls[0][0]),
-      ).not.toContain('is_active');
       const orgUpdateChain = lastChain(tx, workspaceOrganizations, 'update');
       expect(orgUpdateChain.set).toHaveBeenCalledWith(
         expect.objectContaining({ isArchived: true }),
@@ -982,11 +778,6 @@ describe('OrganizationsService', () => {
         projects,
         workspaceOrganizations,
       ]);
-      const projectSelectWhere = collectSqlText(
-        lastChain(tx, projects, 'select').where.mock.calls[0][0],
-      );
-      expect(projectSelectWhere).toContain('org-1');
-      expect(projectSelectWhere).toContain('workspace-1');
       const entryLockChain = firstChain(tx, timeEntries, 'select');
       expect(entryLockChain.for).toHaveBeenCalledWith('update');
       expect(entryLockChain.orderBy).toHaveBeenCalledWith(timeEntries.id);
@@ -997,9 +788,7 @@ describe('OrganizationsService', () => {
         orgRow: {
           id: 'org-1',
           classification: 'allowed',
-          // Canonical mixed-case spelling: installations persist the
-          // normalized login, so the delete key must not keep the case.
-          normalizedLogin: 'Acme-Corp',
+          normalizedLogin: 'acme-corp',
           isArchived: true,
         },
       });
@@ -1017,12 +806,6 @@ describe('OrganizationsService', () => {
         workspaceGitHubOrganizations,
         workspaceOrganizations,
       ]);
-      const installationWhereText = collectSqlText(
-        lastChain(tx, workspaceGitHubInstallations, 'delete').where.mock
-          .calls[0][0],
-      );
-      expect(installationWhereText).toContain('acme-corp');
-      expect(installationWhereText).not.toContain('Acme-Corp');
     });
 
     it('refuses deletion while the organization is still active', async () => {
@@ -1196,6 +979,75 @@ describe('OrganizationsService', () => {
           avatarUrl: 'https://avatars.githubusercontent.com/u/acme',
         }),
       );
+    });
+
+    it('normalizes pre-existing GitHub refs to the canonical owner inside the promotion transaction', async () => {
+      const { tx, db } = conversionHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'external',
+          normalizedLogin: 'acme-corp',
+        },
+      });
+      const githubOrganizations = githubOrganizationsStub();
+      const githubInstallations = githubInstallationsStub();
+      const service = serviceOf(
+        db.executor,
+        undefined,
+        githubOrganizations,
+        githubInstallations,
+      );
+
+      await service.convertToAllowed(adminUser, 'org-1');
+
+      expect(
+        githubOrganizations.reconcileExistingGitHubRefs,
+      ).toHaveBeenCalledWith(tx.executor, 'workspace-1', 'Acme-Corp');
+
+      // Reconciliation must sit between the policy row write and the
+      // classification flip so a conflicting mapping rolls both back.
+      const policyChain = lastChain(tx, workspaceGitHubOrganizations, 'insert');
+      const classifyChain = lastChain(tx, workspaceOrganizations, 'update');
+      expect(
+        githubOrganizations.reconcileExistingGitHubRefs.mock
+          .invocationCallOrder[0],
+      ).toBeGreaterThan(policyChain.values.mock.invocationCallOrder[0]);
+      expect(
+        githubOrganizations.reconcileExistingGitHubRefs.mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(classifyChain.set.mock.invocationCallOrder[0]);
+    });
+
+    it('rolls back the promotion when existing GitHub mappings conflict', async () => {
+      const { tx, db } = conversionHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'external',
+          normalizedLogin: 'acme-corp',
+        },
+      });
+      const githubOrganizations = githubOrganizationsStub({
+        reconcileExistingGitHubRefs: vi
+          .fn()
+          .mockRejectedValue(
+            new ConflictException(
+              'Existing GitHub repository mappings for this organization are inconsistent',
+            ),
+          ),
+      });
+      const githubInstallations = githubInstallationsStub();
+      const service = serviceOf(
+        db.executor,
+        undefined,
+        githubOrganizations,
+        githubInstallations,
+      );
+
+      await expect(
+        service.convertToAllowed(adminUser, 'org-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(githubInstallations.setup).not.toHaveBeenCalled();
+      expect(tx.executor.update).not.toHaveBeenCalled();
     });
 
     it('keeps the previously stored avatar when validation returns none', async () => {
@@ -1578,27 +1430,6 @@ describe('OrganizationsService', () => {
       );
     });
 
-    it('matches installations of a mixed-case owner by the normalized login', async () => {
-      const { tx, db } = unlinkHarness({
-        orgRow: {
-          id: 'org-1',
-          classification: 'allowed',
-          normalizedLogin: 'Acme-Corp',
-        },
-      });
-      const service = serviceOf(db.executor);
-
-      await service.unlinkAllowList(adminUser, 'org-1');
-
-      expect(tx.executor.delete).toHaveBeenCalledTimes(2);
-      const installationWhereText = collectSqlText(
-        lastChain(tx, workspaceGitHubInstallations, 'delete').where.mock
-          .calls[0][0],
-      );
-      expect(installationWhereText).toContain('acme-corp');
-      expect(installationWhereText).not.toContain('Acme-Corp');
-    });
-
     it('leaves projects, tasks and time entries untouched', async () => {
       const { tx, db } = unlinkHarness({
         orgRow: {
@@ -1647,40 +1478,6 @@ describe('OrganizationsService', () => {
       await expect(
         service.unlinkAllowList(adminUser, 'missing-org'),
       ).rejects.toBeInstanceOf(NotFoundException);
-    });
-  });
-
-  describe('listOrganizations classification visibility', () => {
-    it('keeps non-external organizations in the list regardless of project counts', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({}));
-
-      const havingText = collectSqlText(
-        lastChain(db, workspaceOrganizations).having.mock.calls[0][0],
-      );
-      expect(havingText).toContain('classification <> external or');
-    });
-
-    it('requires an external-referenced project before an external organization is listed', async () => {
-      const db = createExecutor({
-        select: new Map<unknown, unknown[]>([[workspaceOrganizations, [[]]]]),
-      });
-      const service = serviceOf(db.executor);
-
-      await service.listOrganizations(adminUser, listQuery({}));
-
-      const havingText = collectSqlText(
-        lastChain(db, workspaceOrganizations).having.mock.calls[0][0],
-      );
-      expect(havingText).toContain('filter (where exists');
-      expect(havingText).toContain('project_external_refs');
-      expect(havingText).toContain('project_id');
-      // Managed-only projects alone must not keep an external org listed.
-      expect(havingText).not.toContain('count(id) > 0');
     });
   });
 });

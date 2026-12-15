@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
 import { WorkspaceRoles } from '@gitiempo/shared';
+import type * as VueRouter from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
@@ -13,10 +14,22 @@ const testMocks = vi.hoisted(() => ({
   getGitHubConnectionStatus: vi.fn(),
   getWorkspace: vi.fn(),
   getWorkspaceSettings: vi.fn(),
+  routeQuery: {} as Record<string, unknown>,
+  routerReplace: vi.fn(),
   successToast: vi.fn(),
   updateWorkspace: vi.fn(),
   updateWorkspaceSettings: vi.fn(),
 }));
+
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof VueRouter>();
+
+  return {
+    ...actual,
+    useRoute: () => ({ query: testMocks.routeQuery }),
+    useRouter: () => ({ replace: testMocks.routerReplace }),
+  };
+});
 
 vi.mock('@/services/admin-settings-client', () => ({
   getAdminSettingsClient: () => ({
@@ -213,6 +226,8 @@ describe('SettingsView', () => {
     testMocks.getGitHubConnectionStatus.mockReset();
     testMocks.getWorkspace.mockReset();
     testMocks.getWorkspaceSettings.mockReset();
+    testMocks.routerReplace.mockReset();
+    testMocks.routeQuery = {};
     testMocks.successToast.mockReset();
     testMocks.updateWorkspace.mockReset();
     testMocks.updateWorkspaceSettings.mockReset();
@@ -259,6 +274,33 @@ describe('SettingsView', () => {
 
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('forwards legacy GitHub App installation callbacks to the Projects page', async () => {
+    testMocks.routeQuery = {
+      installation_id: '456',
+      state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+    };
+    const wrapper = mountSettingsView();
+    await flushPromises();
+
+    expect(testMocks.routerReplace).toHaveBeenCalledTimes(1);
+    expect(testMocks.routerReplace).toHaveBeenCalledWith({
+      name: 'admin-projects',
+      query: {
+        installation_id: '456',
+        state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
+      },
+    });
+    wrapper.unmount();
+  });
+
+  it('stays on Settings when no installation callback parameters are present', async () => {
+    const wrapper = mountSettingsView();
+    await flushPromises();
+
+    expect(testMocks.routerReplace).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 
   it('shows the settings skeleton before the first load resolves, then renders editable workspace and invoice fields', async () => {

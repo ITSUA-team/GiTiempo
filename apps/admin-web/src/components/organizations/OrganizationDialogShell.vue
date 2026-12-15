@@ -5,6 +5,12 @@ import { AppDialog, InlineRequestMessage } from '@gitiempo/web-shared';
 const props = withDefaults(
   defineProps<{
     busy?: boolean;
+    /**
+     * Destructive confirmations forward initial focus to the safe first
+     * footer action (Cancel); form dialogs rely on body-target focus and the
+     * built-in close control instead.
+     */
+    destructiveConfirmation?: boolean;
     dismissableMask?: boolean;
     /** Pre-mapped mutation error message from the parent. */
     error?: string;
@@ -15,6 +21,7 @@ const props = withDefaults(
   }>(),
   {
     busy: false,
+    destructiveConfirmation: false,
     dismissableMask: false,
     error: '',
     width: 'min(480px, calc(100vw - 2rem))',
@@ -25,18 +32,18 @@ const emit = defineEmits<{
   'update:isOpen': [visible: boolean];
 }>();
 
-const requestError = computed(() => props.error ?? '');
+const requestError = computed(() => props.error);
 
 function handleVisibleChange(nextVisible: boolean): void {
   if (!nextVisible && !props.busy) emit('update:isOpen', false);
 }
 
-// AppDialog places its hidden initial-focus target in the dialog body, but
-// PrimeVue Dialog prefers a footer [autofocus] target when one exists. This
-// proxy receives that initial focus and forwards it to the first footer
-// action (Cancel), matching the shared destructive-confirmation convention.
-// Contract: the first footer action must be the safe (Cancel) action for the
-// focus proxy to work.
+// PrimeVue Dialog prefers a footer [autofocus] target when one exists, so
+// destructive confirmations render this proxy to receive that initial focus
+// and forward it to the safe first footer action (Cancel). Contract: the
+// first footer action must be the safe action. Non-destructive form dialogs
+// keep AppDialog's body focus target and its built-in close control, so they
+// never assume a footer Cancel exists.
 function focusCancelAction(event: FocusEvent): void {
   const footerActions = (event.currentTarget as HTMLElement).parentElement;
 
@@ -65,6 +72,7 @@ function focusCancelAction(event: FocusEvent): void {
     <template #footer>
       <div class="flex justify-end gap-2">
         <span
+          v-if="destructiveConfirmation"
           autofocus
           class="sr-only"
           tabindex="-1"

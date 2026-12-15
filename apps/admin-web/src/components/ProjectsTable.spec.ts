@@ -142,6 +142,8 @@ function createRows(projects = createProjects()): ProjectsTableRow[] {
 }
 
 function mountProjectsTable(options: {
+  archivedOrganizationIds?: Set<string> | null;
+  busyProjectId?: string | null;
   expandedRows?: ProjectsTableExpandedRows;
   filters?: ProjectsTableFilters;
   isMobileViewport?: boolean;
@@ -154,6 +156,8 @@ function mountProjectsTable(options: {
 } = {}) {
   return mount(ProjectsTable, {
     props: {
+      archivedOrganizationIds: options.archivedOrganizationIds,
+      busyProjectId: options.busyProjectId,
       emptyDescription: 'No projects match the current filters.',
       expandedRows: options.expandedRows ?? {},
       filters: options.filters ?? defaultFilters,
@@ -203,7 +207,7 @@ describe('ProjectsTable', () => {
     const archivedName = wrapper.get('[data-testid="project-name-project-inactive"]');
 
     expect(activeName.attributes('aria-label')).toBe('Edit project Project Orion');
-    expect(archivedName.attributes('aria-label')).toBe('Edit project Legacy Project');
+    expect(archivedName.attributes('aria-label')).toBe('Edit project Legacy Project (Archived)');
     expect(wrapper.find('[data-testid="project-archive-project-active"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="project-unarchive-project-inactive"]').exists()).toBe(false);
     expect(wrapper.findAll('[data-testid="project-mobile-card"]')).toHaveLength(0);
@@ -537,6 +541,87 @@ describe('ProjectsTable', () => {
     expect(mobile.findAll('[data-testid="project-mobile-card"]')).toHaveLength(2);
   });
 
+  it('announces External and Archived statuses in the edit entry point labels', () => {
+    const externalProject = {
+      ...createProjects()[0]!,
+      trackingMode: 'external-reference' as const,
+    };
+    const rows = [
+      createRows([externalProject])[0]!,
+      createRows([createProjects()[1]!])[0]!,
+    ];
+    const desktop = mountProjectsTable({ rows });
+
+    expect(desktop.get('[data-testid="project-name-project-active"]').attributes('aria-label')).toBe(
+      'Edit project Project Orion (External)',
+    );
+    expect(desktop.get('[data-testid="project-name-project-inactive"]').attributes('aria-label')).toBe(
+      'Edit project Legacy Project (Archived)',
+    );
+
+    const mobile = mountProjectsTable({ isMobileViewport: true, rows });
+
+    expect(
+      mobile.get('[data-testid="project-mobile-name-project-active"]').attributes('aria-label'),
+    ).toBe('Edit project Project Orion (External)');
+    expect(
+      mobile.get('[data-testid="project-mobile-name-project-inactive"]').attributes('aria-label'),
+    ).toBe('Edit project Legacy Project (Archived)');
+  });
+
+  it('disables mobile row actions and edit entry points for the row being saved', () => {
+    const wrapper = mountProjectsTable({
+      busyProjectId: 'project-active',
+      isMobileViewport: true,
+    });
+
+    expect(wrapper.get('[data-testid="project-mobile-edit-project-active"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="project-mobile-archive-project-active"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="project-mobile-name-project-active"]').attributes('disabled')).toBeDefined();
+    expect(
+      wrapper.get('[data-testid="project-mobile-unarchive-project-inactive"]').attributes('disabled'),
+    ).toBeUndefined();
+
+    const desktop = mountProjectsTable({ busyProjectId: 'project-active' });
+
+    expect(desktop.get('[data-testid="project-name-project-active"]').attributes('disabled')).toBeDefined();
+    expect(desktop.get('[data-testid="project-name-project-inactive"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('disables the mobile unarchive action with an explanation when the organization is archived', () => {
+    const blockedProject = {
+      ...createProjects()[1]!,
+      organization: {
+        id: 'org-11111111-1111-4111-8111-111111111111',
+        displayName: 'Orbit LLC',
+        classification: 'allowed' as const,
+      },
+    };
+    const freeProject = {
+      ...createProjects()[1]!,
+      id: 'project-archived-free',
+      name: 'Free Legacy',
+      organization: {
+        id: 'org-22222222-2222-4222-8222-222222222222',
+        displayName: 'Nimbus Co',
+        classification: 'allowed' as const,
+      },
+    };
+    const wrapper = mountProjectsTable({
+      archivedOrganizationIds: new Set(['org-11111111-1111-4111-8111-111111111111']),
+      isMobileViewport: true,
+      rows: createRows([blockedProject, freeProject]),
+    });
+
+    const blockedUnarchive = wrapper.get('[data-testid="project-mobile-unarchive-project-inactive"]');
+    expect(blockedUnarchive.attributes('disabled')).toBeDefined();
+    expect(blockedUnarchive.attributes('data-tooltip')).toBe('Cannot unarchive: organization is archived.');
+
+    const freeUnarchive = wrapper.get('[data-testid="project-mobile-unarchive-project-archived-free"]');
+    expect(freeUnarchive.attributes('disabled')).toBeUndefined();
+    expect(freeUnarchive.attributes('data-tooltip')).toBe('Unarchive project Free Legacy');
+  });
+
   it('emits mobile card edit, archive, and unarchive intents from icon-only tooltip actions', async () => {
     const activeProject = createProjects()[0]!;
     const archivedProject = createProjects()[1]!;
@@ -547,11 +632,14 @@ describe('ProjectsTable', () => {
     const unarchiveAction = wrapper.get('[data-testid="project-mobile-unarchive-project-inactive"]');
 
     expect(editAction.attributes('aria-label')).toBe('Edit project Project Orion');
-    expect(editAction.attributes('data-tooltip')).toBe('Edit project');
+    expect(editAction.attributes('data-tooltip')).toBe('Edit project Project Orion');
+    expect(editAction.attributes('disabled')).toBeUndefined();
     expect(archiveAction.attributes('aria-label')).toBe('Archive project Project Orion');
-    expect(archiveAction.attributes('data-tooltip')).toBe('Archive project');
+    expect(archiveAction.attributes('data-tooltip')).toBe('Archive project Project Orion');
+    expect(archiveAction.attributes('disabled')).toBeUndefined();
     expect(unarchiveAction.attributes('aria-label')).toBe('Unarchive project Legacy Project');
-    expect(unarchiveAction.attributes('data-tooltip')).toBe('Unarchive project');
+    expect(unarchiveAction.attributes('data-tooltip')).toBe('Unarchive project Legacy Project');
+    expect(unarchiveAction.attributes('disabled')).toBeUndefined();
 
     await archiveAction.trigger('click');
     await unarchiveAction.trigger('click');

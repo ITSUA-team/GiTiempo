@@ -10,6 +10,7 @@ import { projectExternalRefs } from '../../projects/schemas/project-external-ref
 import { taskExternalRefs } from '../../tasks/schemas/task-external-refs.schema';
 import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 import { workspaceGitHubOrganizations } from '../schemas/workspace-github-organizations.schema';
+import { workspaceGitHubInstallations } from '../schemas/workspace-github-installations.schema';
 import { WorkspaceGitHubOrganizationsService } from './workspace-github-organizations.service';
 
 const user: AuthUser = {
@@ -54,6 +55,9 @@ function createSelectForUpdate(nextRows: () => unknown[]) {
 
 function collectSqlText(node: unknown): string {
   if (typeof node === 'string') return node;
+  if (Array.isArray(node)) {
+    return node.map((chunk) => collectSqlText(chunk)).join('');
+  }
   if (node === null || typeof node !== 'object') {
     return node === null || node === undefined ? '' : String(node);
   }
@@ -872,22 +876,31 @@ describe('WorkspaceGitHubOrganizationsService', () => {
   });
 
   it('locks the linked entity, deletes policy rows by entity link, and demotes it to external on remove', async () => {
-    const deleteWhere = vi.fn().mockResolvedValue(undefined);
+    const policyDeleteWhere = vi.fn().mockResolvedValue(undefined);
+    const installDeleteWhere = vi.fn().mockResolvedValue(undefined);
     const updateWhere = vi.fn().mockResolvedValue(undefined);
     const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
     const entityLock = createSelectForUpdate(() => [{ id: 'entity-1' }]);
+    let policySelectCount = 0;
     const tx = {
       select: vi.fn().mockImplementation(() => ({
         from: vi.fn((table) => {
           if (table === workspaceGitHubOrganizations) {
             return {
-              where: vi.fn().mockReturnValue({
-                limit: vi
-                  .fn()
-                  .mockResolvedValue([
-                    { id: 'row-1', entityOrganizationId: 'entity-1' },
-                  ]),
-              }),
+              where:
+                policySelectCount++ === 0
+                  ? vi.fn().mockReturnValue({
+                      limit: vi.fn().mockResolvedValue([
+                        {
+                          id: 'row-1',
+                          normalizedLogin: 'Octo-Org',
+                          entityOrganizationId: 'entity-1',
+                        },
+                      ]),
+                    })
+                  : vi
+                      .fn()
+                      .mockResolvedValue([{ normalizedLogin: 'octo-org' }]),
             };
           }
           if (table === workspaceOrganizations) {
@@ -896,7 +909,12 @@ describe('WorkspaceGitHubOrganizationsService', () => {
           throw new Error('Unexpected select table');
         }),
       })),
-      delete: vi.fn().mockReturnValue({ where: deleteWhere }),
+      delete: vi.fn().mockImplementation((table: unknown) => ({
+        where:
+          table === workspaceGitHubInstallations
+            ? installDeleteWhere
+            : policyDeleteWhere,
+      })),
       update: vi.fn().mockReturnValue({ set: updateSet }),
     };
     const db = {
@@ -914,12 +932,20 @@ describe('WorkspaceGitHubOrganizationsService', () => {
     ).resolves.toBeUndefined();
 
     expect(entityLock.for).toHaveBeenCalledWith('update');
-    expect(db.delete).toHaveBeenCalledTimes(1);
-    expect(deleteWhere).toHaveBeenCalledTimes(1);
-    const deleteWhereText = collectSqlText(deleteWhere.mock.calls[0][0]);
-    expect(deleteWhereText).toContain('workspace_id = workspace-1');
-    expect(deleteWhereText).toContain('organization_id = entity-1');
-    expect(deleteWhereText).not.toContain('row-1');
+    expect(db.delete).toHaveBeenCalledTimes(2);
+    expect(db.delete.mock.calls.map((call) => call[0])).toEqual([
+      workspaceGitHubOrganizations,
+      workspaceGitHubInstallations,
+    ]);
+    expect(policyDeleteWhere).toHaveBeenCalledTimes(1);
+    const policyWhereText = collectSqlText(policyDeleteWhere.mock.calls[0][0]);
+    expect(policyWhereText).toContain('workspace_id = workspace-1');
+    expect(policyWhereText).toContain('organization_id = entity-1');
+    expect(policyWhereText).not.toContain('row-1');
+    expect(installDeleteWhere).toHaveBeenCalledTimes(1);
+    expect(collectSqlText(installDeleteWhere.mock.calls[0][0])).toContain(
+      'octo-org',
+    );
 
     expect(tx.update).toHaveBeenCalledWith(workspaceOrganizations);
     expect(updateSet).toHaveBeenCalledWith({
@@ -933,23 +959,39 @@ describe('WorkspaceGitHubOrganizationsService', () => {
   });
 
   it('deletes only the unlinked policy row by id when no entity is linked', async () => {
-    const deleteWhere = vi.fn().mockResolvedValue(undefined);
+    const policyDeleteWhere = vi.fn().mockResolvedValue(undefined);
+    const installDeleteWhere = vi.fn().mockResolvedValue(undefined);
+    let policySelectCount = 0;
     const tx = {
       select: vi.fn().mockImplementation(() => ({
         from: vi.fn((table) => {
           if (table === workspaceGitHubOrganizations) {
             return {
-              where: vi.fn().mockReturnValue({
-                limit: vi
-                  .fn()
-                  .mockResolvedValue([{ id: 'row-1', organizationId: null }]),
-              }),
+              where:
+                policySelectCount++ === 0
+                  ? vi.fn().mockReturnValue({
+                      limit: vi.fn().mockResolvedValue([
+                        {
+                          id: 'row-1',
+                          normalizedLogin: 'Octo-Org',
+                          organizationId: null,
+                        },
+                      ]),
+                    })
+                  : vi
+                      .fn()
+                      .mockResolvedValue([{ normalizedLogin: 'octo-org' }]),
             };
           }
           throw new Error('Unexpected select table');
         }),
       })),
-      delete: vi.fn().mockReturnValue({ where: deleteWhere }),
+      delete: vi.fn().mockImplementation((table: unknown) => ({
+        where:
+          table === workspaceGitHubInstallations
+            ? installDeleteWhere
+            : policyDeleteWhere,
+      })),
       update: vi.fn(),
     };
     const db = {
@@ -966,13 +1008,93 @@ describe('WorkspaceGitHubOrganizationsService', () => {
       service.remove('workspace-1', 'row-1'),
     ).resolves.toBeUndefined();
 
-    expect(db.delete).toHaveBeenCalledTimes(1);
-    expect(deleteWhere).toHaveBeenCalledTimes(1);
-    const deleteWhereText = collectSqlText(deleteWhere.mock.calls[0][0]);
-    expect(deleteWhereText).toContain('workspace_id = workspace-1');
-    expect(deleteWhereText).toContain('id = row-1');
-    expect(deleteWhereText).not.toContain('organization_id');
+    expect(db.delete).toHaveBeenCalledTimes(2);
+    expect(db.delete.mock.calls.map((call) => call[0])).toEqual([
+      workspaceGitHubOrganizations,
+      workspaceGitHubInstallations,
+    ]);
+    const policyWhereText = collectSqlText(policyDeleteWhere.mock.calls[0][0]);
+    expect(policyWhereText).toContain('workspace_id = workspace-1');
+    expect(policyWhereText).toContain('id = row-1');
+    expect(policyWhereText).not.toContain('organization_id');
+    const installWhereText = collectSqlText(
+      installDeleteWhere.mock.calls[0][0],
+    );
+    expect(installWhereText).toContain('workspace_id = workspace-1');
+    expect(installWhereText).toContain('normalized_organization_login');
+    // The policy row can hold mixed-case pre-normalization logins; the
+    // installations delete matches on the always-normalized form.
+    expect(installWhereText).toContain('octo-org');
     expect(tx.update).not.toHaveBeenCalled();
+  });
+
+  it('removes the installation association alongside the entity-linked policy rows on remove', async () => {
+    const policyDeleteWhere = vi.fn().mockResolvedValue(undefined);
+    const installDeleteWhere = vi.fn().mockResolvedValue(undefined);
+    const entityLock = createSelectForUpdate(() => [{ id: 'entity-1' }]);
+    let policySelectCount = 0;
+    const tx = {
+      select: vi.fn().mockImplementation(() => ({
+        from: vi.fn((table) => {
+          if (table === workspaceGitHubOrganizations) {
+            return {
+              where:
+                policySelectCount++ === 0
+                  ? vi.fn().mockReturnValue({
+                      limit: vi.fn().mockResolvedValue([
+                        {
+                          id: 'row-1',
+                          normalizedLogin: 'Octo-Org',
+                          entityOrganizationId: 'entity-1',
+                        },
+                      ]),
+                    })
+                  : vi
+                      .fn()
+                      .mockResolvedValue([{ normalizedLogin: 'octo-org' }]),
+            };
+          }
+          if (table === workspaceOrganizations) {
+            return entityLock;
+          }
+          throw new Error('Unexpected select table');
+        }),
+      })),
+      delete: vi.fn().mockImplementation((table: unknown) => ({
+        where:
+          table === workspaceGitHubInstallations
+            ? installDeleteWhere
+            : policyDeleteWhere,
+      })),
+      update: vi.fn().mockReturnValue({
+        set: vi.fn().mockReturnValue({
+          where: vi.fn().mockResolvedValue(undefined),
+        }),
+      }),
+    };
+    const db = {
+      ...tx,
+      transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(tx)),
+    };
+    const service = new WorkspaceGitHubOrganizationsService(
+      db as never,
+      { status: vi.fn(), getValidAccessToken: vi.fn() } as never,
+      { listOwners: vi.fn() } as never,
+    );
+
+    await service.remove('workspace-1', 'row-1');
+
+    expect(entityLock.for).toHaveBeenCalledWith('update');
+    expect(db.delete.mock.calls.map((call) => call[0])).toEqual([
+      workspaceGitHubOrganizations,
+      workspaceGitHubInstallations,
+    ]);
+    const installWhereText = collectSqlText(
+      installDeleteWhere.mock.calls[0][0],
+    );
+    expect(installWhereText).toContain('workspace_id = workspace-1');
+    expect(installWhereText).toContain('normalized_organization_login');
+    expect(installWhereText).toContain('octo-org');
   });
 
   it('removes nothing when the policy row is missing', async () => {

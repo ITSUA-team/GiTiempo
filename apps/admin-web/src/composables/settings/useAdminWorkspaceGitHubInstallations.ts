@@ -20,6 +20,7 @@ import {
   getAdminSettingsClient,
   type AdminSettingsClient,
 } from '@/services/admin-settings-client';
+import { navigateToExternalHref } from '@/services/external-navigation';
 
 type WorkspaceGitHubInstallationsClient = Pick<
   AdminSettingsClient,
@@ -57,7 +58,7 @@ export function useAdminWorkspaceGitHubInstallations({
   canConfigure,
   client = getAdminSettingsClient(),
   enabled,
-  navigate = (url) => window.location.assign(url),
+  navigate = navigateToExternalHref,
   onError,
   organizations,
   scope,

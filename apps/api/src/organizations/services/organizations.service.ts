@@ -643,6 +643,17 @@ export class OrganizationsService {
         });
       }
 
+      // Pre-existing repository/issue refs were never resorted to the
+      // canonical owner casing while the organization stayed external; the
+      // same pass also rejects inconsistent mappings instead of approving
+      // them. Runs before demotion/flip commits — a conflict rolls the
+      // whole promotion back.
+      await this.githubOrganizations.reconcileExistingGitHubRefs(
+        tx,
+        workspaceId,
+        canonicalLogin,
+      );
+
       await tx
         .update(workspaceOrganizations)
         .set({

@@ -29,6 +29,7 @@ function handleUnlink(): void {
 
 <template>
   <OrganizationDialogShell
+    destructive-confirmation
     error-title="Could not unlink this organization."
     header="Unlink organization"
     data-testid="organization-unlink-confirm"
@@ -62,7 +63,7 @@ function handleUnlink(): void {
         :disabled="busy"
         :loading="busy"
         label="Unlink"
-        severity="warn"
+        severity="danger"
         @click="handleUnlink"
       />
     </template>
