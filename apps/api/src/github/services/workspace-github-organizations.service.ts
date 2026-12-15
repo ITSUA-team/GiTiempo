@@ -515,7 +515,7 @@ export class WorkspaceGitHubOrganizationsService {
    * the workspace onto this organization's canonical owner casing and rejects
    * mappings that would collapse to different targets. Runs inside the
    * caller's transaction so allow-list add/promote leave no half-normalized
-   * aliases on failure.
+   * refs on failure.
    */
   async reconcileExistingGitHubRefs(
     db: QueryExecutor,
@@ -543,11 +543,11 @@ export class WorkspaceGitHubOrganizationsService {
         ),
       );
 
-    const existingKeys = new Map(
-      rows.map((row) => [row.externalKey, row.projectId] as const),
-    );
     const normalizedTargets = new Map<string, string>();
-    const inserts: Array<typeof projectExternalRefs.$inferInsert> = [];
+    const canonicalUpdates: Array<{
+      row: ProjectExternalRefRow;
+      canonicalKey: string;
+    }> = [];
 
     for (const row of rows) {
       const normalizedKey = normalizeGitHubRepoKey(row.externalKey);
@@ -567,26 +567,21 @@ export class WorkspaceGitHubOrganizationsService {
         row.externalKey,
         organizationLogin,
       );
-      if (!canonicalKey) {
+      if (!canonicalKey || canonicalKey === row.externalKey) {
         continue;
       }
-
-      const existingProjectId = existingKeys.get(canonicalKey);
-      if (existingProjectId) {
-        if (existingProjectId !== row.projectId) {
-          throw new ConflictException(
-            'Existing GitHub repository mappings for this organization are inconsistent',
-          );
-        }
-        continue;
-      }
-
-      existingKeys.set(canonicalKey, row.projectId);
-      inserts.push(this.toProjectRefAlias(row, canonicalKey));
+      canonicalUpdates.push({ row, canonicalKey });
     }
 
-    if (inserts.length > 0) {
-      await db.insert(projectExternalRefs).values(inserts);
+    // Every selected row's owner equals the organization login modulo case,
+    // so a canonical alias would collide with the stored key on the unique
+    // index over lower(external_key) — the same situation as task refs.
+    // Repair the stored casing in place instead of inserting an alias row.
+    for (const { row, canonicalKey } of canonicalUpdates) {
+      await db
+        .update(projectExternalRefs)
+        .set(this.toCanonicalProjectRefPatch(row, canonicalKey))
+        .where(eq(projectExternalRefs.id, row.id));
     }
   }
 
@@ -643,23 +638,18 @@ export class WorkspaceGitHubOrganizationsService {
     }
   }
 
-  private toProjectRefAlias(
+  private toCanonicalProjectRefPatch(
     row: ProjectExternalRefRow,
     canonicalKey: string,
-  ): typeof projectExternalRefs.$inferInsert {
+  ): Partial<typeof projectExternalRefs.$inferInsert> {
     return {
-      workspaceId: row.workspaceId,
-      projectId: row.projectId,
-      provider: row.provider,
-      externalType: row.externalType,
-      externalId: row.externalId,
       externalKey: canonicalKey,
       externalUrl: `https://github.com/${canonicalKey}`,
       metadata: {
         ...row.metadata,
         githubRepo: canonicalKey,
       },
-      syncedAt: row.syncedAt,
+      updatedAt: new Date(),
     };
   }
 

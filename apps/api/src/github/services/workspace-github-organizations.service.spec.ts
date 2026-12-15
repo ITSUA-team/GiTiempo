@@ -122,6 +122,10 @@ function createAddDb({
   const insertManyValues = vi.fn().mockResolvedValue(undefined);
   const updateWhere = vi.fn().mockResolvedValue(undefined);
   const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
+  const updateProjectRefWhere = vi.fn().mockResolvedValue(undefined);
+  const updateProjectRefSet = vi.fn().mockReturnValue({
+    where: updateProjectRefWhere,
+  });
   const insertOrgReturning = vi.fn().mockResolvedValue(createdOrganizationRows);
   const insertOrgValues = vi.fn().mockReturnValue({
     onConflictDoNothing: vi.fn().mockReturnValue({
@@ -179,6 +183,9 @@ function createAddDb({
       if (table === workspaceOrganizations) {
         return { set: updateOrgSet };
       }
+      if (table === projectExternalRefs) {
+        return { set: updateProjectRefSet };
+      }
       if (table === taskExternalRefs) {
         return { set: updateSet };
       }
@@ -195,6 +202,7 @@ function createAddDb({
     insertManyValues,
     insertOrgValues,
     updateSet,
+    updateProjectRefSet,
     updateOrgSet,
   };
 }
@@ -1164,41 +1172,56 @@ describe('WorkspaceGitHubOrganizationsService', () => {
   });
 
   it('backfills canonical GitHub refs for existing workspace records when an organization is allowed', async () => {
-    const { db, insertManyValues, updateSet } = createAddDb({
-      projectRows: [
-        {
-          id: 'project-ref-1',
-          workspaceId: 'workspace-1',
-          projectId: 'project-1',
-          provider: 'github',
-          externalType: 'repository',
-          externalId: null,
-          externalKey: 'octo-org/repo-one',
-          externalUrl: 'https://github.com/octo-org/repo-one',
-          metadata: { githubRepo: 'octo-org/repo-one' },
-          syncedAt: new Date('2026-06-18T00:00:00Z'),
-          createdAt: new Date('2026-06-18T00:00:00Z'),
-          updatedAt: new Date('2026-06-18T00:00:00Z'),
-        },
-      ],
-      taskRows: [
-        {
-          id: 'task-ref-1',
-          workspaceId: 'workspace-1',
-          projectId: 'project-1',
-          taskId: 'task-1',
-          provider: 'github',
-          externalType: 'issue',
-          externalId: null,
-          externalKey: 'octo-org/repo-one#123',
-          externalUrl: 'https://github.com/octo-org/repo-one/issues/123',
-          metadata: { githubRepo: 'octo-org/repo-one', issueNumber: 123 },
-          syncedAt: new Date('2026-06-18T00:00:00Z'),
-          createdAt: new Date('2026-06-18T00:00:00Z'),
-          updatedAt: new Date('2026-06-18T00:00:00Z'),
-        },
-      ],
-    });
+    const { db, insertManyValues, updateSet, updateProjectRefSet } =
+      createAddDb({
+        projectRows: [
+          {
+            id: 'project-ref-1',
+            workspaceId: 'workspace-1',
+            projectId: 'project-1',
+            provider: 'github',
+            externalType: 'repository',
+            externalId: null,
+            externalKey: 'octo-org/repo-one',
+            externalUrl: 'https://github.com/octo-org/repo-one',
+            metadata: { githubRepo: 'octo-org/repo-one' },
+            syncedAt: new Date('2026-06-18T00:00:00Z'),
+            createdAt: new Date('2026-06-18T00:00:00Z'),
+            updatedAt: new Date('2026-06-18T00:00:00Z'),
+          },
+          {
+            id: 'project-ref-2',
+            workspaceId: 'workspace-1',
+            projectId: 'project-2',
+            provider: 'github',
+            externalType: 'repository',
+            externalId: null,
+            externalKey: 'Octo-Org/repo-two',
+            externalUrl: 'https://github.com/Octo-Org/repo-two',
+            metadata: { githubRepo: 'Octo-Org/repo-two' },
+            syncedAt: new Date('2026-06-18T00:00:00Z'),
+            createdAt: new Date('2026-06-18T00:00:00Z'),
+            updatedAt: new Date('2026-06-18T00:00:00Z'),
+          },
+        ],
+        taskRows: [
+          {
+            id: 'task-ref-1',
+            workspaceId: 'workspace-1',
+            projectId: 'project-1',
+            taskId: 'task-1',
+            provider: 'github',
+            externalType: 'issue',
+            externalId: null,
+            externalKey: 'octo-org/repo-one#123',
+            externalUrl: 'https://github.com/octo-org/repo-one/issues/123',
+            metadata: { githubRepo: 'octo-org/repo-one', issueNumber: 123 },
+            syncedAt: new Date('2026-06-18T00:00:00Z'),
+            createdAt: new Date('2026-06-18T00:00:00Z'),
+            updatedAt: new Date('2026-06-18T00:00:00Z'),
+          },
+        ],
+      });
     const service = new WorkspaceGitHubOrganizationsService(
       db as never,
       {
@@ -1233,14 +1256,18 @@ describe('WorkspaceGitHubOrganizationsService', () => {
 
     await service.add(user, { organizationLogin: 'octo-org' });
 
-    expect(insertManyValues).toHaveBeenCalledTimes(1);
-    expect(insertManyValues).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        expect.objectContaining({
-          projectId: 'project-1',
-          externalKey: 'Octo-Org/repo-one',
+    // Canonical aliases cannot be inserted next to the original casing —
+    // lower(external_key) is unique — so refs are rewritten in place.
+    expect(insertManyValues).not.toHaveBeenCalled();
+    expect(updateProjectRefSet).toHaveBeenCalledTimes(1);
+    expect(updateProjectRefSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalKey: 'Octo-Org/repo-one',
+        externalUrl: 'https://github.com/Octo-Org/repo-one',
+        metadata: expect.objectContaining({
+          githubRepo: 'Octo-Org/repo-one',
         }),
-      ]),
+      }),
     );
     expect(updateSet).toHaveBeenCalledTimes(1);
     expect(updateSet).toHaveBeenCalledWith(

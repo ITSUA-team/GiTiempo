@@ -346,12 +346,26 @@ describe('Organization allow-list conversion (e2e)', () => {
         organizationId: entity.id,
       });
 
-      // Existing external-reference projects keep their tracking mode.
+      // Existing external-reference projects keep their tracking mode, and
+      // the stored repository ref is canonicalized in place — a second alias
+      // row would violate the case-insensitive unique index.
       const [project] = await db
         .select()
         .from(projects)
         .where(eq(projects.organizationId, entity.id));
       expect(project?.trackingMode).toBe('external-reference');
+
+      const refRows = await db
+        .select()
+        .from(projectExternalRefs)
+        .where(eq(projectExternalRefs.projectId, project!.id));
+      expect(refRows).toHaveLength(1);
+      expect(refRows[0]).toMatchObject({
+        externalKey: 'Promote-Org/portal',
+        externalUrl: 'https://github.com/Promote-Org/portal',
+        metadata: { githubRepo: 'Promote-Org/portal' },
+        referenceProvenance: 'user-supplied',
+      });
     });
 
     it('is idempotent when the organization is already allowed', async () => {

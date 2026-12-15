@@ -257,7 +257,7 @@ watch(
 
       <div class="flex flex-col gap-3">
         <div
-          v-for="step in recoveryChecklist.steps"
+          v-for="step in recoveryChecklist?.steps"
           :key="step.id"
           class="border-divider bg-app-bg flex flex-col justify-between gap-3 rounded-lg border p-4"
           :data-testid="`organization-add-github-recovery-step-${step.id}`"

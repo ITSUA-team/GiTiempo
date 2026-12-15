@@ -1033,7 +1033,9 @@ describe('ProjectsView', () => {
       1,
       { organizationLogin: 'acme-corp' },
     );
-    expect(dialog.exists()).toBe(true);
+    expect(
+      wrapper.find('[data-testid="organization-add-github-dialog"]').exists(),
+    ).toBe(true);
 
     await dialog
       .get('[data-testid="organization-add-github-dialog-login"]')

@@ -455,7 +455,7 @@ describe('useProjectsOrganizationDialogs', () => {
 
   it('retries the add with the login the dialog targets and ignores empty logins', async () => {
     const workspaceGitHubOrganizations = createWorkspaceGitHubOrganizations();
-    let loginAtAdd: string | null = null;
+    let loginAtAdd: string | GitHubOwner | null = null;
     workspaceGitHubOrganizations.addOrganization.mockImplementation(() => {
       loginAtAdd = workspaceGitHubOrganizations.selectedOrganization.value;
       workspaceGitHubOrganizations.selectedOrganization.value = null;

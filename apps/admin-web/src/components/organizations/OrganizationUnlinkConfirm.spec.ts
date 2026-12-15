@@ -85,7 +85,7 @@ describe('OrganizationUnlinkConfirm', () => {
       'Projects keep their current tracking mode. If the organization has no projects with external references, it will be hidden from the list.',
     );
     expect(
-      wrapper.get('.p-dialog-footer span[autofocus]').exists(),
+      wrapper.find('.p-dialog-footer span[autofocus]').exists(),
     ).toBe(true);
   });
 
