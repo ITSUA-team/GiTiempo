@@ -12,6 +12,7 @@ import {
   filterReportTreeGroups,
   flattenReportTree,
   sumReportRows,
+  formatReportPercent,
   sumReportTreeTotals,
   toReportTableRows,
   toTimeReportQuery,
@@ -298,6 +299,22 @@ describe('report-view-model', () => {
     expect(filterReportRows(rows, filters)).toEqual([rows[0]]);
   });
 
+  it.each([8, 40] as const)('includes exactly %ih in Hours', (hours) => {
+    const filters = createDefaultReportTableFilters();
+    filters.hours = hours === 8 ? 'gte8' : 'gte40';
+    const tree = buildReportTree([
+      makeLeafRow({ totalSeconds: hours * 3600 }),
+      makeLeafRow({
+        id: otherProjectId,
+        projectIds: [otherProjectId],
+        projectName: 'Short',
+        totalSeconds: hours * 3600 - 1,
+      }),
+    ], ['project']);
+    const visible = filterReportTreeGroups(tree, filters);
+    expect(visible.map((node) => node.label)).toEqual(['Project Orion']);
+  });
+
   it('filters groups by the hours their rows display, keeping subtrees', () => {
     const filters = createDefaultReportTableFilters();
     filters.hours = 'gte8';
@@ -422,6 +439,11 @@ describe('report-view-model', () => {
       nonBillableSeconds: 1800,
       totalSeconds: 5400,
     });
+    expect(formatReportPercent(sumReportTreeTotals(tree).billableShare)).toBe('67%');
+    const zero = buildReportTree([
+      makeLeafRow({ totalSeconds: 0, billableSeconds: 0, nonBillableSeconds: 0 }),
+    ], ['project']);
+    expect(formatReportPercent(sumReportTreeTotals(zero).billableShare)).toBe('0%');
     expect(sumReportTreeTotals([])).toMatchObject({
       totalSeconds: 0,
       billableShare: null,
