@@ -119,8 +119,10 @@ describe('storedSavedReportConfigSchema', () => {
       },
     };
 
+    const { projectId, ...configWithoutProjectId } = config;
     expect(storedSavedReportConfigSchema.parse(config)).toEqual({
-      ...config,
+      ...configWithoutProjectId,
+      projectIds: [projectId],
       filters: { ...config.filters, hours: 'any' },
     });
     expect(createSavedReportSchema.safeParse({ config, name: 'Legacy' }).success).toBe(false);

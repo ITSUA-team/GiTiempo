@@ -366,7 +366,7 @@ describe('ReportsView', () => {
     const table = wrapper.getComponent(ReportsTableStub);
     expect(table.props('grouping')).toEqual(['project', 'member']);
     expect(table.props('filters')).toMatchObject({
-      hours: 'any', billableShare: 'below50', projectId, memberId,
+      hours: 'any', billableShare: 'below50', projectIds: [projectId], memberId,
     });
     expect(bar.props('activeId')).toBe('legacy');
     expect(bar.props('isDirty')).toBe(false);
