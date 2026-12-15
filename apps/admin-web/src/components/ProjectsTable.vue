@@ -54,6 +54,8 @@ const archivedTagPt = {
   label: 'text-text-muted',
 } as const;
 
+const NEW_PROJECT_BLOCKED_TOOLTIP = 'Cannot create projects in an archived organization.';
+
 interface AutoCompleteCompleteEvent {
   query: string;
 }
@@ -69,6 +71,7 @@ const props = withDefaults(
     isMobileViewport: boolean;
     loading: boolean;
     memberFilterOptions: ProjectsTableFilterOption[];
+    newProjectDisabled?: boolean;
     page?: number;
     rows: ProjectsTableRow[];
     rowsPerPage: number;
@@ -76,7 +79,7 @@ const props = withDefaults(
     title: string;
     visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
   }>(),
-  { archivedOrganizationIds: null, busyProjectId: null, page: 1 },
+  { archivedOrganizationIds: null, busyProjectId: null, newProjectDisabled: false, page: 1 },
 );
 
 // The full filtered list stays on `rows` (it also drives the name-filter
@@ -196,8 +199,10 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
           </IconField>
           <EntryActionButton
             data-testid="projects-table-new-project"
+            :disabled="newProjectDisabled"
             :icon="FolderPlusIcon"
-            label="New project"
+            :label="newProjectDisabled ? NEW_PROJECT_BLOCKED_TOOLTIP : 'New project'"
+            :title="newProjectDisabled ? NEW_PROJECT_BLOCKED_TOOLTIP : undefined"
             @click="emit('new-project')"
           />
         </div>

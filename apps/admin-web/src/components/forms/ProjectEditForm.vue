@@ -35,6 +35,7 @@ const props = defineProps<{
   project: ProjectResponse;
   allMembers: WorkspaceMemberListResponse;
   saving?: boolean;
+  unarchiveDisabled?: boolean;
   workspaceRoundingStepMinutes: number;
 }>();
 
@@ -64,6 +65,9 @@ const roundingStepOptions = computed<RoundingStepOption[]>(() => [
 ]);
 const isExternalProject = computed(
   () => props.project.trackingMode === 'external-reference',
+);
+const unarchiveBlocked = computed(
+  () => !props.project.isActive && props.unarchiveDisabled,
 );
 const availableVisibilityOptions = computed(() =>
   isExternalProject.value
@@ -265,7 +269,8 @@ function handleSave({
               severity="danger"
               variant="outlined"
               class="w-full gap-2 sm:w-auto"
-              :disabled="saving"
+              :disabled="saving || unarchiveBlocked"
+              :title="unarchiveBlocked ? 'Cannot unarchive: organization is archived.' : undefined"
               @click="project.isActive ? emit('archive') : emit('unarchive')"
             >
               <svg
@@ -292,6 +297,7 @@ function handleSave({
             severity="secondary"
             variant="outlined"
             class="w-full sm:w-auto"
+            :disabled="saving"
             @click="emit('cancelled')"
           />
           <Button

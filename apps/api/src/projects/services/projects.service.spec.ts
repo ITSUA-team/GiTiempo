@@ -379,6 +379,45 @@ describe('ProjectsService', () => {
     });
   });
 
+  it('takes the namespace advisory lock before the organization row lock on create', async () => {
+    const organizationSelect = selectLimitedRows([{ id: 'org-1' }]);
+    const tx = {
+      execute: vi.fn(),
+      insert: vi.fn((table) => {
+        if (table === projects) {
+          return {
+            values: vi.fn().mockReturnValue({
+              returning: vi.fn().mockResolvedValue([projectRow]),
+            }),
+          };
+        }
+        throw new Error('Unexpected insert table');
+      }),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? organizationSelect
+            : selectLimitedRows([]),
+      })),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+    Object.defineProperty(service, 'findProjectResponseInWorkspace', {
+      value: vi.fn().mockResolvedValue(projectResponseRow),
+    });
+
+    await service.createProject(adminUser, {
+      name: 'Project',
+      organizationId: 'org-1',
+    });
+
+    expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
+    expect(tx.execute).toHaveBeenCalledBefore(organizationSelect.forUpdate);
+  });
+
   it('rejects a project creation naming an unknown or cross-workspace organization', async () => {
     const tx = {
       execute: vi.fn(),
@@ -523,11 +562,62 @@ describe('ProjectsService', () => {
     });
 
     expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
-    expect(organizationSelect.forUpdate).toHaveBeenCalledBefore(tx.execute);
+    expect(tx.execute).toHaveBeenCalledBefore(organizationSelect.forUpdate);
     expect(set).toHaveBeenCalledWith(
       expect.objectContaining({ isActive: true }),
     );
     expect(result.isActive).toBe(true);
+  });
+
+  it('takes the namespace advisory lock before the organization row lock when reactivating', async () => {
+    const organizationSelect = selectLimitedRows([
+      { id: 'org-1', isArchived: false },
+    ]);
+    const archivedProject = {
+      ...projectRow,
+      organizationId: 'org-1',
+      isActive: false,
+    };
+    const revivedProject = { ...archivedProject, isActive: true };
+    const returning = vi.fn().mockResolvedValue([revivedProject]);
+    const where = vi.fn().mockReturnValue({ returning });
+    const set = vi.fn().mockReturnValue({ where });
+    const tx = {
+      execute: vi.fn(),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? organizationSelect
+            : { where: vi.fn().mockResolvedValue([]) },
+      })),
+      update: vi.fn().mockReturnValue({ set }),
+    };
+    const db = { transaction: vi.fn((callback) => callback(tx)) };
+    const members = {
+      requireRole: vi.fn().mockResolvedValue({ role: 'admin' }),
+    };
+    const service = new ProjectsService(db as never, members as never);
+    Object.defineProperty(service, 'requireProjectForUpdate', {
+      value: vi.fn().mockResolvedValue({
+        project: archivedProject,
+        role: 'admin',
+      }),
+    });
+    Object.defineProperty(service, 'findProjectResponseInWorkspace', {
+      value: vi.fn().mockResolvedValue({
+        ...revivedProject,
+        source: 'manual',
+        totalSeconds: 0,
+        members: [],
+      }),
+    });
+
+    await service.updateProject(adminUser, archivedProject.id, {
+      isActive: true,
+    });
+
+    expect(organizationSelect.forUpdate).toHaveBeenCalledWith('update');
+    expect(tx.execute).toHaveBeenCalledBefore(organizationSelect.forUpdate);
   });
 
   it('locks the project row before deciding whether an update reactivates', async () => {

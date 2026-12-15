@@ -316,12 +316,15 @@ export class ProjectsService {
     };
 
     const row = await this.db.transaction(async (tx) => {
+      // The advisory namespace lock must precede the organization FOR UPDATE
+      // below to match the import path's lock order; the inverted order lets
+      // concurrent create/import transactions deadlock.
+      await lockProjectNamespace(tx, user.workspaceId);
       const organizationId = await this.requireOrganizationInWorkspace(
         tx,
         user.workspaceId,
         input.organizationId,
       );
-      await lockProjectNamespace(tx, user.workspaceId);
       await this.requireNameAvailable(tx, user.workspaceId, input.name, null);
 
       const inserted = (
@@ -444,6 +447,13 @@ export class ProjectsService {
       const isReactivating = input.isActive === true && !project.isActive;
       let nextName = input.name ?? null;
 
+      if (nextName !== null || isReactivating) {
+        // Same lock order as create/import: the advisory namespace lock
+        // precedes the organization FOR UPDATE in the reactivation guard
+        // below, so no project write path can circular-wait on both locks.
+        await lockProjectNamespace(tx, user.workspaceId);
+      }
+
       if (isReactivating) {
         // Reactivation counts as (re)assignment: a project whose organization
         // was archived after it was must not come back active under it.
@@ -452,10 +462,6 @@ export class ProjectsService {
           user.workspaceId,
           project.organizationId,
         );
-      }
-
-      if (nextName !== null || isReactivating) {
-        await lockProjectNamespace(tx, user.workspaceId);
       }
 
       if (nextName !== null) {

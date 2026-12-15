@@ -197,6 +197,7 @@ describe('ProjectEditForm', () => {
     options: {
       project?: Partial<ProjectResponse>;
       saving?: boolean;
+      unarchiveDisabled?: boolean;
       workspaceRoundingStepMinutes?: number;
     } = {},
   ) {
@@ -205,6 +206,7 @@ describe('ProjectEditForm', () => {
         allMembers: members,
         project: { ...project, ...options.project },
         saving: options.saving,
+        unarchiveDisabled: options.unarchiveDisabled,
         workspaceRoundingStepMinutes:
           options.workspaceRoundingStepMinutes ?? 5,
       },
@@ -435,6 +437,48 @@ describe('ProjectEditForm', () => {
     expect(activeWrapper.get('button').attributes('disabled')).toBeDefined();
     expect(archivedWrapper.get('button').text()).toBe('Unarchive project');
     expect(archivedWrapper.get('button').attributes('disabled')).toBeDefined();
+    const activeCancelButton = activeWrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!;
+
+    expect(activeCancelButton.attributes('disabled')).toBeDefined();
+  });
+
+  it('does not emit cancelled while the inline save is pending', async () => {
+    const wrapper = mountProjectEditForm({ saving: true });
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click');
+
+    expect(wrapper.emitted('cancelled')).toBeUndefined();
+  });
+
+  it('disables unarchive with an explanation when the project organization is archived', async () => {
+    const archivedProject = { ...project, isActive: false };
+    const blockedWrapper = mountProjectEditForm({
+      project: archivedProject,
+      unarchiveDisabled: true,
+    });
+    const unarchiveButton = blockedWrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Unarchive project')!;
+
+    expect(unarchiveButton.attributes('disabled')).toBeDefined();
+    expect(unarchiveButton.attributes('title')).toBe(
+      'Cannot unarchive: organization is archived.',
+    );
+
+    await unarchiveButton.trigger('click');
+
+    expect(blockedWrapper.emitted('unarchive')).toBeUndefined();
+    const enabledWrapper = mountProjectEditForm({ project: archivedProject });
+    const enabledButton = enabledWrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Unarchive project')!;
+
+    expect(enabledButton.attributes('disabled')).toBeUndefined();
   });
 
   it('keeps the rounding step unset to select inherit when the project has no own step', async () => {

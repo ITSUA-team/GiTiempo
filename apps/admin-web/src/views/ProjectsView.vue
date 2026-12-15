@@ -50,6 +50,7 @@ import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/use
 import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
 import { appEnv } from '@/config/env';
 import { useWorkspaceRoundingSettings } from '@/composables/useWorkspaceRoundingSettings';
+import type { ProjectsTableExpandedRows } from '@/lib/projects-table';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 import { navigateToExternalHref } from '@/services/external-navigation';
@@ -481,6 +482,18 @@ const { handleProjectEditSubmitted, savingProjectEditId } =
     refreshProjects,
   });
 
+// A save in flight must not lose its open form: expansion updates that
+// would drop the saving row are ignored until the mutation settles.
+function setProjectTableExpandedRowsGuarded(
+  nextRows: ProjectsTableExpandedRows | undefined,
+): void {
+  const savingId = savingProjectEditId.value;
+
+  if (savingId === null || (nextRows ?? {})[savingId]) {
+    setProjectTableExpandedRows(nextRows);
+  }
+}
+
 const {
   activeOrganization,
   archiveImpact,
@@ -543,12 +556,24 @@ const archivedOrganizationIds = computed<Set<string>>(
     ),
 );
 
+const isNewProjectDisabled = computed(() => {
+  const organizationId = selectedOrgId.value;
+
+  return organizationId !== null && organizationId !== UNGROUPED_ORGANIZATION_ID
+    ? archivedOrganizationIds.value.has(organizationId)
+    : false;
+});
+
 function isProjectUnderArchivedOrganization(project: ProjectResponse): boolean {
   const organizationId = project.organization?.id;
 
   return organizationId
     ? archivedOrganizationIds.value.has(organizationId)
     : false;
+}
+
+function isProjectEditSaving(project: ProjectResponse): boolean {
+  return savingProjectEditId.value === project.id;
 }
 
 const projectArchiveActions = useProjectArchiveActions({
@@ -560,7 +585,13 @@ const projectArchiveActions = useProjectArchiveActions({
   refreshProjects: refreshProjectsAndOrganizationAggregates,
   requireConfirmation,
 });
-const { handleArchive } = projectArchiveActions;
+function handleArchive(project: ProjectResponse): void {
+  if (isProjectEditSaving(project)) {
+    return;
+  }
+
+  projectArchiveActions.handleArchive(project);
+}
 
 // Project archive/unarchive also changes the organization aggregates the
 // archive confirmation dialog and the tag bar show, plus the workspace-wide
@@ -572,6 +603,10 @@ async function refreshProjectsAndOrganizationAggregates(): Promise<void> {
 }
 
 function handleUnarchive(project: ProjectResponse): void {
+  if (isProjectEditSaving(project)) {
+    return;
+  }
+
   if (isProjectUnderArchivedOrganization(project)) {
     errorToast('Cannot unarchive a project whose organization is archived.', {
       logContext: { action: 'unarchive-project', feature: 'projects' },
@@ -719,6 +754,10 @@ function handleNewProject(): void {
 }
 
 function handleEditProject(project: ProjectResponse): void {
+  if (isProjectEditSaving(project)) {
+    return;
+  }
+
   toggleProjectExpansion(project);
 }
 
@@ -818,6 +857,7 @@ onScopeDispose(() => {
             :is-mobile-viewport="mobile"
             :loading="projectsLoading"
             :member-filter-options="memberFilterOptions"
+            :new-project-disabled="isNewProjectDisabled"
             :page="projectsCurrentPage"
             :rows="panelProjectRows"
             :rows-per-page="PROJECTS_ROWS_PER_PAGE"
@@ -828,7 +868,7 @@ onScopeDispose(() => {
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
             @unarchive-project="handleUnarchive"
-            @update:expanded-rows="setProjectTableExpandedRows"
+            @update:expanded-rows="setProjectTableExpandedRowsGuarded"
             @update:filters="updateProjectTableFilters"
             @update:page="updateProjectsPage"
           >
@@ -870,6 +910,7 @@ onScopeDispose(() => {
                 :project="row.project"
                 :all-members="members"
                 :saving="savingProjectEditId === row.id"
+                :unarchive-disabled="isProjectUnderArchivedOrganization(row.project)"
                 :workspace-rounding-step-minutes="workspaceRoundingStepMinutes"
                 @archive="handleArchive(row.project)"
                 @save="handleProjectEditSubmitted(row.project, $event)"
@@ -900,6 +941,11 @@ onScopeDispose(() => {
           v-bind="props.action"
           :title="item.title ?? undefined"
         >
+          <i
+            v-if="item.icon"
+            aria-hidden="true"
+            v-bind="props.icon"
+          />
           <span v-bind="props.label">{{ label }}</span>
         </a>
       </template>

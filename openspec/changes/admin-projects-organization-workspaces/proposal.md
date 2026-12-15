@@ -6,8 +6,8 @@ The admin Projects page currently renders a flat list of workspace projects with
 
 ## What Changes
 
-- **Master-detail Projects page**: replace the flat projects table with a master-detail layout (left card lists organizations, right card shows projects of the selected organization), following the Time Entries page pattern.
-- **Organization list with presets**: "All projects" and "Ungrouped" preset entries (like Invoices' InvoiceGroups), plus real organization entries, each badged as Allowed or External with project counts. List supports search, sort, and filter by type.
+- **Projects page with organization tag bar**: add a horizontal organization tag bar above the stats row and the projects list, keeping the page's single-column layout; an icon-only "New organization" create trigger sits on the left of the bar.
+- **Organization tag bar entries**: "All projects" and "Ungrouped" preset pills (like Invoices' InvoiceGroups), plus one pill per organization showing its display name and project count. The tag bar intentionally has no search, sort, or filter controls — the organization list is small and always rendered in full. On mobile the same horizontal tag bar stays in place, horizontally scrollable.
 - **Persisted external organizations**: external orgs (currently derived only from `project_external_refs.external_key` prefixes) become first-class persisted workspace entities so they can be renamed, archived, and managed independently.
 - **Organization CRUD**:
   - Cascade archive: archiving an org archives its projects, their tasks, and stops running time entries on those tasks.
@@ -17,7 +17,8 @@ The admin Projects page currently renders a flat list of workspace projects with
 - **Bidirectional organization conversion**:
   - External → Allowed: promote an external org to allowed status and trigger GitHub App installation setup.
   - Allowed → External (unlink): remove the allowed-org policy row and installation; the org remains visible as external.
-- **Project filtering by organization**: the `GET /projects` endpoint accepts an organization filter so the right panel loads only the selected org's projects server-side.
+- **GitHub Workspace Access moves from Settings to Projects**: adding allowed GitHub organizations — with OAuth membership validation, GitHub App installation setup, and access recovery flows — moves from the Settings page's `GitHub Workspace Access` card into the Projects page's organization create flow; the Settings `GitHub Workspace Access` card is retired.
+- **Project filtering by organization**: the `GET /projects` endpoint accepts an organization filter so the projects list loads only the selected context's projects server-side.
 - **Contracts**: new shared contracts for organization list/detail responses and CRUD request payloads in `packages/shared`.
 
 ## Capabilities
@@ -28,7 +29,7 @@ The admin Projects page currently renders a flat list of workspace projects with
 
 ### Modified Capabilities
 
-- `admin-projects-page`: Page changes from flat table to master-detail layout with organization list on the left and org-scoped projects table on the right; adds preset entries ("All projects", "Ungrouped"), org-type badges, and list search/sort/filter.
+- `admin-projects-page`: Page keeps a single-column layout and adds a horizontal organization tag bar above the stats row and the projects list; adds preset entries ("All projects", "Ungrouped"), classification badges in the projects context heading, and the `New organization` create trigger. The tag bar provides no search, sort, or filter controls, and mobile keeps the same horizontal tag bar, scrollable. GitHub Workspace Access organization management moves in from Settings.
 - `project-management`: Projects list endpoint supports filtering by organization; project creation and import flows may resolve or assign an organization record.
 - `workspace-github-organization-policy`: External organizations become persisted workspace entities with their own lifecycle; the allow-list policy is one classification of organization, not the only org surface.
 - `data-model`: Organization entity gains classification (allowed/external), archived state, display-name override, and workspace-owned lifecycle beyond a bare policy row; project→organization association is stored, not only derived from external refs.
@@ -38,7 +39,7 @@ The admin Projects page currently renders a flat list of workspace projects with
 
 - **Layers affected**: multiple (backend, frontend, shared).
 - **Backend** (`apps/api`): new organizations module/controller/service; Drizzle migration for organization entity table; cascade archive/delete logic following existing transaction + `stopRunningEntriesFor*` patterns; extended `GET /projects` query params.
-- **Frontend** (`apps/admin-web`): `ProjectsView.vue` rewritten to master-detail; new organization list component (pattern from `InvoiceGroups` + `TimeEntriesView`); new composable for organization state; existing `ProjectsTable` reused for the right panel with org-scoped data.
+- **Frontend** (`apps/admin-web`): `ProjectsView.vue` keeps its single-column layout and gains the organization tag bar above the stats row; new `OrganizationTagBar` presentational component (selection semantics from `InvoiceGroups`); new composable for organization state; existing `ProjectsTable` reused for the projects card with org-scoped data; mobile keeps the same horizontal tag bar instead of a `Select` dropdown. The Settings page drops the `GitHub Workspace Access` card.
 - **Shared** (`packages/shared`): new Zod contracts for organization list, detail, create, rename, archive, delete, and conversion request/response shapes; contract additions to existing project list response if org association is included.
 - **Contracts**: yes — new API contracts for organization CRUD and modified project list response.
 - **Auth behavior**: no changes to authentication; admin-only guards extend to new organization endpoints. External→allowed conversion reuses the existing OAuth membership validation flow.

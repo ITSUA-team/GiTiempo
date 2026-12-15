@@ -338,6 +338,7 @@ const ProjectsTableStub = {
     isMobileViewport: { type: Boolean, required: true },
     loading: { type: Boolean, required: true },
     memberFilterOptions: { type: Array, required: true },
+    newProjectDisabled: { type: Boolean, default: false },
     page: { type: Number, required: true },
     rows: { type: Array, required: true },
     rowsPerPage: { type: Number, required: true },
@@ -348,7 +349,7 @@ const ProjectsTableStub = {
   template: `<div data-testid="projects-table">
     <h2 data-testid="projects-panel-title">{{ title }}</h2>
     <slot name="badge" />
-    {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }} | archived-orgs={{ archivedOrganizationIds ? archivedOrganizationIds.size : 0 }} | busy={{ busyProjectId }}
+    {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }} | archived-orgs={{ archivedOrganizationIds ? archivedOrganizationIds.size : 0 }} | busy={{ busyProjectId }} | new-project-disabled={{ newProjectDisabled }}
     <button
       v-if="rows[0]"
       data-testid="project-edit-intent"
@@ -372,6 +373,7 @@ const ProjectEditFormStub = {
     allMembers: { type: Array, required: true },
     project: { type: Object, required: true },
     saving: { type: Boolean, default: false },
+    unarchiveDisabled: { type: Boolean, default: false },
     workspaceRoundingStepMinutes: { type: Number, default: 1 },
   },
   template: `
@@ -388,14 +390,20 @@ const ProjectEditFormStub = {
       <button
         v-if="project.isActive"
         data-testid="project-edit-archive"
+        :disabled="saving"
         @click="$emit('archive')"
       />
       <button
         v-else
         data-testid="project-edit-unarchive"
+        :disabled="saving || unarchiveDisabled"
         @click="$emit('unarchive')"
       />
-      <button data-testid="project-edit-cancel" @click="$emit('cancelled')" />
+      <button
+        data-testid="project-edit-cancel"
+        :disabled="saving"
+        @click="$emit('cancelled')"
+      />
     </div>
   `,
 };
@@ -1434,6 +1442,21 @@ describe('ProjectsView', () => {
       organizationLogin: 'acme-corp',
     });
 
+    // The pending spinner must appear in the rendered menu, not just the
+    // model item.
+    await wrapper
+      .get('[data-testid="organization-manage-menu"]')
+      .trigger('click');
+    await flushPromises();
+    const menuItems = Array.from(
+      document.body.querySelectorAll('ul[role="menu"] [role="menuitem"]'),
+    );
+    const installEntry = menuItems.find(
+      (item) => item.getAttribute('aria-label') === 'Install App',
+    );
+
+    expect(installEntry?.querySelector('.pi-spinner.pi-spin')).not.toBeNull();
+
     setupRequest.resolve({
       existingInstallationId: '4',
       expiresAt: '2026-06-01T10:30:00.000Z',
@@ -1559,6 +1582,11 @@ describe('ProjectsView', () => {
       .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
       .trigger('click');
     await flushPromises();
+    expect(
+      wrapper.findComponent({ name: 'ProjectsTable' }).props(
+        'newProjectDisabled',
+      ),
+    ).toBe(false);
     await wrapper.get('[data-testid="project-new-intent"]').trigger('click');
     expect(testMocks.routerPush).toHaveBeenLastCalledWith({
       name: 'admin-add-project',
@@ -1601,6 +1629,11 @@ describe('ProjectsView', () => {
         'archivedOrganizationIds',
       ),
     ).toEqual(new Set([ARCHIVED_ORG_ID]));
+    expect(
+      wrapper.findComponent({ name: 'ProjectsTable' }).props(
+        'newProjectDisabled',
+      ),
+    ).toBe(true);
     wrapper.unmount();
   });
 
@@ -2173,9 +2206,12 @@ describe('ProjectsView', () => {
 
     await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
     await wrapper.vm.$nextTick();
-    await wrapper
-      .get('[data-testid="project-edit-unarchive"]')
-      .trigger('click');
+    const editForm = wrapper.findComponent({ name: 'ProjectEditForm' });
+    expect(editForm.props('unarchiveDisabled')).toBe(true);
+
+    // The form renders the unarchive as disabled for this project; an intent
+    // that still reaches the view handler stays refused.
+    await editForm.vm.$emit('unarchive');
     await flushPromises();
 
     expect(testMocks.updateProject).not.toHaveBeenCalled();
@@ -2555,6 +2591,68 @@ describe('ProjectsView', () => {
     expect(testMocks.updateProject).not.toHaveBeenCalled();
     expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
+  });
+
+  it('freezes project edit interactions while the save is pending', async () => {
+    const saveRequest = createDeferred<unknown>();
+    testMocks.updateProject.mockImplementationOnce(() => saveRequest.promise);
+    testMocks.listProjects.mockResolvedValue([createProject()]);
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.get('[data-testid="projects-table"]').text()).not.toContain(
+      'busy=project-active',
+    );
+
+    await wrapper.get('[data-testid="project-edit-save"]').trigger('click');
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
+      'busy=project-active',
+    );
+    expect(wrapper.get('[data-testid="project-edit-form"]').text()).toContain(
+      'saving=true',
+    );
+
+    // Cancel stays blocked while the mutation is in flight.
+    await wrapper.get('[data-testid="project-edit-cancel"]').trigger('click');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[data-testid="project-edit-form"]').text()).toContain(
+      'saving=true',
+    );
+
+    // Re-toggling the saving row no longer closes its form.
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[data-testid="project-edit-form"]').text()).toContain(
+      'saving=true',
+    );
+
+    // Expansion updates that would drop the saving row are ignored.
+    await wrapper
+      .findComponent({ name: 'ProjectsTable' })
+      .vm.$emit('update:expandedRows', {});
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[data-testid="project-edit-form"]').text()).toContain(
+      'saving=true',
+    );
+
+    // Archive and unarchive requests wait until the save settles.
+    await wrapper.findComponent({ name: 'ProjectEditForm' }).vm.$emit('archive');
+    await wrapper.findComponent({ name: 'ProjectEditForm' }).vm.$emit('unarchive');
+    expect(testMocks.requireConfirmation).not.toHaveBeenCalled();
+    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
+
+    saveRequest.resolve(createProject());
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
+    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
   });
 
   it('keeps project rows loaded when unarchive fails', async () => {

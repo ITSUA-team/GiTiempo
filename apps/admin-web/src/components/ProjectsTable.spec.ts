@@ -148,6 +148,7 @@ function mountProjectsTable(options: {
   filters?: ProjectsTableFilters;
   isMobileViewport?: boolean;
   loading?: boolean;
+  newProjectDisabled?: boolean;
   page?: number;
   rows?: ProjectsTableRow[];
   rowsPerPage?: number;
@@ -165,6 +166,7 @@ function mountProjectsTable(options: {
       isMobileViewport: options.isMobileViewport ?? false,
       loading: options.loading ?? false,
       memberFilterOptions,
+      newProjectDisabled: options.newProjectDisabled,
       page: options.page,
       rows: options.rows ?? createRows(),
       rowsPerPage: options.rowsPerPage ?? 20,
@@ -361,12 +363,33 @@ describe('ProjectsTable', () => {
 
     expect(newProjectButton.attributes('aria-label')).toBe('New project');
     expect(newProjectButton.attributes('data-tooltip')).toBe('New project');
+    expect(newProjectButton.attributes('title')).toBeUndefined();
     expect(newProjectButton.text()).toBe('');
     expect(newProjectButton.element.parentElement?.contains(search.element)).toBe(true);
 
     await newProjectButton.trigger('click');
 
     expect(wrapper.emitted('new-project')).toEqual([[]]);
+  });
+
+  it('disables the new-project action with an explanation when the selected organization is archived', async () => {
+    const wrapper = mountProjectsTable({ newProjectDisabled: true });
+    const newProjectButton = wrapper.get('[data-testid="projects-table-new-project"]');
+
+    expect(newProjectButton.attributes('aria-label')).toBe(
+      'Cannot create projects in an archived organization.',
+    );
+    expect(newProjectButton.attributes('data-tooltip')).toBe(
+      'Cannot create projects in an archived organization.',
+    );
+    expect(newProjectButton.attributes('title')).toBe(
+      'Cannot create projects in an archived organization.',
+    );
+    expect(newProjectButton.attributes('disabled')).toBeDefined();
+
+    await newProjectButton.trigger('click');
+
+    expect(wrapper.emitted('new-project')).toBeUndefined();
   });
 
   it('renders the supplied section title with an optional badge inline', () => {
