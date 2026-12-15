@@ -14,7 +14,7 @@ const NAME_PREFIX = 'E2E Preset';
 
 type PresetConfig = Record<string, unknown>;
 
-const validConfig: PresetConfig = {
+const validConfig = {
   dateRange: {
     dateFrom: '2026-07-01T00:00:00.000Z',
     dateTo: '2026-07-15T00:00:00.000Z',
@@ -110,6 +110,72 @@ describe('Saved reports (e2e)', () => {
     expect(
       (list.body as { name: string }[]).map((preset) => preset.name),
     ).toContain(`${NAME_PREFIX} Monthly`);
+  });
+
+  it('loads legacy Hours as Any without rewriting the stored preset', async () => {
+    const { workspace } = await getSeededAdminWorkspace(db);
+    const config = {
+      ...validConfig,
+      filters: { ...validConfig.filters, hours: 'gt0' },
+    };
+    const [legacy] = await db
+      .insert(savedReports)
+      .values({
+        config: config as never,
+        name: `${NAME_PREFIX} Legacy`,
+        workspaceId: workspace.id,
+      })
+      .returning({ id: savedReports.id });
+
+    const list = await request(app.getHttpServer())
+      .get(url())
+      .set('Authorization', bearer(adminToken))
+      .expect(200);
+    const normalized = {
+      ...config,
+      filters: { ...config.filters, hours: 'any' },
+    };
+    expect(list.body).toContainEqual(
+      expect.objectContaining({ id: legacy!.id, config: normalized }),
+    );
+
+    const renamed = await request(app.getHttpServer())
+      .patch(url(`/${legacy!.id}`))
+      .set('Authorization', bearer(adminToken))
+      .send({ name: `${NAME_PREFIX} Renamed` })
+      .expect(200);
+    expect(renamed.body.config).toEqual(normalized);
+    const [stored] = await db
+      .select()
+      .from(savedReports)
+      .where(eq(savedReports.id, legacy!.id));
+    expect(stored?.config).toEqual(config);
+  });
+
+  it('rejects retired Hours on create and update without mutating presets', async () => {
+    const config = {
+      ...validConfig,
+      filters: { ...validConfig.filters, hours: 'gt0' },
+    };
+    const name = `${NAME_PREFIX} Active`;
+    const created = await createPreset(adminToken, name);
+    expect(created.status).toBe(201);
+    const rejected = await createPreset(
+      adminToken,
+      `${NAME_PREFIX} Invalid`,
+      config,
+    );
+    expect(rejected.status).toBe(400);
+    await request(app.getHttpServer())
+      .patch(url(`/${created.body.id}`))
+      .set('Authorization', bearer(adminToken))
+      .send({ config })
+      .expect(400);
+    const rows = await db
+      .select({ name: savedReports.name, config: savedReports.config })
+      .from(savedReports)
+      .where(like(savedReports.name, `${NAME_PREFIX}%`));
+    expect(rows).toEqual([{ name, config: validConfig }]);
   });
 
   it('round-trips an absolute window unchanged', async () => {

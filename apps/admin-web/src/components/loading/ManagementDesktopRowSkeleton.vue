@@ -193,7 +193,7 @@ defineProps<{
           border-radius="4px"
         />
       </div>
-      <div class="w-[110px]">
+      <div class="w-[150px]">
         <Skeleton
           width="50%"
           height="0.8rem"

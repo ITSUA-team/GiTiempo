@@ -3,9 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
 import Menu from 'primevue/menu';
+import Select from 'primevue/select';
+import { storedSavedReportConfigSchema } from '@gitiempo/shared';
+import { StatCard } from '@gitiempo/web-shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
+import { deriveReportSummaryView } from '@/lib/report-view-model';
 import type {
   ReportDateRange,
   ReportGrouping,
@@ -205,7 +209,10 @@ function reportToken(workspaceId: string, exp = 1): string {
   return `header.${btoa(JSON.stringify({ sub: 'admin', role: 'admin', workspaceId, exp }))}.signature`;
 }
 
-function mountReportsView(accessToken = reportToken('workspace-a')) {
+function mountReportsView(
+  accessToken = reportToken('workspace-a'),
+  { realTable = false } = {},
+) {
   const pinia = createPinia();
   setActivePinia(pinia);
 
@@ -217,7 +224,7 @@ function mountReportsView(accessToken = reportToken('workspace-a')) {
       plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin()],
       stubs: {
         ManagementPageSkeleton: ManagementPageSkeletonStub,
-        ReportsTable: ReportsTableStub,
+        ReportsTable: realTable ? false : ReportsTableStub,
       },
     },
   });
@@ -327,6 +334,55 @@ describe('ReportsView', () => {
     projectsRead.mockRestore();
     membersRead.mockRestore();
     rowsRead.mockRestore();
+  });
+
+  it('opens a normalized legacy preset cleanly and saves a supported Hours change', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const memberId = '22222222-2222-4222-8222-222222222222';
+    const state = createReportState();
+    state.projectOptions = computed(() => [{ label: 'Project Orion', value: projectId }]);
+    state.memberOptions = computed(() => [{ label: 'Alex Admin', value: memberId }]);
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: { hours: 'gt0', billableShare: 'below50' },
+      grouping: ['project', 'user'],
+      projectId,
+      memberId,
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'legacy', name: 'Legacy', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    const bar = wrapper.getComponent({ name: 'SavedReportsBar' });
+    bar.vm.$emit('select', 'legacy');
+    await flushPromises();
+
+    const table = wrapper.getComponent(ReportsTableStub);
+    expect(table.props('grouping')).toEqual(['project', 'member']);
+    expect(table.props('filters')).toMatchObject({
+      hours: 'any', billableShare: 'below50', projectId, memberId,
+    });
+    expect(bar.props('activeId')).toBe('legacy');
+    expect(bar.props('isDirty')).toBe(false);
+    expect(reportMocks.updateSavedReport).not.toHaveBeenCalled();
+    expect(reportMocks.createSavedReport).not.toHaveBeenCalled();
+
+    table.vm.$emit('update:filters', { ...table.props('filters'), hours: 'gte8' });
+    await flushPromises();
+    expect(bar.props('isDirty')).toBe(true);
+    bar.vm.$emit('save');
+    await flushPromises();
+    expect(reportMocks.updateSavedReport).toHaveBeenCalledExactlyOnceWith('legacy', {
+      config: { ...config, filters: { ...config.filters, hours: 'gte8' } },
+    });
+    expect(bar.props('isDirty')).toBe(false);
+    wrapper.unmount();
   });
 
   it('updates preset state quietly without replacement collection reads', async () => {
@@ -533,6 +589,95 @@ describe('ReportsView', () => {
         filters: expect.stringContaining('Grouping: Member'),
       }),
     );
+  });
+
+  it('exports the filtered hierarchy with weighted totals even when collapsed', async ({ onTestFinished }) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const rows = [
+      {
+        ...reportRow,
+        totalSeconds: 16 * 3600, billableSeconds: 16 * 3600,
+        nonBillableSeconds: 0, billableShare: 1,
+      },
+      {
+        ...reportRow,
+        id: 'project-2', projectIds: ['project-2'], projectName: 'Billing API',
+        memberIds: ['member-2'], memberName: 'Nina PM',
+        totalSeconds: 8 * 3600, billableSeconds: 0,
+        nonBillableSeconds: 8 * 3600, billableShare: 0,
+      },
+      { ...reportRow, id: 'project-3', projectIds: ['project-3'], projectName: 'Short project' },
+    ];
+    const state = createReportState({ rows });
+    state.summary = computed(() => deriveReportSummaryView(rows));
+    state.grouping.value = ['project', 'member'];
+    reportMocks.state = state;
+    const wrapper = mountReportsView(undefined, { realTable: true });
+    onTestFinished(() => wrapper.unmount());
+    await flushPromises();
+
+    const cards = () => wrapper.findAllComponents(StatCard).map((card) => card.props('value'));
+    const loaded = cards();
+    expect(loaded).toContain('26h 00m');
+    expect(loaded).toContain('65%');
+    const hours = wrapper.findAllComponents(Select).find(
+      (control) => control.props('ariaLabel') === 'Filter report rows by hours',
+    );
+    hours!.vm.$emit('update:modelValue', 'gte8');
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('Short project');
+
+    const expectedRows = [
+      { label: 'Project Orion', level: 0, hours: '16h 00m', billable: '16h 00m', share: '100%' },
+      { label: 'Alex Admin', level: 1, hours: '16h 00m', billable: '16h 00m', share: '100%' },
+      { label: 'Billing API', level: 0, hours: '8h 00m', billable: '0m', share: '0%' },
+      { label: 'Nina PM', level: 1, hours: '8h 00m', billable: '0m', share: '0%' },
+    ];
+    const total = { label: 'Total', hours: '24h 00m', billable: '16h 00m', share: '67%' };
+
+    for (const collapsed of [false, true]) {
+      if (collapsed) {
+        await wrapper.get('[aria-label="Toggle Project Orion group"]').trigger('click');
+      }
+      const visible = expectedRows.filter((row) => !collapsed || row.label !== 'Alex Admin');
+      const tableRows = wrapper.findAll('tbody tr');
+      expect(tableRows).toHaveLength(visible.length);
+      visible.forEach(({ label, hours, billable, share }, index) => {
+        const cells = tableRows[index]!.findAll('td').map((cell) => cell.text());
+        expect(cells[0]).toContain(label);
+        expect(cells.slice(1, 4)).toEqual([hours, billable, share]);
+      });
+      const footer = wrapper.get('[data-testid="report-total-row"]').text();
+      expect(footer).toContain(total.hours);
+      expect(footer).toContain(total.billable);
+      expect(footer).toContain(total.share);
+      expect(cards()).toEqual(loaded);
+
+      await triggerExport(wrapper, 'csv');
+      const csv = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(lastDownloadedBlob());
+      });
+      const lines = csv.split('\n').slice(1);
+      expect(lines).toHaveLength(expectedRows.length + 1);
+      [...expectedRows, { ...total, level: 0 }].forEach((row, index) => {
+        const label = '  '.repeat(row.level) + row.label;
+        expect(lines[index]).toContain(`"${label}","${row.hours}","${row.billable}","${row.share}"`);
+      });
+
+      await triggerExport(wrapper, 'pdf');
+      expect(reportMocks.exportReportPdf.mock.calls.at(-1)?.[0]).toMatchObject({
+        rows: expectedRows,
+        total,
+      });
+    }
   });
 
   it('applies an aggregate table filter to the export instead of blocking it', async () => {
