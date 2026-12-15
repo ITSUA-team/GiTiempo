@@ -184,6 +184,66 @@ describe('createAdminProjectsClient', () => {
 		);
 	});
 
+	it('requests projects without an organization filter by default', async () => {
+		fetchFn.mockImplementation(() => Promise.resolve(jsonResponse([])));
+
+		await client.listProjects();
+
+		expect(fetchFn).toHaveBeenCalledWith(
+			'https://api.example.test/projects',
+			expect.objectContaining({ method: 'GET' }),
+		);
+	});
+
+	it('requests projects filtered by organization id or the ungrouped sentinel', async () => {
+		fetchFn.mockImplementation(() => Promise.resolve(jsonResponse([])));
+
+		await client.listProjects({
+			organizationId: '44444444-4444-4444-8444-444444444444',
+		});
+		await client.listProjects({ organizationId: 'none' });
+
+		expect(fetchFn).toHaveBeenNthCalledWith(
+			1,
+			'https://api.example.test/projects?organizationId=44444444-4444-4444-8444-444444444444',
+			expect.objectContaining({ method: 'GET' }),
+		);
+		expect(fetchFn).toHaveBeenNthCalledWith(
+			2,
+			'https://api.example.test/projects?organizationId=none',
+			expect.objectContaining({ method: 'GET' }),
+		);
+	});
+
+	it('rejects invalid organization filters before sending projects requests', async () => {
+		expect(() => {
+			void client.listProjects({ organizationId: 'ungrouped' });
+		}).toThrow();
+		expect(fetchFn).not.toHaveBeenCalled();
+	});
+
+	it('requests the management summary scoped by organization context', async () => {
+		fetchFn.mockImplementation(() =>
+			Promise.resolve(
+				jsonResponse({ activeProjects: 0, privateProjects: 0, publicProjects: 0 }),
+			),
+		);
+
+		await client.getManagementSummary();
+		await client.getManagementSummary({ organizationId: 'none' });
+
+		expect(fetchFn).toHaveBeenNthCalledWith(
+			1,
+			'https://api.example.test/projects/management-summary',
+			expect.objectContaining({ method: 'GET' }),
+		);
+		expect(fetchFn).toHaveBeenNthCalledWith(
+			2,
+			'https://api.example.test/projects/management-summary?organizationId=none',
+			expect.objectContaining({ method: 'GET' }),
+		);
+	});
+
 	it('posts explicit billable-default backfills', async () => {
 		fetchFn.mockResolvedValue(
 			jsonResponse({ tasksUpdated: 2, timeEntriesUpdated: 5 }),

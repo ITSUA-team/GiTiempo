@@ -6,6 +6,7 @@ import {
   adminDashboardKeys,
   adminInvoicesKeys,
   adminMutationInvalidationKeys,
+  adminOrganizationsKeys,
   adminProjectsKeys,
   adminSettingsKeys,
   normalizeEligibleEntriesQuery,
@@ -229,6 +230,42 @@ describe('admin-web query keys', () => {
     expect(adminMutationInvalidationKeys.afterInvoiceMutation(scope)).toEqual([
       adminInvoicesKeys.all(scope),
     ]);
+  });
+
+  it('provides organization keys scoped by workspace', () => {
+    expect(adminOrganizationsKeys.all(scope)).toEqual([
+      'admin-web',
+      { role: 'admin', userId: 'user-1', workspaceId: 'workspace-1' },
+      'organizations',
+    ]);
+    expect(adminOrganizationsKeys.list(scope)).toEqual([
+      ...adminOrganizationsKeys.all(scope),
+      'list',
+    ]);
+  });
+
+  it('invalidates organization and project caches after organization mutations', async () => {
+    const client = createTestQueryClient();
+    const changed = [
+      adminOrganizationsKeys.all(scope),
+      adminProjectsKeys.list(scope),
+      adminProjectsKeys.summary(scope),
+    ];
+    const unchanged = [
+      adminOrganizationsKeys.all({ ...scope, workspaceId: 'other-workspace' }),
+      adminSettingsKeys.workspace(scope),
+    ];
+    for (const key of [...changed, ...unchanged]) client.setQueryData(key, {});
+    await invalidateQueryKeys(
+      client,
+      adminMutationInvalidationKeys.afterOrganizationMutation(scope),
+    );
+    for (const key of changed) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+    for (const key of unchanged) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    }
   });
 });
 

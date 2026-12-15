@@ -24,11 +24,13 @@ import {
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
   workspaceMembers,
+  workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
 import { GithubAccountService } from '../src/github/services/github-account.service';
 import { GithubInstallationTokenProviderService } from '../src/github/services/github-installation-token-provider.service';
 import { bearer, login } from './helpers/auth';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 // HTTP routes, OAuth persistence, authorization and PostgreSQL are real.
 // Only GitHub responses and App token minting are simulated; no live roles change.
@@ -135,12 +137,12 @@ describe('manual HTTP acceptance: OAuth-member installation setup', () => {
       await tx
         .insert(workspaceMembers)
         .values({ workspaceId, userId, role: 'admin' });
-      await tx.insert(workspaceGitHubOrganizations).values({
-        workspaceId,
-        organizationLogin,
-        normalizedLogin: organizationLogin.toLowerCase(),
-        createdByUserId: userId,
-      });
+    });
+    await seedAllowedGitHubOrganization(db, {
+      workspaceId,
+      organizationLogin,
+      normalizedLogin: organizationLogin.toLowerCase(),
+      createdByUserId: userId,
     });
     const version = await accounts.getVersion(userId);
     await accounts.saveOAuth(
@@ -167,6 +169,13 @@ describe('manual HTTP acceptance: OAuth-member installation setup', () => {
   afterEach(async () => {
     vi.unstubAllGlobals();
     await db.transaction(async (tx) => {
+      // Entity rows restrict the workspace delete; release the policy link first.
+      await tx
+        .delete(workspaceGitHubOrganizations)
+        .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+      await tx
+        .delete(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.workspaceId, workspaceId));
       await tx.delete(workspaces).where(eq(workspaces.id, workspaceId));
       await tx.delete(users).where(eq(users.id, userId));
     });

@@ -25,6 +25,7 @@ import {
   timeEntries,
   users,
   workspaceMembers,
+  workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
 import { GithubService } from '../src/github/services/github.service';
@@ -122,6 +123,9 @@ describe('External GitHub tracking completion QA (e2e)', () => {
       .where(eq(timeEntries.workspaceId, workspaceId));
     await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
     await db.delete(projects).where(eq(projects.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     await db.delete(users).where(eq(users.id, memberId));
     await db.delete(users).where(eq(users.id, adminId));

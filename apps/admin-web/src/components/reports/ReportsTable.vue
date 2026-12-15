@@ -705,7 +705,7 @@ function handleMemberFilterUpdate(
               <span
                 v-if="reportRowBillableBucket(data)"
                 :class="[
-                  'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold',
+                  'inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold',
                   reportRowBillableBucket(data) === 'billable'
                     ? 'bg-status-active-bg text-status-active-text'
                     : 'text-text-muted border-divider bg-app-bg border',
@@ -714,14 +714,14 @@ function handleMemberFilterUpdate(
               >
                 <span
                   :class="[
-                    'h-2 w-2 rounded-full',
+                    'h-2 w-2 shrink-0 rounded-full',
                     reportRowBillableBucket(data) === 'billable'
                       ? 'bg-status-active-text'
                       : 'border-text-muted border bg-transparent',
                   ]"
                   aria-hidden="true"
                 />
-                {{ data.label }}
+                <span class="min-w-0 truncate">{{ data.label }}</span>
               </span>
               <span
                 v-else

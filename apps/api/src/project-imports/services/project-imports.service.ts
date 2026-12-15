@@ -201,6 +201,13 @@ export class ProjectImportsService {
           return { kind: 'name-taken' as const, conflict: nameConflict };
         }
 
+        const organizationId =
+          await this.githubTasks.resolveOwnerOrganizationId(
+            tx,
+            user.workspaceId,
+            verified.ownerLogin,
+          );
+
         const [project] = await tx
           .insert(projects)
           .values({
@@ -208,6 +215,7 @@ export class ProjectImportsService {
             name: derivedName,
             color: null,
             trackingMode: 'managed',
+            organizationId,
             ...(board.visibility === undefined
               ? {}
               : { visibility: board.visibility }),

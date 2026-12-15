@@ -49,7 +49,7 @@ describe('buildGitHubWorkspaceAccessChecklist', () => {
       'Your GitHub identity is authorized. Continue with any required organization permission review.',
       'Reconnect GitHub from your profile and grant organization permission before retrying.',
       'Open organization settings and approve or unblock OAuth access before retrying.',
-      'Return to this Settings card and retry the same organization login after you finish the earlier steps.',
+      'Retry the same organization login from this dialog after you finish the earlier steps.',
     ]);
   });
 });

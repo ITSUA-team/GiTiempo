@@ -11,8 +11,12 @@ export interface ManagementTableColumn {
 
 export type ManagementTableColumnStyle = CSSProperties;
 
-const actionButtonBaseClass =
-  'h-11 w-11 rounded-sm border-none bg-transparent p-0 shadow-none transition-colors hover:bg-app-bg focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-2';
+const actionButtonBaseClassBySize = {
+  md: 'h-11 w-11 rounded-sm border-none bg-transparent p-0 shadow-none transition-colors hover:bg-app-bg focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-2',
+  sm: 'h-8 w-8 rounded-sm border-none bg-transparent p-0 shadow-none transition-colors hover:bg-app-bg focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-2',
+} as const;
+
+export type ManagementTableActionSize = keyof typeof actionButtonBaseClassBySize;
 
 const actionToneClassByTone = {
   brand: 'text-brand',
@@ -42,8 +46,9 @@ export function getManagementTableActionIconClass(
 
 export function getManagementTableActionRootClass(
   tone: ManagementTableActionTone,
+  size: ManagementTableActionSize = 'md',
 ): string {
-  return `${actionButtonBaseClass} ${getManagementTableActionIconClass(tone)}`;
+  return `${actionButtonBaseClassBySize[size]} ${getManagementTableActionIconClass(tone)}`;
 }
 
 export function getManagementTableColumnStyle(

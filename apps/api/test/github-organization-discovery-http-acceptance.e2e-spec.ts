@@ -19,6 +19,7 @@ import {
   githubAccountLinks,
   githubOauthGrants,
   workspaceGitHubOrganizations,
+  workspaceOrganizations,
   users,
   workspaceMembers,
   workspaces,
@@ -149,6 +150,9 @@ describe('manual HTTP acceptance: GitHub organization discovery', () => {
     await db
       .delete(workspaceGitHubOrganizations)
       .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
   });
 
   afterAll(async () => {
@@ -157,6 +161,13 @@ describe('manual HTTP acceptance: GitHub organization discovery', () => {
     await db
       .delete(workspaceMembers)
       .where(eq(workspaceMembers.workspaceId, workspaceId));
+    // Entity rows created by the allow-list add flow restrict the workspace delete.
+    await db
+      .delete(workspaceGitHubOrganizations)
+      .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
     await db.delete(users).where(eq(users.id, userId));
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     await app.close();

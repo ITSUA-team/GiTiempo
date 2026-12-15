@@ -171,6 +171,7 @@ export function useProjectsTableState({ members, projects }: UseProjectsTableSta
       id: project.id,
       isActive: project.isActive,
       isExternal: project.trackingMode === 'external-reference',
+      memberLabels: getProjectMemberLabels(project),
       name: project.name,
       nameClass: 'text-brand',
       project,
@@ -193,12 +194,6 @@ export function useProjectsTableState({ members, projects }: UseProjectsTableSta
   );
 
   const rows = computed(() => visibleProjects.value.map(createRow));
-
-  const emptyDescription = computed(() =>
-    projects.value.length > 0
-      ? 'No projects match the current filters.'
-      : 'No projects have been created yet.',
-  );
 
   function setExpandedRows(nextRows: ProjectsTableExpandedRows | undefined): void {
     expandedRows.value = nextRows ?? {};
@@ -229,7 +224,6 @@ export function useProjectsTableState({ members, projects }: UseProjectsTableSta
 
   return {
     collapseRow,
-    emptyDescription,
     expandedRows,
     filters,
     hoursFilterOptions,

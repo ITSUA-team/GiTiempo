@@ -1,0 +1,31 @@
+meta {
+  name: Unlink organization from allow list
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/organizations/{{organizationId}}/unlink-allow-list
+  body: none
+  auth: bearer
+}
+
+tests {
+  test("status is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("organization is external", function() {
+    expect(res.body.classification).to.equal("external");
+  });
+}
+
+docs {
+  Demotes an ALLOWED organization to external: deletes its allow-list policy
+  row and installation records while the entity stays listed as external.
+  Managed projects keep their tracking modes and existing external refs are
+  preserved. 409 when the organization is not currently allowed.
+
+  To re-promote later, run **Convert organization to allowed**, which follows
+  the normal membership validation flow.
+}

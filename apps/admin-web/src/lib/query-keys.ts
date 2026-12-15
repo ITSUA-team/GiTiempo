@@ -133,6 +133,13 @@ export const adminProjectsKeys = {
     [...adminProjectsKeys.all(scope), 'summary'] as const,
 };
 
+export const adminOrganizationsKeys = {
+  all: (scope?: AdminServerStateScope) =>
+    ['admin-web', normalizeScope(scope), 'organizations'] as const,
+  list: (scope: AdminServerStateScope) =>
+    [...adminOrganizationsKeys.all(scope), 'list'] as const,
+};
+
 export const adminMembersKeys = {
   all: (scope?: AdminServerStateScope) =>
     ['admin-web', normalizeScope(scope), 'members'] as const,
@@ -180,6 +187,12 @@ export const adminMutationInvalidationKeys = {
   },
   afterInvoiceMutation(scope: AdminServerStateScope): QueryKey[] {
     return [adminInvoicesKeys.all(scope)];
+  },
+  afterOrganizationMutation(scope: AdminServerStateScope): QueryKey[] {
+    return [
+      adminOrganizationsKeys.all(scope),
+      adminProjectsKeys.all(scope),
+    ];
   },
   afterProjectMutation(scope: AdminServerStateScope): QueryKey[] {
     return [

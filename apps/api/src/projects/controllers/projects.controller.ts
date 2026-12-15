@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -28,6 +29,7 @@ import { CreateProjectAssignmentDto } from '../dto/create-project-assignment.dto
 import { CreateProjectDto } from '../dto/create-project.dto';
 import { ManagementProjectSummaryResponseDto } from '../dto/management-project-summary-response.dto';
 import { MyProjectSummaryResponseDto } from '../dto/my-project-summary-response.dto';
+import { OrganizationIdQueryDto } from '../dto/organization-id-query.dto';
 import { ProjectBillableDefaultBackfillResponseDto } from '../dto/project-billable-default-backfill-response.dto';
 import { ProjectAssignmentListResponseDto } from '../dto/project-assignment-list-response.dto';
 import { ProjectAssignmentResponseDto } from '../dto/project-assignment-response.dto';
@@ -48,8 +50,11 @@ export class ProjectsController {
   @ApiOperation({ summary: 'List visible projects' })
   @ApiOkResponse({ type: ProjectResponseDto, isArray: true })
   @ZodSerializerDto(ProjectListResponseDto)
-  listProjects(@CurrentUser() user: AuthUser): Promise<ProjectResponseDto[]> {
-    return this.projects.listProjects(user);
+  listProjects(
+    @CurrentUser() user: AuthUser,
+    @Query() query: OrganizationIdQueryDto,
+  ): Promise<ProjectResponseDto[]> {
+    return this.projects.listProjects(user, query.organizationId);
   }
 
   @Get('management-summary')
@@ -60,8 +65,9 @@ export class ProjectsController {
   @ZodSerializerDto(ManagementProjectSummaryResponseDto)
   getManagementSummary(
     @CurrentUser() user: AuthUser,
+    @Query() query: OrganizationIdQueryDto,
   ): Promise<ManagementProjectSummaryResponseDto> {
-    return this.projects.getManagementSummary(user);
+    return this.projects.getManagementSummary(user, query.organizationId);
   }
 
   @Get('my-summary')
