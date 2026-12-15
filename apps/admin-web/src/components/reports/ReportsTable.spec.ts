@@ -767,6 +767,28 @@ describe('ReportsTable', () => {
     expect(filters.activity).toBe('last7');
   });
 
+  it.each([false, true])('selects and clears Hours (mobile: %s)', async (mobile) => {
+    setMobileViewport(mobile);
+    const filters = reactive(createDefaultReportTableFilters());
+    const wrapper = mountTable({ filters });
+    const control = wrapper.findAllComponents(SelectStub).find((select) =>
+      mobile
+        ? select.attributes('id') === 'mobile-report-hours-filter'
+        : select.attributes('aria-label') === 'Filter report rows by hours',
+    );
+    expect(control?.props('options')).toEqual([
+      { label: 'Any', value: 'any' },
+      { label: '8h+', value: 'gte8' },
+      { label: '40h+', value: 'gte40' },
+    ]);
+    for (const value of ['gte8', 'gte40', 'any']) {
+      control!.vm.$emit('update:modelValue', value);
+      await nextTick();
+      expect(filters.hours).toBe(value);
+      expect(control!.props('modelValue')).toBe(value);
+    }
+  });
+
   it('applies aggregate filters against displayed group totals, not leaves', async () => {
     // reactive like the view's ref-wrapped filters, so mutations re-filter
     const filters = reactive(createDefaultReportTableFilters());
@@ -794,12 +816,6 @@ describe('ReportsTable', () => {
     expect(wrapper.text()).toContain('Project Orion');
     expect(wrapper.text()).toContain('Billing API');
 
-    // groups keep showing while their displayed totals pass the threshold
-    filters.hours = 'gt0';
-    await nextTick();
-    expect(wrapper.text()).toContain('Project Orion');
-    expect(wrapper.text()).toContain('Billing API');
-
     filters.hours = 'gte8';
     await nextTick();
     // Orion totals 4h at the group level — under 8h, both groups hidden and
@@ -815,7 +831,7 @@ describe('ReportsTable', () => {
     const filters = createDefaultReportTableFilters();
     filters.projectIds = ['project-1'];
     filters.memberId = 'member-1';
-    filters.hours = 'gt0';
+    filters.hours = 'gte40';
     filters.billable = 'gte8';
 
     const wrapper = mountTable({
@@ -825,7 +841,7 @@ describe('ReportsTable', () => {
       tableRows: [],
     });
 
-    expect(wrapper.text()).toContain('Tracked');
+    expect(wrapper.text()).toContain('40h+');
     expect(wrapper.text()).toContain('Billable');
     expect(findProjectMultiSelect(wrapper).props('modelValue')).toEqual([
       'project-1',

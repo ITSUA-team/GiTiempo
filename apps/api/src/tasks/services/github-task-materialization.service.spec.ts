@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { GithubTaskMaterializationService } from './github-task-materialization.service';
+import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 import { projectExternalRefs } from '../../projects/schemas/project-external-refs.schema';
 import { projects } from '../../projects/schemas/projects.schema';
 
@@ -273,17 +274,43 @@ describe('GithubTaskMaterializationService', () => {
         returning: vi.fn().mockResolvedValue([{ projectId: 'project-new' }]),
       }),
     });
+    const orgInsertValues: Array<Record<string, unknown>> = [];
+    const orgValues = vi
+      .fn()
+      .mockImplementation((v: Record<string, unknown>) => {
+        orgInsertValues.push(v);
+        return {
+          onConflictDoNothing: vi.fn().mockReturnValue({
+            returning: vi.fn().mockResolvedValue([{ id: 'org-1' }]),
+          }),
+        };
+      });
     const executor = {
       execute: vi.fn(),
       delete: vi.fn(),
       insert: vi.fn((table) =>
-        table === projects ? { values: projectValues } : { values: refValues },
+        table === projects
+          ? { values: projectValues }
+          : table === workspaceOrganizations
+            ? { values: orgValues }
+            : { values: refValues },
       ),
-      select: vi.fn().mockReturnValue({
-        from: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([{ name: 'ITSUA-team/Kesher' }]),
-        }),
-      }),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? {
+                where: vi.fn().mockReturnValue({
+                  for: vi.fn().mockReturnValue({
+                    limit: vi.fn().mockResolvedValue([]),
+                  }),
+                }),
+              }
+            : {
+                where: vi
+                  .fn()
+                  .mockResolvedValue([{ name: 'ITSUA-team/Kesher' }]),
+              },
+      })),
     };
     const service = new GithubTaskMaterializationService(
       {} as never,
@@ -306,8 +333,79 @@ describe('GithubTaskMaterializationService', () => {
     );
 
     expect(projectValues).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'ITSUA-team/Kesher (2)' }),
+      expect.objectContaining({
+        name: 'ITSUA-team/Kesher (2)',
+        organizationId: 'org-1',
+      }),
     );
+    expect(orgInsertValues[0]).toMatchObject({
+      workspaceId: 'workspace-1',
+      classification: 'external',
+      normalizedLogin: 'itsua-team',
+    });
+  });
+
+  it('attaches the managed project to an existing owner entity without inserting a duplicate', async () => {
+    const projectValues = vi.fn().mockReturnValue({
+      returning: vi.fn().mockResolvedValue([{ id: 'project-new' }]),
+    });
+    const refValues = vi.fn().mockReturnValue({
+      onConflictDoNothing: vi.fn().mockReturnValue({
+        returning: vi.fn().mockResolvedValue([{ projectId: 'project-new' }]),
+      }),
+    });
+    const orgInsert = vi.fn();
+    const executor = {
+      execute: vi.fn(),
+      delete: vi.fn(),
+      insert: vi.fn((table) =>
+        table === projects
+          ? { values: projectValues }
+          : table === workspaceOrganizations
+            ? { values: orgInsert }
+            : { values: refValues },
+      ),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? {
+                where: vi.fn().mockReturnValue({
+                  for: vi.fn().mockReturnValue({
+                    limit: vi
+                      .fn()
+                      .mockResolvedValue([{ id: 'org-1', isArchived: false }]),
+                  }),
+                }),
+              }
+            : {
+                where: vi.fn().mockResolvedValue([]),
+              },
+      })),
+    };
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      orgsMock('Octo-Org'),
+    );
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+
+    await service.findOrCreateProjectForRepo(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'admin',
+      },
+      'octo-org/Kesher',
+    );
+
+    expect(projectValues).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'org-1' }),
+    );
+    expect(orgInsert).not.toHaveBeenCalled();
   });
 
   it('resolves a repository to one project by a stable order', async () => {
@@ -405,5 +503,367 @@ describe('GithubTaskMaterializationService', () => {
         defaultBillableForTimeEntries: true,
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  function ownerEntityExecutor(options: {
+    orgLookupRows: unknown[];
+    orgInsertResult: unknown[] | 'conflict';
+    orgRecoveryRows?: unknown[];
+  }) {
+    const projectInsertValues: Array<Record<string, unknown>> = [];
+    const orgInsertValues: Array<Record<string, unknown>> = [];
+    const orgLimit = vi
+      .fn()
+      .mockResolvedValueOnce(options.orgLookupRows)
+      .mockResolvedValue(options.orgRecoveryRows ?? []);
+    const orgLock = vi.fn().mockReturnValue({ limit: orgLimit });
+    const orgWhere = vi.fn().mockReturnValue({ for: orgLock });
+    const orgValues = vi
+      .fn()
+      .mockImplementation((v: Record<string, unknown>) => {
+        orgInsertValues.push(v);
+        return {
+          onConflictDoNothing: vi.fn().mockReturnValue({
+            returning: vi
+              .fn()
+              .mockResolvedValue(
+                options.orgInsertResult === 'conflict'
+                  ? []
+                  : options.orgInsertResult,
+              ),
+          }),
+        };
+      });
+    const executor = {
+      execute: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn(),
+      insert: vi.fn((table: unknown) => {
+        if (table === workspaceOrganizations) {
+          return { values: orgValues };
+        }
+        if (table === projects) {
+          return {
+            values: vi.fn().mockImplementation((v: Record<string, unknown>) => {
+              projectInsertValues.push({ ...v });
+              return {
+                returning: vi.fn().mockResolvedValue([
+                  {
+                    id: 'project-new',
+                    workspaceId: 'workspace-1',
+                    trackingMode: 'external-reference',
+                  },
+                ]),
+              };
+            }),
+          };
+        }
+        if (table === projectExternalRefs) {
+          return {
+            values: vi.fn().mockReturnValue({
+              onConflictDoNothing: vi.fn().mockReturnValue({
+                returning: vi
+                  .fn()
+                  .mockResolvedValue([{ projectId: 'project-new' }]),
+              }),
+            }),
+          };
+        }
+        throw new Error('Unexpected insert table');
+      }),
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === workspaceOrganizations
+            ? { where: orgWhere }
+            : { where: vi.fn().mockResolvedValue([]) },
+      })),
+    };
+    return { executor, orgInsertValues, orgLock, projectInsertValues };
+  }
+
+  function externalMaterializationInput(repo: string) {
+    return {
+      githubRepo: repo,
+      issueKey: `${repo}#184`,
+      issueTitle: 'Customer issue',
+      canonicalIssueUrl: `https://github.com/${repo}/issues/184`,
+    };
+  }
+
+  it('persists the external owner organization for a first tracked repository', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [],
+        orgInsertResult: [{ id: 'org-1' }],
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    expect(
+      organizations.resolveCanonicalOrganizationLogin,
+    ).toHaveBeenCalledWith('workspace-1', 'OctoOrg', executor);
+    expect(orgInsertValues[0]).toMatchObject({
+      workspaceId: 'workspace-1',
+      classification: 'external',
+      normalizedLogin: 'octoorg',
+    });
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: 'org-1' });
+  });
+
+  it('skips an archived owner entity and leaves the new project organization-less', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [{ id: 'org-1', isArchived: true }],
+        orgInsertResult: [{ id: 'org-1' }],
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    expect(orgInsertValues).toHaveLength(0);
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: null });
+  });
+
+  it('reuses the owner organization resolved through the connected canonical login', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi
+        .fn()
+        .mockResolvedValue('ConnectedOrg'),
+    };
+    const { executor, orgInsertValues, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [{ id: 'org-existing' }],
+        orgInsertResult: 'conflict',
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('connected-org/API'),
+    );
+
+    expect(
+      organizations.resolveCanonicalOrganizationLogin,
+    ).toHaveBeenCalledWith('workspace-1', 'connected-org', executor);
+    expect(orgInsertValues).toHaveLength(0);
+    expect(projectInsertValues[0]).toMatchObject({
+      organizationId: 'org-existing',
+    });
+  });
+
+  it('recovers the winning owner entity when a concurrent casing created it first', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [],
+        orgInsertResult: 'conflict',
+        orgRecoveryRows: [{ id: 'org-winner' }],
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('CasE-Org/API'),
+    );
+
+    expect(orgInsertValues).toHaveLength(1);
+    expect(orgInsertValues[0]).toMatchObject({ normalizedLogin: 'case-org' });
+    expect(projectInsertValues[0]).toMatchObject({
+      organizationId: 'org-winner',
+    });
+  });
+
+  it('skips a project under an owner entity that was archived before the row lock was granted', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, orgLock, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [{ id: 'org-1', isArchived: true }],
+        orgInsertResult: 'conflict',
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    // The owner read joins the archive's row lock, so the post-commit
+    // archived flag is what the import decides on.
+    expect(orgLock).toHaveBeenCalledWith('update');
+    expect(orgInsertValues).toHaveLength(0);
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: null });
+  });
+
+  it('skips a project under an owner entity a concurrent archive flipped before the conflict recovery', async () => {
+    const organizations = {
+      resolveCanonicalOrganizationLogin: vi.fn().mockResolvedValue(null),
+    };
+    const { executor, orgInsertValues, orgLock, projectInsertValues } =
+      ownerEntityExecutor({
+        orgLookupRows: [],
+        orgInsertResult: 'conflict',
+        orgRecoveryRows: [{ id: 'org-1', isArchived: true }],
+      });
+    const service = new GithubTaskMaterializationService(
+      {} as never,
+      organizations as never,
+    );
+    Object.defineProperty(service, 'findGitHubTaskRefInWorkspace', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findGitHubProjectRef', {
+      value: vi.fn().mockResolvedValue(null),
+    });
+    Object.defineProperty(service, 'findOrCreateExternalTaskForIssue', {
+      value: vi.fn().mockResolvedValue({
+        task: { id: 'task-1' },
+        created: true,
+      }),
+    });
+
+    await service.materializeExternalReference(
+      executor as never,
+      {
+        sub: 'user-1',
+        email: 'user@example.com',
+        firebaseUid: 'user-uid',
+        workspaceId: 'workspace-1',
+        role: 'member',
+      },
+      externalMaterializationInput('OctoOrg/API'),
+    );
+
+    // Both the lookup and the conflict-winner re-read take the entity lock;
+    // the re-read sees the archive that committed between them.
+    expect(orgLock).toHaveBeenCalledTimes(2);
+    expect(orgLock).toHaveBeenCalledWith('update');
+    expect(orgInsertValues).toHaveLength(1);
+    expect(projectInsertValues[0]).toMatchObject({ organizationId: null });
   });
 });

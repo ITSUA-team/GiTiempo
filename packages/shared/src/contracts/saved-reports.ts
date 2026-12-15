@@ -35,7 +35,6 @@ export const savedReportDateRangeSchema = z
 // the stored config all validate against one definition.
 export const savedReportHoursFilterSchema = z.enum([
   "any",
-  "gt0",
   "gte8",
   "gte40",
 ]);

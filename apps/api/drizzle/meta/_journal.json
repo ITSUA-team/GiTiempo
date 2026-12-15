@@ -260,6 +260,20 @@
       "when": 1794430090153,
       "tag": "0036_strange_gauntlet",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796297259139,
+      "tag": "0037_workspace_organizations",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796311978355,
+      "tag": "0038_workspace_organizations_avatar",
+      "breakpoints": true
     }
   ]
 }

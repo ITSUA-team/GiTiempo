@@ -157,6 +157,16 @@ const stubs = {
     props: ['inputId', 'name'],
     template: '<input :id="inputId" :name="name" type="checkbox" />',
   },
+  InputText: {
+    props: {
+      disabled: Boolean,
+      fluid: Boolean,
+      invalid: Boolean,
+      name: String,
+    },
+    template:
+      '<input :name="name" :disabled="disabled" :data-invalid="invalid" type="text" />',
+  },
   Select: {
     name: 'Select',
     props: {
@@ -187,6 +197,7 @@ describe('ProjectEditForm', () => {
     options: {
       project?: Partial<ProjectResponse>;
       saving?: boolean;
+      unarchiveDisabled?: boolean;
       workspaceRoundingStepMinutes?: number;
     } = {},
   ) {
@@ -195,6 +206,7 @@ describe('ProjectEditForm', () => {
         allMembers: members,
         project: { ...project, ...options.project },
         saving: options.saving,
+        unarchiveDisabled: options.unarchiveDisabled,
         workspaceRoundingStepMinutes:
           options.workspaceRoundingStepMinutes ?? 5,
       },
@@ -425,6 +437,48 @@ describe('ProjectEditForm', () => {
     expect(activeWrapper.get('button').attributes('disabled')).toBeDefined();
     expect(archivedWrapper.get('button').text()).toBe('Unarchive project');
     expect(archivedWrapper.get('button').attributes('disabled')).toBeDefined();
+    const activeCancelButton = activeWrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!;
+
+    expect(activeCancelButton.attributes('disabled')).toBeDefined();
+  });
+
+  it('does not emit cancelled while the inline save is pending', async () => {
+    const wrapper = mountProjectEditForm({ saving: true });
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click');
+
+    expect(wrapper.emitted('cancelled')).toBeUndefined();
+  });
+
+  it('disables unarchive with an explanation when the project organization is archived', async () => {
+    const archivedProject = { ...project, isActive: false };
+    const blockedWrapper = mountProjectEditForm({
+      project: archivedProject,
+      unarchiveDisabled: true,
+    });
+    const unarchiveButton = blockedWrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Unarchive project')!;
+
+    expect(unarchiveButton.attributes('disabled')).toBeDefined();
+    expect(unarchiveButton.attributes('title')).toBe(
+      'Cannot unarchive: organization is archived.',
+    );
+
+    await unarchiveButton.trigger('click');
+
+    expect(blockedWrapper.emitted('unarchive')).toBeUndefined();
+    const enabledWrapper = mountProjectEditForm({ project: archivedProject });
+    const enabledButton = enabledWrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Unarchive project')!;
+
+    expect(enabledButton.attributes('disabled')).toBeUndefined();
   });
 
   it('keeps the rounding step unset to select inherit when the project has no own step', async () => {
@@ -472,6 +526,44 @@ describe('ProjectEditForm', () => {
     });
   });
 
+  it('renders the project name as the first editable field', async () => {
+    const wrapper = mountProjectEditForm({ project: { visibility: 'private' } });
+    const nameInput = wrapper.get('[data-testid="edit-project-name"]');
+
+    expect(wrapper.get('label[for="edit-project-name"]').text()).toBe('Project name');
+    expect(wrapper.getComponent({ name: 'Form' }).props('initialValues')).toMatchObject({
+      name: 'Project Orion',
+    });
+    // The name input sits before the members section in the form layout.
+    expect(
+      (nameInput.element.compareDocumentPosition(
+        wrapper.get('label[for="edit-members"]').element,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    ).toBe(true);
+
+    await nameInput.setValue('Orion Renamed');
+
+    expect((nameInput.element as HTMLInputElement).value).toBe('Orion Renamed');
+  });
+
+  it('includes the project name in the save payload', async () => {
+    const wrapper = mountProjectEditForm();
+    submitOptions = { name: 'Orion Renamed' };
+
+    await wrapper.get('[data-testid="project-edit-form-submit"]').trigger('click');
+
+    expect(wrapper.emitted('save')?.[0]).toEqual([
+      {
+        name: 'Orion Renamed',
+        defaultBillableForTasks: true,
+        timeRoundingStepMinutes: null,
+        managerUserId: 'user-2',
+        visibility: 'public',
+        memberIds: ['user-2'],
+      },
+    ]);
+  });
+
   it('saves the selected rounding step value', async () => {
     const wrapper = mountProjectEditForm();
     submitOptions = { timeRoundingStepMinutes: 10 };
@@ -480,6 +572,7 @@ describe('ProjectEditForm', () => {
 
     expect(wrapper.emitted('save')?.[0]).toEqual([
       {
+        name: 'Project Orion',
         defaultBillableForTasks: true,
         timeRoundingStepMinutes: 10,
         managerUserId: 'user-2',
@@ -497,6 +590,7 @@ describe('ProjectEditForm', () => {
 
     expect(wrapper.emitted('save')?.[0]).toEqual([
       {
+        name: 'Project Orion',
         defaultBillableForTasks: true,
         timeRoundingStepMinutes: null,
         managerUserId: 'user-2',

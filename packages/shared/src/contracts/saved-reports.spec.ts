@@ -58,6 +58,11 @@ describe('savedReportConfigSchema', () => {
     expect(() => savedReportConfigSchema.parse({})).toThrow();
   });
 
+  it.each(['any', 'gte8', 'gte40'])('accepts the Hours value %s', (hours) => {
+    const parsed = savedReportConfigSchema.parse({ dateRange, filters: { hours } });
+    expect(parsed.filters.hours).toBe(hours);
+  });
+
   it('preserves grouping order and strips unknown keys', () => {
     const parsed = savedReportConfigSchema.parse({
       dateRange,
@@ -97,6 +102,29 @@ describe('storedSavedReportConfigSchema', () => {
 
     expect(parsed.filters.hours).toBe('any');
     expect(parsed.filters.billable).toBe('any');
+  });
+
+  it('normalizes only legacy Hours on read and rejects it on writes', () => {
+    const config = {
+      dateRange,
+      grouping: ['user', 'project'],
+      memberId: '00000000-0000-4000-8000-000000000001',
+      projectId: '00000000-0000-4000-8000-000000000002',
+      filters: {
+        activity: 'today',
+        billable: 'gte8',
+        billableShare: 'below50',
+        global: 'orion',
+        hours: 'gt0',
+      },
+    };
+
+    expect(storedSavedReportConfigSchema.parse(config)).toEqual({
+      ...config,
+      filters: { ...config.filters, hours: 'any' },
+    });
+    expect(createSavedReportSchema.safeParse({ config, name: 'Legacy' }).success).toBe(false);
+    expect(updateSavedReportSchema.safeParse({ config }).success).toBe(false);
   });
 
   it('keeps the structural parts strict', () => {

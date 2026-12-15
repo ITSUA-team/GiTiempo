@@ -5,6 +5,7 @@ import Button from 'primevue/button';
 import {
   getManagementTableActionIconClass,
   getManagementTableActionRootClass,
+  type ManagementTableActionSize,
   type ManagementTableActionTone,
 } from './management-table';
 
@@ -18,11 +19,13 @@ const props = withDefaults(
     icon: Component;
     label: string;
     loading?: boolean;
+    size?: ManagementTableActionSize;
     tone?: ManagementTableActionTone;
   }>(),
   {
     disabled: false,
     loading: false,
+    size: 'md',
     tone: 'brand',
   },
 );
@@ -34,7 +37,9 @@ const emit = defineEmits<{
 const attrs = useAttrs();
 
 const iconClass = computed(() => getManagementTableActionIconClass(props.tone));
-const rootClass = computed(() => getManagementTableActionRootClass(props.tone));
+const rootClass = computed(() =>
+  getManagementTableActionRootClass(props.tone, props.size),
+);
 </script>
 
 <template>

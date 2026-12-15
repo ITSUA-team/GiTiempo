@@ -20,7 +20,7 @@ export const reportDateRangeSchema = z
   );
 export type ReportDateRange = z.infer<typeof reportDateRangeSchema>;
 
-export const reportHoursFilterSchema = z.enum(['any', 'gt0', 'gte8', 'gte40']);
+export const reportHoursFilterSchema = z.enum(['any', 'gte8', 'gte40']);
 export type ReportHoursFilter = z.infer<typeof reportHoursFilterSchema>;
 
 // Billable-hours thresholds, mirroring the Hours filter but measured on a

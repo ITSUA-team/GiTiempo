@@ -103,7 +103,7 @@ const columns = computed<ManagementTableColumn[]>(() => [
   { key: 'group', label: groupingColumnLabel.value, width: 'fill' },
   { key: 'hours', label: 'Hours', width: 120 },
   { key: 'billable', label: 'Billable', width: 120 },
-  { key: 'billableShare', label: 'Billable %', width: 110 },
+  { key: 'billableShare', label: 'Billable %', width: 150 },
   { key: 'activity', label: 'Last activity', width: 130 },
 ]);
 
@@ -179,7 +179,6 @@ function billableMeterWidth(share: number | null): number {
 
 const hoursFilterOptions: { label: string; value: ReportHoursFilter }[] = [
   { label: 'Any', value: 'any' },
-  { label: 'Tracked', value: 'gt0' },
   { label: '8h+', value: 'gte8' },
   { label: '40h+', value: 'gte40' },
 ];
@@ -630,7 +629,7 @@ function handleMemberFilterUpdate(
                 :pt="giTiempoFieldWidthSelectPt"
               />
             </div>
-            <div class="w-[110px] pr-3">
+            <div class="w-[150px] pr-3">
               <Select
                 v-model="filters.billableShare"
                 :options="billableShareFilterOptions"
@@ -685,7 +684,7 @@ function handleMemberFilterUpdate(
               <span
                 v-if="reportRowBillableBucket(data)"
                 :class="[
-                  'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold',
+                  'inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold',
                   reportRowBillableBucket(data) === 'billable'
                     ? 'bg-status-active-bg text-status-active-text'
                     : 'text-text-muted border-divider bg-app-bg border',
@@ -694,14 +693,14 @@ function handleMemberFilterUpdate(
               >
                 <span
                   :class="[
-                    'h-2 w-2 rounded-full',
+                    'h-2 w-2 shrink-0 rounded-full',
                     reportRowBillableBucket(data) === 'billable'
                       ? 'bg-status-active-text'
                       : 'border-text-muted border bg-transparent',
                   ]"
                   aria-hidden="true"
                 />
-                {{ data.label }}
+                <span class="min-w-0 truncate">{{ data.label }}</span>
               </span>
               <span
                 v-else
@@ -757,7 +756,7 @@ function handleMemberFilterUpdate(
         </Column>
 
         <Column
-          style="width: 110px"
+          style="width: 150px"
           :pt="adminTableColumnPt"
         >
           <template #body="{ data }">
@@ -815,7 +814,7 @@ function handleMemberFilterUpdate(
             formatPaddedHoursMinutesDuration(totals.billableSeconds)
           }}</span>
         </div>
-        <div class="w-[110px] px-3">
+        <div class="w-[150px] px-3">
           <span class="text-text-muted text-[13px] font-normal">{{
             formatReportPercent(totals.billableShare)
           }}</span>
