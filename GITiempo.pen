@@ -40195,7 +40195,7 @@
                                       "type": "frame",
                                       "id": "p9DOH",
                                       "name": "hShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -40424,7 +40424,7 @@
                                       "type": "frame",
                                       "id": "WMvHj",
                                       "name": "fShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "gap": 4,
                                       "padding": [
@@ -40607,7 +40607,7 @@
                                       "type": "frame",
                                       "id": "OXmJD",
                                       "name": "row0cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -40770,7 +40770,7 @@
                                       "type": "frame",
                                       "id": "H7kgal",
                                       "name": "row1cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -40923,7 +40923,7 @@
                                       "type": "frame",
                                       "id": "ijyW5",
                                       "name": "row2cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -41076,7 +41076,7 @@
                                       "type": "frame",
                                       "id": "j09DF",
                                       "name": "row3cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -41239,7 +41239,7 @@
                                       "type": "frame",
                                       "id": "QgBmj",
                                       "name": "row4cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -41400,7 +41400,7 @@
                                       "type": "frame",
                                       "id": "TmJsb",
                                       "name": "row5cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -41561,7 +41561,7 @@
                                       "type": "frame",
                                       "id": "v7uZl",
                                       "name": "row6cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -41722,7 +41722,7 @@
                                       "type": "frame",
                                       "id": "oYC96",
                                       "name": "row7cShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -41873,7 +41873,7 @@
                                       "type": "frame",
                                       "id": "k8Y8JJ",
                                       "name": "totalShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -50868,7 +50868,7 @@
                                       "type": "frame",
                                       "id": "vYRMG",
                                       "name": "hShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -51097,7 +51097,7 @@
                                       "type": "frame",
                                       "id": "Xjvp5",
                                       "name": "fShare",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "gap": 4,
                                       "padding": [
@@ -51306,7 +51306,7 @@
                                     {
                                       "type": "frame",
                                       "id": "bPE9y",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -51471,7 +51471,7 @@
                                     {
                                       "type": "frame",
                                       "id": "mjrYz",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -51639,7 +51639,7 @@
                                     {
                                       "type": "frame",
                                       "id": "P5gYqK",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -51823,7 +51823,7 @@
                                     {
                                       "type": "frame",
                                       "id": "t3CFuW",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -51988,7 +51988,7 @@
                                     {
                                       "type": "frame",
                                       "id": "Y2x7W",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -52156,7 +52156,7 @@
                                     {
                                       "type": "frame",
                                       "id": "nVvgi",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -52287,7 +52287,7 @@
                                     {
                                       "type": "frame",
                                       "id": "XC7Do",
-                                      "width": 110,
+                                      "width": 150,
                                       "height": "fill_container",
                                       "padding": [
                                         0,
@@ -52719,7 +52719,7 @@
                           "type": "frame",
                           "id": "qI5of",
                           "name": "h_BILL %",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -52907,7 +52907,7 @@
                         {
                           "type": "frame",
                           "id": "E4XbeA",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -53073,7 +53073,7 @@
                         {
                           "type": "frame",
                           "id": "p78RFG",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -53242,7 +53242,7 @@
                         {
                           "type": "frame",
                           "id": "jNO7G",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -53426,7 +53426,7 @@
                         {
                           "type": "frame",
                           "id": "HxpU4",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -53591,7 +53591,7 @@
                         {
                           "type": "frame",
                           "id": "ANFkP",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -53759,7 +53759,7 @@
                         {
                           "type": "frame",
                           "id": "aeIzC",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -53890,7 +53890,7 @@
                         {
                           "type": "frame",
                           "id": "qUtJ2",
-                          "width": 110,
+                          "width": 150,
                           "height": "fill_container",
                           "padding": [
                             0,
@@ -54013,31 +54013,6 @@
                               "fontSize": 13,
                               "fontWeight": "600",
                               "content": "Any"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "B0bHXs",
-                          "name": "filterMenu1Opt1",
-                          "width": "fill_container",
-                          "fill": "$color-surface",
-                          "cornerRadius": "$radius-sm",
-                          "padding": [
-                            7,
-                            10
-                          ],
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "Pr2uI",
-                              "name": "filterMenu1Opt1Text",
-                              "fill": "$color-text-muted",
-                              "fontFamily": "Inter",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
-                              "content": "Tracked"
                             }
                           ]
                         },
@@ -54515,7 +54490,7 @@
               "name": "Column filter options",
               "width": 560,
               "height": 230,
-              "content": "Reports column filters — every column gets a filter in the filter row:\n• Project / Member: existing autocomplete selects (All projects / All members)\n• Hours: Any · Tracked · 8h+ · 40h+ (existing)\n• Billable: Any · Billable · Non-billable (existing)\n• Billable %: Any · Below 50% · 50%+ · 90%+\n• Last activity: Any time · Today · Last 7 days · Last 30 days\nAggregate filters compare the displayed totals of top-level groups and keep qualifying subtrees; the Total row follows the visible groups. All filters are table-only and never refetch."
+              "content": "Reports column filters — every column gets a filter in the filter row:\n• Project / Member: existing autocomplete selects (All projects / All members)\n• Hours: Any · 8h+ · 40h+\n• Billable: Any · Billable · Non-billable (existing)\n• Billable %: Any · Below 50% · 50%+ · 90%+\n• Last activity: Any time · Today · Last 7 days · Last 30 days\nAggregate filters compare the displayed totals of top-level groups and keep qualifying subtrees; the Total row follows the visible groups. All filters are table-only and never refetch."
             },
             {
               "type": "note",

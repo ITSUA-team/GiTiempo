@@ -109,7 +109,7 @@ const columns = computed<ManagementTableColumn[]>(() => [
   { key: 'group', label: groupingColumnLabel.value, width: 'fill' },
   { key: 'hours', label: 'Hours', width: 120 },
   { key: 'billable', label: 'Billable', width: 120 },
-  { key: 'billableShare', label: 'Billable %', width: 110 },
+  { key: 'billableShare', label: 'Billable %', width: 150 },
   { key: 'activity', label: 'Last activity', width: 130 },
 ]);
 
@@ -185,7 +185,6 @@ function billableMeterWidth(share: number | null): number {
 
 const hoursFilterOptions: { label: string; value: ReportHoursFilter }[] = [
   { label: 'Any', value: 'any' },
-  { label: 'Tracked', value: 'gt0' },
   { label: '8h+', value: 'gte8' },
   { label: '40h+', value: 'gte40' },
 ];
@@ -651,7 +650,7 @@ function handleMemberFilterUpdate(
                 :pt="giTiempoFieldWidthSelectPt"
               />
             </div>
-            <div class="w-[110px] pr-3">
+            <div class="w-[150px] pr-3">
               <Select
                 v-model="filters.billableShare"
                 :options="billableShareFilterOptions"
@@ -778,7 +777,7 @@ function handleMemberFilterUpdate(
         </Column>
 
         <Column
-          style="width: 110px"
+          style="width: 150px"
           :pt="adminTableColumnPt"
         >
           <template #body="{ data }">
@@ -836,7 +835,7 @@ function handleMemberFilterUpdate(
             formatPaddedHoursMinutesDuration(totals.billableSeconds)
           }}</span>
         </div>
-        <div class="w-[110px] px-3">
+        <div class="w-[150px] px-3">
           <span class="text-text-muted text-[13px] font-normal">{{
             formatReportPercent(totals.billableShare)
           }}</span>

@@ -686,10 +686,6 @@ export function filterReportTreeGroups(
   const parsedFilters = reportTableFiltersSchema.parse(filters);
 
   return nodes.filter((node) => {
-    if (parsedFilters.hours === 'gt0' && node.totalSeconds <= 0) {
-      return false;
-    }
-
     if (parsedFilters.hours === 'gte8' && node.totalSeconds < 8 * 60 * 60) {
       return false;
     }

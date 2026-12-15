@@ -11110,7 +11110,6 @@
                       "type": "string",
                       "enum": [
                         "any",
-                        "gt0",
                         "gte8",
                         "gte40"
                       ]
@@ -11274,7 +11273,6 @@
                     "type": "string",
                     "enum": [
                       "any",
-                      "gt0",
                       "gte8",
                       "gte40"
                     ]
@@ -11413,7 +11411,6 @@
                     "type": "string",
                     "enum": [
                       "any",
-                      "gt0",
                       "gte8",
                       "gte40"
                     ]
@@ -11576,7 +11573,6 @@
                     "type": "string",
                     "enum": [
                       "any",
-                      "gt0",
                       "gte8",
                       "gte40"
                     ]
