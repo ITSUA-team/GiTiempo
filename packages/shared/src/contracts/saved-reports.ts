@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { timeReportGroupByPathSchema } from "./reports.js";
+import { MAX_FILTER_IDS, timeReportGroupByPathSchema } from "./reports.js";
 
 /**
  * Saved report presets: a named snapshot of the reports page view, shared
@@ -77,32 +77,75 @@ export const storedSavedReportFiltersSchema = z.object({
   hours: savedReportHoursFilterSchema.catch("any"),
 });
 
-// Strict config for create/update transport (see the module comment).
-export const savedReportConfigSchema = z.object({
-  dateRange: savedReportDateRangeSchema,
-  filters: savedReportFiltersSchema.default(() =>
-    savedReportFiltersSchema.parse({}),
-  ),
-  grouping: timeReportGroupByPathSchema.default(["project"]),
-  memberId: z.uuid().nullable().default(null),
-  projectId: z.uuid().nullable().default(null),
-});
+// Strict config for create/update transport (see the module comment). Strict
+// also means unrecognized keys are rejected: a legacy single-project writer
+// gets a `projectId` validation error instead of silently saving an unscoped
+// preset (the strip used to drop it to a null projectIds).
+export const savedReportConfigSchema = z
+  .object({
+    dateRange: savedReportDateRangeSchema,
+    filters: savedReportFiltersSchema.default(() =>
+      savedReportFiltersSchema.parse({}),
+    ),
+    grouping: timeReportGroupByPathSchema.default(["project"]),
+    memberId: z.uuid().nullable().default(null),
+    projectIds: z.array(z.uuid()).max(MAX_FILTER_IDS).nullable().default(null),
+    organizationIds: z
+      .array(z.uuid())
+      .max(MAX_FILTER_IDS)
+      .nullable()
+      .default(null),
+  })
+  .strict();
 
-// Tolerant config for the persistence-read boundary. Structurally identical to
-// the transport schema above; only the column filters differ — they degrade a
-// retired value instead of rejecting it — so a preset saved against an older
-// contract keeps loading.
-export const storedSavedReportConfigSchema = z.object({
-  dateRange: savedReportDateRangeSchema,
-  filters: storedSavedReportFiltersSchema.default(() =>
-    storedSavedReportFiltersSchema.parse({}),
-  ),
-  grouping: timeReportGroupByPathSchema.default(["project"]),
-  memberId: z.uuid().nullable().default(null),
-  projectId: z.uuid().nullable().default(null),
-});
+// Tolerant config for the persistence-read boundary. Unlike the transport
+// schema above, the column filters degrade a retired value instead of
+// rejecting it, and it accepts a legacy `projectId` field (not part of the
+// strict transport schema) which a `.transform()` migrates to
+// `projectIds: [projectId]` on read — a preset saved against an older contract
+// keeps loading.
+export const storedSavedReportConfigSchema = z
+  .object({
+    dateRange: savedReportDateRangeSchema,
+    filters: storedSavedReportFiltersSchema.default(() =>
+      storedSavedReportFiltersSchema.parse({}),
+    ),
+    grouping: timeReportGroupByPathSchema.default(["project"]),
+    memberId: z.uuid().nullable().default(null),
+    projectIds: z.array(z.uuid()).max(MAX_FILTER_IDS).nullable().default(null),
+    organizationIds: z
+      .array(z.uuid())
+      .max(MAX_FILTER_IDS)
+      .nullable()
+      .default(null),
+    projectId: z.uuid().nullable().optional(),
+  })
+  .transform((data) => {
+    const { projectId: legacy, projectIds, ...rest } = data;
+    if (projectIds !== null && projectIds !== undefined) {
+      return { ...rest, projectIds };
+    }
+    if (legacy !== null && legacy !== undefined) {
+      return { ...rest, projectIds: [legacy] };
+    }
+    return { ...rest, projectIds: null };
+  });
 
 export const savedReportNameSchema = z.string().trim().min(1).max(120);
+
+// Response shape for a stored config that has already been through the stored
+// schema's read migration: it mirrors the normalized output (every field the
+// normalization fills is present) so the response contract — and therefore the
+// OpenAPI schema — never advertises a legacy `projectId` key the migration
+// consumes and drops.
+export const savedReportConfigResponseSchema = z.object({
+  dateRange: savedReportDateRangeSchema,
+  filters: savedReportFiltersSchema,
+  grouping: timeReportGroupByPathSchema,
+  memberId: z.uuid().nullable(),
+  projectIds: z.array(z.uuid()).max(MAX_FILTER_IDS).nullable(),
+  organizationIds: z.array(z.uuid()).max(MAX_FILTER_IDS).nullable(),
+});
 
 export const savedReportSchema = z.object({
   id: z.uuid(),
@@ -111,7 +154,7 @@ export const savedReportSchema = z.object({
   // repair could not salvage). The preset is still listed — every workspace
   // preset must be returned — but marked unavailable so it reads as "needs
   // repair" instead of silently vanishing. Writes still require a valid config.
-  config: storedSavedReportConfigSchema.nullable(),
+  config: savedReportConfigResponseSchema.nullable(),
   createdBy: z.uuid().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

@@ -23,6 +23,7 @@ export interface ReportPdfDocumentParams {
   totals: ReportRowTotals;
   dateRange: DateRangeValue;
   grouping: ReportGrouping;
+  organizationLabel: string | null;
   projectLabel: string | null;
   memberLabel: string | null;
   workspaceName: string;
@@ -46,6 +47,7 @@ export function buildReportPdfDocument(
       : params.workspaceName;
 
   const filters = [
+    `Organizations: ${params.organizationLabel ?? 'All'}`,
     `Projects: ${params.projectLabel ?? 'All'}`,
     `Members: ${params.memberLabel ?? 'All'}`,
     `Grouping: ${params.grouping

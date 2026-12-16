@@ -51,6 +51,7 @@ function buildParams(
     grouping: ['project', 'member'],
     memberLabel: null,
     now: new Date('2026-06-01T00:00:00.000Z'),
+    organizationLabel: null,
     projectLabel: 'Project Orion',
     rows: [displayRow()],
     totals,
@@ -86,7 +87,20 @@ describe('buildReportPdfDocument', () => {
     expect(doc.period).toContain(' · Acme');
     expect(doc.period).toContain('–');
     expect(doc.filters).toBe(
-      `Projects: Project Orion · Members: All · Grouping: ${grouping}`,
+      `Organizations: All · Projects: Project Orion · Members: All · Grouping: ${grouping}`,
+    );
+  });
+
+  it('lists the organizations scope ahead of projects and members in the filters line', () => {
+    const grouping = (['project', 'member'] satisfies ReportGrouping)
+      .map((dimension) => reportGroupingDimensionLabels[dimension])
+      .join(' › ');
+    const doc = buildReportPdfDocument(
+      buildParams({ organizationLabel: 'Orion Group' }),
+    );
+
+    expect(doc.filters).toBe(
+      `Organizations: Orion Group · Projects: Project Orion · Members: All · Grouping: ${grouping}`,
     );
   });
 
