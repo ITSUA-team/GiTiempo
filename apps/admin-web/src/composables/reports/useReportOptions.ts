@@ -9,6 +9,7 @@ import {
   buildProjectOrganizationMap,
   deriveMemberOptions,
   deriveOrganizationOptions,
+  deriveOrganizationOptionsFromProjects,
   deriveProjectOptions,
   deriveWorkspaceMemberOptions,
 } from '@/lib/report-view-model';
@@ -54,7 +55,12 @@ export function useReportOptions({
     isAdminScope.value ? workspaceMemberOptions.value : projectMemberOptions.value,
   );
   const organizationOptions = computed(() =>
-    deriveOrganizationOptions(organizations.value),
+    // GET /organizations is admin-only, so PM scope options derive from the
+    // organizations their visible projects belong to (same source as the
+    // project↔organization mapping) instead of the never-fetched list.
+    isAdminScope.value
+      ? deriveOrganizationOptions(organizations.value)
+      : deriveOrganizationOptionsFromProjects(projects.value),
   );
 
   return {

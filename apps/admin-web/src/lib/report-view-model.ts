@@ -4,6 +4,7 @@ import {
   type OrganizationsListResponse,
   type ProjectListResponse,
   type ProjectMember,
+  type ProjectResponse,
   type TimeReportRequest,
   type TimeReportResponse,
   type TimeReportRow,
@@ -267,6 +268,27 @@ export function deriveOrganizationOptions(
       })),
     ),
   );
+}
+
+/**
+ * PM scopes cannot reach the admin-only GET /organizations endpoint, so their
+ * organization options derive from the organizations their visible projects
+ * belong to instead. Projects without an organization are skipped and each
+ * organization appears once.
+ */
+export function deriveOrganizationOptionsFromProjects(
+  projects: readonly ProjectResponse[],
+): ReportFilterOption[] {
+  const seen = new Set<string>();
+  const options: ReportFilterOption[] = [];
+  for (const project of projects) {
+    const org = project.organization;
+    if (org && !seen.has(org.id)) {
+      seen.add(org.id);
+      options.push({ label: org.displayName, value: org.id });
+    }
+  }
+  return reportFilterOptionSchema.array().parse(sortByLabel(options));
 }
 
 export function deriveMemberOptions(

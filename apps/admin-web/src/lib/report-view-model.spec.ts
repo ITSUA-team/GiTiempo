@@ -13,6 +13,7 @@ import {
   buildReportTree,
   clampFilterIds,
   createDefaultReportTableFilters,
+  deriveOrganizationOptionsFromProjects,
   deriveProjectOptions,
   filterReportRows,
   filterReportTreeGroups,
@@ -879,6 +880,80 @@ describe('deriveProjectOptions', () => {
       { label: 'Project A', value: projectId },
       { label: 'Project B', value: otherProjectId },
     ]);
+  });
+});
+
+describe('deriveOrganizationOptionsFromProjects', () => {
+  const thirdProjectId = '11111111-1111-4111-8111-111111111113';
+
+  it('derives one option per unique organization', () => {
+    const projects: ProjectListResponse = [
+      makeProject(projectId, 'Project A', {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationId,
+      }),
+      makeProject(otherProjectId, 'Project B', {
+        classification: 'manual',
+        displayName: 'Other Group',
+        id: otherOrganizationId,
+      }),
+      makeProject(thirdProjectId, 'Project C', {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationId,
+      }),
+    ];
+
+    expect(deriveOrganizationOptionsFromProjects(projects)).toEqual([
+      { label: 'Orion Group', value: organizationId },
+      { label: 'Other Group', value: otherOrganizationId },
+    ]);
+  });
+
+  it('sorts options by label regardless of project order', () => {
+    const projects: ProjectListResponse = [
+      makeProject(projectId, 'Project A', {
+        classification: 'manual',
+        displayName: 'Zeta Group',
+        id: otherOrganizationId,
+      }),
+      makeProject(otherProjectId, 'Project B', {
+        classification: 'manual',
+        displayName: 'Alpha Group',
+        id: organizationId,
+      }),
+    ];
+
+    expect(deriveOrganizationOptionsFromProjects(projects)).toEqual([
+      { label: 'Alpha Group', value: organizationId },
+      { label: 'Zeta Group', value: otherOrganizationId },
+    ]);
+  });
+
+  it('skips projects without an organization', () => {
+    const projects: ProjectListResponse = [
+      makeProject(projectId, 'Unassigned A'),
+      { ...makeProject(otherProjectId, 'Unassigned B'), organization: undefined },
+      makeProject(thirdProjectId, 'Project C', {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationId,
+      }),
+    ];
+
+    expect(deriveOrganizationOptionsFromProjects(projects)).toEqual([
+      { label: 'Orion Group', value: organizationId },
+    ]);
+  });
+
+  it('returns an empty list without org-bearing projects', () => {
+    expect(deriveOrganizationOptionsFromProjects([])).toEqual([]);
+    expect(
+      deriveOrganizationOptionsFromProjects([
+        makeProject(projectId, 'Project A'),
+      ]),
+    ).toEqual([]);
   });
 });
 

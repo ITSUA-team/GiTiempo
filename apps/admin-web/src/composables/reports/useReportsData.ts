@@ -97,9 +97,6 @@ export function useReportsData({
     projects: computed(() => projectsQuery.data.value ?? []),
     selectedOrganizationIds,
   });
-  const membersLoaded = computed(
-    () => !isAdminScope.value || membersQuery.data.value !== undefined,
-  );
   // Saved-report availability checks distinguish "not yet loaded" (undefined)
   // from "loaded but empty" so a preset click before the options resolve does
   // not falsely report identities as unavailable.
@@ -107,6 +104,16 @@ export function useReportsData({
     () => organizationsQuery.data.value !== undefined,
   );
   const projectsLoaded = computed(() => projectsQuery.data.value !== undefined);
+  // Member options ride different waves per scope: admins read the workspace
+  // member list, PMs derive theirs from the visible projects. The member
+  // readiness flag therefore gates on the wave that actually carries them,
+  // so preset member checks wait for the members themselves — not for an
+  // unrelated list that happens to resolve first.
+  const membersLoaded = computed(() =>
+    isAdminScope.value
+      ? membersQuery.data.value !== undefined
+      : projectsLoaded.value,
+  );
   const rowsData = useReportRowsData({
     appliedFilters: filters.appliedFilters,
     enabled,
@@ -203,6 +210,7 @@ export function useReportsData({
     loadError: rowsData.loadError,
     loading: rowsData.loading,
     memberOptions: reportOptions.memberOptions,
+    membersLoaded,
     organizationOptions: reportOptions.organizationOptions,
     organizationsLoaded,
     projectOptions: reportOptions.projectOptions,

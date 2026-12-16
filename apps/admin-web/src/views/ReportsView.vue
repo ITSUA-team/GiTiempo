@@ -63,6 +63,7 @@ const {
   loadError,
   loading,
   memberOptions,
+  membersLoaded,
   organizationOptions,
   organizationsLoaded,
   projectOptions,
@@ -110,10 +111,11 @@ const pendingIdentityCheck = shallowRef<{
 } | null>(null);
 
 // The organization availability each viewer can reconcile against: admins use
-// the loaded workspace-wide list; PMs never load the admin-only organization
-// list, so they reconcile against the organizations their visible projects
-// belong to. null means the list is not known yet and the check is skipped —
-// the server scopes the user's report rows regardless.
+// the loaded workspace-wide list; PMs reconcile against `organizationOptions`
+// — PM scopes never load the admin-only organization list, so those options
+// derive from the organizations their visible projects belong to instead.
+// null means the list is not known yet and the check is skipped — the server
+// scopes the user's report rows regardless.
 function resolveAvailableOrganizationIds(): readonly string[] | null {
   if (isAdminScope.value) {
     return organizationsLoaded.value
@@ -125,25 +127,19 @@ function resolveAvailableOrganizationIds(): readonly string[] | null {
     return null;
   }
 
-  // Loaded and authoritative even when empty: a PM with no visible projects
-  // can reach no organizations, so the check resolves instead of skipping.
-  const organizationIds = new Set<string>();
-  for (const mappedOrganizationId of projectOrganizationById.value.values()) {
-    if (mappedOrganizationId !== null) organizationIds.add(mappedOrganizationId);
-  }
-  return [...organizationIds];
+  // The PM options derive from the loaded projects, so the list is
+  // authoritative even when empty: a PM with no visible projects can reach no
+  // organizations, so the check resolves instead of skipping.
+  return organizationOptions.value.map((option) => option.value);
 }
 
-// The member availability each viewer can reconcile against: admins use the
-// loaded workspace member list; PMs never load the admin-only member list, so
-// their options derive from the visible projects and the project wave gates
-// the check too. null means the list is not known yet and the check is
-// skipped — the server scopes the user's report rows regardless.
+// The member availability each viewer can reconcile against: `membersLoaded`
+// tracks the wave that actually carries the member options — the workspace
+// member list for admins, the visible projects for PMs. null means the list
+// is not known yet and the check is skipped — the server scopes the user's
+// report rows regardless.
 function resolveAvailableMemberIds(): readonly string[] | null {
-  const membersLoaded = isAdminScope.value
-    ? organizationsLoaded.value
-    : projectsLoaded.value;
-  return membersLoaded
+  return membersLoaded.value
     ? memberOptions.value.map((option) => option.value)
     : null;
 }
@@ -368,7 +364,9 @@ const selectedOrganizationLabel = computed(() => {
     return null;
   }
 
-  // PM scopes never load organization options, leaving no labels to join.
+  // PM organization options derive from visible projects (they never load the
+  // admin-only list), so only organizations outside the viewer's project
+  // scope are missing from the joined label.
   return (
     organizationOptions.value
       .filter((option) => selectedIds.includes(option.value))

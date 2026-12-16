@@ -96,15 +96,25 @@ export const adminDashboardKeys = {
 export const reportsKeys = {
   all: (scope?: AdminServerStateScope) =>
     ['admin-web', normalizeScope(scope), 'reports'] as const,
-  visibility: (scope: AdminServerStateScope, allowedProjectIds: readonly string[] = []) =>
-    [...reportsKeys.all(scope), 'visibility', [...allowedProjectIds].sort()] as const,
+  visibility: (
+    scope: AdminServerStateScope,
+    allowedProjectIds: readonly string[] = [],
+    organizationIds: readonly string[] = [],
+  ) =>
+    [
+      ...reportsKeys.all(scope),
+      'visibility',
+      [...allowedProjectIds].sort(),
+      [...organizationIds].sort(),
+    ] as const,
   time: (
     scope: AdminServerStateScope,
     query?: Partial<TimeReportRequest>,
     allowedProjectIds: readonly string[] = [],
+    organizationIds: readonly string[] = [],
   ) =>
     [
-      ...reportsKeys.visibility(scope, allowedProjectIds),
+      ...reportsKeys.visibility(scope, allowedProjectIds, organizationIds),
       'time',
       normalizeTimeReportQuery(query),
     ] as const,

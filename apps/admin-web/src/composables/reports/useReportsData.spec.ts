@@ -1016,7 +1016,56 @@ describe('useReportsData', () => {
     ]);
   });
 
-  it('skips the admin-only organization fetch for a PM scope even when the client is wired', async () => {
+  it('exposes membersLoaded and gates admin readiness on the member query', async () => {
+    const enabled = ref(true);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const { reports } = mountReports({
+      enabled,
+      membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects },
+      reportsClient: createReportsClientMocks(),
+      scope: createScope(),
+    });
+
+    // The member list has not resolved yet, so preset member checks cannot
+    // run: availability is pending rather than an empty loaded list.
+    expect(reports.membersLoaded.value).toBe(false);
+    await flushPromises();
+
+    expect(reports.membersLoaded.value).toBe(true);
+  });
+
+  it('gates PM membersLoaded on the projects wave because member options derive from projects', async () => {
+    const enabled = ref(true);
+    let resolveProjects!: (projects: ProjectListResponse) => void;
+    const pendingProjects = vi.fn().mockReturnValue(
+      new Promise<ProjectListResponse>((resolve) => {
+        resolveProjects = resolve;
+      }),
+    );
+    const { reports } = mountReports({
+      enabled,
+      membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects: pendingProjects },
+      reportsClient: createReportsClientMocks(),
+      scope: createScope('pm'),
+    });
+
+    // PM members come from the visible projects, so readiness must not flip
+    // while the project wave is still pending.
+    expect(reports.projectsLoaded.value).toBe(false);
+    expect(reports.membersLoaded.value).toBe(false);
+
+    resolveProjects(projects);
+    await flushPromises();
+
+    expect(reports.projectsLoaded.value).toBe(true);
+    expect(reports.membersLoaded.value).toBe(true);
+  });
+
+  it('skips the admin-only organization fetch for a PM scope and derives options from visible projects', async () => {
     const enabled = ref(true);
     const listProjects = vi.fn().mockResolvedValue(projects);
     const organizationsClient = createOrganizationsClientMocks(organizations);
@@ -1033,7 +1082,11 @@ describe('useReportsData', () => {
     await flushPromises();
 
     expect(organizationsClient.listOrganizations).not.toHaveBeenCalled();
-    expect(reports.organizationOptions.value).toEqual([]);
+    // PM organization options derive from the visible projects: Orion carries
+    // the organization, Billing does not, so only Orion Group is offered.
+    expect(reports.organizationOptions.value).toEqual([
+      { label: 'Orion Group', value: organizationOrionId },
+    ]);
     expect(reports.loadError.value).toBeNull();
     expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
     expect(reports.rows.value).toHaveLength(3);
@@ -1662,5 +1715,133 @@ describe('useReportsData', () => {
       expect.any(Error),
       'load-reports',
     );
+  });
+});
+
+describe('useReportsData org-scope retention and startup promotion', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-13T12:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function createScope(role: 'admin' | 'pm' = 'admin') {
+    return shallowRef({
+      role,
+      userId: 'user-1',
+      workspaceId: 'workspace-1',
+    });
+  }
+
+  it('drops retained rows when only the organization scope changes', async () => {
+    const selection = ref<string[] | null>(null);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(organizations),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedOrganizationIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reports.rows.value).toHaveLength(3);
+    reportsClient.getTimeReport.mockClear();
+
+    let resolveChangedScope: ((value: TimeReportResponse) => void) | undefined;
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveChangedScope = resolve;
+        }),
+    );
+
+    // Only the organization selection changes; the project scope is untouched,
+    // so the visibility key must still split to reject the previous-org rows.
+    selection.value = [organizationOrionId];
+    await flushPromises();
+
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.organizationIds,
+    ).toEqual([organizationOrionId]);
+    expect(reports.rows.value).toHaveLength(0);
+    expect(reports.isShowingPreviousRows.value).toBe(false);
+
+    resolveChangedScope!(
+      createReportResponse([
+        createLeafReportRow({
+          billableSeconds: 17,
+          displayName: 'Alex Admin',
+          email: 'alex@example.com',
+          entryCount: 1,
+          project: { id: projectOrionId, name: 'Project Orion' },
+          totalSeconds: 17,
+          userId: alexId,
+        }),
+      ]),
+    );
+    await flushPromises();
+
+    expect(reports.rows.value).toHaveLength(1);
+    expect(reports.summary.value.totalSeconds).toBe(17);
+  });
+
+  it('promotes filter changes made during the startup loading window', async () => {
+    const selection = ref<string[] | null>(null);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    let resolveFirstFetch: ((value: TimeReportResponse) => void) | undefined;
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveFirstFetch = resolve;
+        }),
+    );
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(organizations),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedProjectIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reports.initialLoaded.value).toBe(false);
+
+    // The selection lands while the startup guard is still closed, so the
+    // refresh watcher drops it and nothing refetches yet.
+    selection.value = [projectBillingId];
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+
+    resolveFirstFetch!(
+      createReportResponse(
+        [...reportRowsByProject.values()].flat(),
+      ),
+    );
+    await flushPromises();
+
+    // initialLoaded flips true: the watch re-fires and the latest selection —
+    // not the setup-time null — is promoted into the fetch scope.
+    expect(reports.initialLoaded.value).toBe(true);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    expect(
+      reportsClient.getTimeReport.mock.calls[1]?.[0]?.projectIds,
+    ).toEqual([projectBillingId]);
+    await flushPromises();
+    expect(reports.rows.value).toHaveLength(1);
+    expect(reports.summary.value.totalSeconds).toBe(1800);
   });
 });

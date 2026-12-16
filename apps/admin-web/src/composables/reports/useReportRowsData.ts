@@ -52,8 +52,13 @@ function hasSameReportVisibilityScope(
   previousKey: readonly unknown[],
   nextScope: AdminServerStateScope,
   nextProjectIds: readonly string[],
+  nextOrganizationIds: readonly string[],
 ): boolean {
-  const visibilityKey = reportsKeys.visibility(nextScope, nextProjectIds);
+  const visibilityKey = reportsKeys.visibility(
+    nextScope,
+    nextProjectIds,
+    nextOrganizationIds,
+  );
   return JSON.stringify(previousKey.slice(0, visibilityKey.length)) === JSON.stringify(visibilityKey);
 }
 
@@ -122,12 +127,16 @@ export function useReportRowsData({
     const visibleIdSet = new Set(allVisibleProjectIds.value);
     return selected.filter((id) => visibleIdSet.has(id));
   });
+  const appliedOrganizationIds = computed(
+    () => appliedFilters.value.organizationIds ?? [],
+  );
   const reportRowsKey = computed(() =>
-      reportsKeys.time(
-        scope.value,
-        toTimeReportQuery(appliedFilters.value, 1, reportPageLimit),
-        visibleProjectIds.value,
-      ),
+    reportsKeys.time(
+      scope.value,
+      toTimeReportQuery(appliedFilters.value, 1, reportPageLimit),
+      visibleProjectIds.value,
+      appliedOrganizationIds.value,
+    ),
   );
   const lastStartedFetch = shallowRef<
     { key: string; queryKey: readonly unknown[] } | null
@@ -151,6 +160,7 @@ export function useReportRowsData({
         previousQuery.queryKey,
         scope.value,
         visibleProjectIds.value,
+        appliedOrganizationIds.value,
       )
         ? previousData
         : undefined,
@@ -202,6 +212,7 @@ export function useReportRowsData({
           sourceQueryKey,
           scope.value,
           visibleProjectIds.value,
+          appliedOrganizationIds.value,
         )
       );
     },

@@ -1216,6 +1216,282 @@ describe('ReportsTable', () => {
       wrapper.unmount();
     });
 
+    it('matches accented options through select all with an unaccented search', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Café Pro', value: 'project-2' },
+          { label: 'Über Project', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      // PrimeVue's contains filter strips accents, so an unaccented query
+      // keeps the accented options visible; the bulk toggle must agree.
+      await projectFilter.vm.$emit('filter', { value: 'cafe' });
+      await nextTick();
+
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-2']);
+      expect(projectFilter.props('selectAll')).toBe(true);
+
+      await projectFilter.vm.$emit('filter', { value: 'uber' });
+      await nextTick();
+
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-2', 'project-3']);
+    });
+
+    it('matches non-decomposable accented options through select all with an unaccented search', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Billing API', value: 'project-1' },
+          { label: 'Cœur Project', value: 'project-2' },
+          { label: 'Ørion Org', value: 'project-3' },
+          { label: 'Æon Group', value: 'project-4' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      // NFD cannot decompose œ, ø or æ; PrimeVue's filter maps them through
+      // its lookup table, so an unaccented query must still reach those
+      // labels and the mirrored bulk toggle must agree.
+      await projectFilter.vm.$emit('filter', { value: 'coeur' });
+      await nextTick();
+
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-2']);
+      expect(projectFilter.props('selectAll')).toBe(true);
+
+      await projectFilter.vm.$emit('filter', { value: 'orion' });
+      await nextTick();
+
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-2', 'project-3']);
+
+      await projectFilter.vm.$emit('filter', { value: 'aeon' });
+      await nextTick();
+
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual([
+        'project-2',
+        'project-3',
+        'project-4',
+      ]);
+    });
+
+    it('clears the select-all search on hide so the next bulk toggle covers every option', async () => {
+      const filters = createDefaultReportTableFilters();
+      filters.projectIds = ['project-2'];
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Café Pro', value: 'project-2' },
+          { label: 'Billing API', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      // PrimeVue keeps its internal filter across hide/reopen unless
+      // reset-filter-on-hide clears it alongside the mirrored query.
+      expect(projectFilter.props('resetFilterOnHide')).toBe(true);
+
+      await projectFilter.vm.$emit('filter', { value: 'billing' });
+      await nextTick();
+
+      // With 'billing' active the bulk toggle only reaches the visible match.
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-2', 'project-3']);
+
+      await projectFilter.vm.$emit('hide');
+      await nextTick();
+
+      // The hide reset dropped the search, so unchecking now clears the whole
+      // selection instead of only the previously visible options; a cleared
+      // selection reads as null, the shared no-filter state.
+      await projectFilter.vm.$emit('selectall-change', { checked: false });
+      await nextTick();
+
+      expect(filters.projectIds).toBeNull();
+    });
+
+    it('keeps hidden selections when ctrl/meta+A selects all during an active search', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+          { label: 'Cascade Suite', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.vm.$emit('update:modelValue', [
+        'project-1',
+        'project-2',
+      ]);
+      await nextTick();
+
+      await projectFilter.vm.$emit('filter', { value: 'cascade' });
+      await nextTick();
+
+      // PrimeVue's own Meta+A would replace the model with only the visible
+      // options; the capture-phase handler must route through select all so
+      // the hidden selections survive.
+      await projectFilter.trigger('keydown', { code: 'KeyA', metaKey: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual([
+        'project-1',
+        'project-2',
+        'project-3',
+      ]);
+    });
+
+    it('keeps hidden options when ctrl/meta+A unchecks all during an active search', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+          { label: 'Cascade Suite', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.vm.$emit('update:modelValue', [
+        'project-1',
+        'project-2',
+        'project-3',
+      ]);
+      await nextTick();
+
+      await projectFilter.vm.$emit('filter', { value: 'billing' });
+      await nextTick();
+
+      expect(projectFilter.props('selectAll')).toBe(true);
+
+      // Ctrl+A over the narrowed list must uncheck only the searched option
+      // and keep the ones the search hides.
+      await projectFilter.trigger('keydown', { code: 'KeyA', ctrlKey: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-1', 'project-3']);
+    });
+
+    it('ignores keydowns that are not the meta/ctrl+A bulk shortcut', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+          { label: 'Cascade Suite', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.vm.$emit('update:modelValue', ['project-1']);
+      await nextTick();
+
+      // Only KeyA combined with the modifier routes through the bulk toggle;
+      // anything else must leave the selection untouched.
+      await projectFilter.trigger('keydown', { code: 'KeyA' });
+      await projectFilter.trigger('keydown', { code: 'KeyB', metaKey: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-1']);
+    });
+
+    it('does not retoggle the selection while the bulk shortcut auto-repeats', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+          { label: 'Cascade Suite', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.trigger('keydown', { code: 'KeyA', metaKey: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual([
+        'project-1',
+        'project-2',
+        'project-3',
+      ]);
+
+      // Holding the shortcut keeps firing repeat keydowns; each one must be a
+      // no-op instead of toggling the freshly selected options back off, and
+      // it must stay swallowed rather than falling through to PrimeVue's
+      // native replace-with-visible-options handler.
+      await projectFilter.trigger('keydown', {
+        code: 'KeyA',
+        metaKey: true,
+        repeat: true,
+      });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual([
+        'project-1',
+        'project-2',
+        'project-3',
+      ]);
+    });
+
+    it('selects all options with ctrl/meta+A without a search and toggles back to none', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+          { label: 'Cascade Suite', value: 'project-3' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.trigger('keydown', { code: 'KeyA', metaKey: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual([
+        'project-1',
+        'project-2',
+        'project-3',
+      ]);
+      expect(projectFilter.props('selectAll')).toBe(true);
+
+      // The bulk shortcut always toggles, so a repeat over a complete
+      // selection clears it back to null, the shared no-filter state.
+      await projectFilter.trigger('keydown', { code: 'KeyA', ctrlKey: true });
+      await nextTick();
+
+      expect(filters.projectIds).toBeNull();
+      expect(projectFilter.props('selectAll')).toBe(false);
+    });
+
     it('clamps multi-select selections to MAX_FILTER_IDS ids', async () => {
       const filters = createDefaultReportTableFilters();
       const wrapper = mountTable({ filters });

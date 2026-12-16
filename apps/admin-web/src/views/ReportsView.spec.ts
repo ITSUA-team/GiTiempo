@@ -4,7 +4,11 @@ import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
 import Menu from 'primevue/menu';
 import Select from 'primevue/select';
-import { storedSavedReportConfigSchema } from '@gitiempo/shared';
+import {
+  storedSavedReportConfigSchema,
+  type ProjectResponse,
+  type TimeReportResponse,
+} from '@gitiempo/shared';
 import { StatCard } from '@gitiempo/web-shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
@@ -176,6 +180,7 @@ function createReportState({
     loadError: ref(loadError),
     loading: ref(loading),
     memberOptions: computed(() => [{ label: 'Alex Admin', value: 'member-1' }]),
+    membersLoaded: ref(true),
     organizationOptions: computed<Array<{ label: string; value: string }>>(
       () => [],
     ),
@@ -201,6 +206,53 @@ function createReportState({
 function lastDownloadedBlob(): Blob {
   const call = reportMocks.downloadReportExport.mock.calls.at(-1);
   return (call?.[0] as unknown as { blob: Blob }).blob;
+}
+
+function createPmProject(
+  id: string,
+  name: string,
+  organization: ProjectResponse['organization'] = null,
+): ProjectResponse {
+  return {
+    accessScope: 'project',
+    capabilities: { canManageTasks: true },
+    color: null,
+    createdAt: '2026-05-01T10:00:00.000Z',
+    defaultBillableForTasks: true,
+    description: null,
+    id,
+    isActive: true,
+    members: [],
+    name,
+    referenceProvenance: null,
+    source: 'manual',
+    timeRoundingStepMinutes: null,
+    totalSeconds: 3600,
+    trackingMode: 'managed',
+    updatedAt: '2026-05-01T10:00:00.000Z',
+    visibility: 'public',
+    workspaceId: 'workspace-a',
+    organization,
+  };
+}
+
+function createEmptyTimeReportResponse(): TimeReportResponse {
+  return {
+    dateRange: {
+      dateFrom: '2026-05-01T00:00:00.000Z',
+      dateTo: '2026-05-31T00:00:00.000Z',
+    },
+    groupBy: ['project', 'user', 'task'],
+    items: [],
+    meta: { limit: 100, page: 1, total: 0, totalPages: 1 },
+    summary: {
+      billableSeconds: 0,
+      billableShare: null,
+      entryCount: 0,
+      nonBillableSeconds: 0,
+      totalSeconds: 0,
+    },
+  };
 }
 
 async function triggerExport(
@@ -533,6 +585,11 @@ describe('ReportsView', () => {
     const foreignOrganizationId = '22222222-2222-4222-8222-222222222222';
     const orionProjectId = '11111111-1111-4111-8111-111111111111';
     const state = createReportState();
+    // PM organization options derive from the visible projects, mirroring the
+    // real composition.
+    state.organizationOptions = computed(() => [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ]);
     state.allProjectOptions = computed(() => [
       { label: 'Orion project', value: orionProjectId },
     ]);
@@ -583,9 +640,11 @@ describe('ReportsView', () => {
       { label: 'Orion project', value: orionProjectId },
     ]);
     state.projectOrganizationById = computed(() =>
-      // Orion project is unassigned, so PM can reach no organizations at all.
+      // Orion project is unassigned, so PM can reach no organizations at all:
+      // the derived organization options list stays empty.
       new Map([[orionProjectId, null]]),
     );
+    state.organizationOptions = computed(() => []);
     reportMocks.state = state;
     const config = storedSavedReportConfigSchema.parse({
       dateRange: {
@@ -620,6 +679,48 @@ describe('ReportsView', () => {
     wrapper.unmount();
   });
 
+  it('derives PM organization options from the visible projects without the admin-only list', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const unassignedProjectId = '11111111-1111-4111-8111-111111111112';
+    reportMocks.useRealReportsData = true;
+    const organizationsRead = vi
+      .spyOn(adminOrganizationsClient, 'listOrganizations')
+      .mockResolvedValue({ data: [] });
+    const projectsRead = vi
+      .spyOn(adminProjectsClient, 'listProjects')
+      .mockResolvedValue([
+        createPmProject(orionProjectId, 'Orion project', {
+          classification: 'manual',
+          displayName: 'Orion Group',
+          id: orionOrganizationId,
+        }),
+        createPmProject(unassignedProjectId, 'Unassigned project'),
+      ]);
+    const membersRead = vi
+      .spyOn(adminMembersClient, 'listMembers')
+      .mockResolvedValue([]);
+    const rowsRead = vi
+      .spyOn(adminReportsClient, 'getTimeReport')
+      .mockResolvedValue(createEmptyTimeReportResponse());
+    const wrapper = mountReportsView(pmReportToken('workspace-a'));
+    await flushPromises();
+
+    // GET /organizations is admin-only and never fetched here; the org filter
+    // options still exist, derived from the organizations of the PM-visible
+    // projects, so the table renders the filter and saved presets gain labels.
+    expect(organizationsRead).not.toHaveBeenCalled();
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('organizationOptions'),
+    ).toEqual([{ label: 'Orion Group', value: orionOrganizationId }]);
+    wrapper.unmount();
+
+    projectsRead.mockRestore();
+    membersRead.mockRestore();
+    organizationsRead.mockRestore();
+    rowsRead.mockRestore();
+  });
+
   it('defers the PM organization check while visible projects are still loading', async () => {
     const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
     const orionProjectId = '11111111-1111-4111-8111-111111111111';
@@ -644,6 +745,15 @@ describe('ReportsView', () => {
             project.organizationId,
           ]),
         ),
+    );
+    // PM organization options derive from the visible projects, mirroring the
+    // real composition.
+    state.organizationOptions = computed(() =>
+      visibleProjects.value.flatMap((project) =>
+        project.organizationId
+          ? [{ label: 'Orion Group', value: project.organizationId }]
+          : [],
+      ),
     );
     reportMocks.state = state;
     const config = storedSavedReportConfigSchema.parse({
@@ -814,6 +924,15 @@ describe('ReportsView', () => {
             project.organizationId,
           ]),
         ),
+    );
+    // PM organization options derive from the visible projects, mirroring the
+    // real composition.
+    state.organizationOptions = computed(() =>
+      visibleProjects.value.flatMap((project) =>
+        project.organizationId
+          ? [{ label: 'Orion Group', value: project.organizationId }]
+          : [],
+      ),
     );
     reportMocks.state = state;
     const config = storedSavedReportConfigSchema.parse({
@@ -1037,16 +1156,19 @@ describe('ReportsView', () => {
     wrapper.unmount();
   });
 
-  it('keeps a preset member applied while member options are still loading', async () => {
+  it('does not drop a preset member when organizations resolve before the member list', async () => {
     const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
     const availableMemberId = '33333333-3333-4333-8333-333333333331';
     const state = createReportState();
-    state.organizationsLoaded = ref(false);
-    const visibleOrganizations = ref<{ label: string; value: string }[]>([]);
-    state.organizationOptions = computed(() => visibleOrganizations.value);
-    state.memberOptions = computed(() => [
-      { label: 'Alex Admin', value: availableMemberId },
+    // Organizations are already authoritative; only the member wave is still
+    // pending.
+    state.membersLoaded = ref(false);
+    state.organizationOptions = computed(() => [
+      { label: 'Orion Group', value: orionOrganizationId },
     ]);
+    // Simulates the query-backed member options resolving with their wave.
+    const visibleMemberOptions = ref<{ label: string; value: string }[]>([]);
+    state.memberOptions = computed(() => visibleMemberOptions.value);
     reportMocks.state = state;
     const config = storedSavedReportConfigSchema.parse({
       dateRange: {
@@ -1068,8 +1190,9 @@ describe('ReportsView', () => {
       .vm.$emit('select', 'member');
     await flushPromises();
 
-    // Member options are still pending: the identity survives untouched and
-    // no false fallback is reported.
+    // Member readiness is the member wave, not the organization wave: the
+    // check defers instead of running against an empty list, so the preset
+    // member survives untouched and no false fallback is reported.
     expect(
       wrapper.getComponent(ReportsTableStub).props('filters'),
     ).toMatchObject({ memberId: availableMemberId });
@@ -1077,9 +1200,9 @@ describe('ReportsView', () => {
 
     // Availability resolves with the option wave: the preset member remains
     // selected without a fallback.
-    state.organizationsLoaded.value = true;
-    visibleOrganizations.value = [
-      { label: 'Orion Group', value: orionOrganizationId },
+    state.membersLoaded.value = true;
+    visibleMemberOptions.value = [
+      { label: 'Alex Admin', value: availableMemberId },
     ];
     await flushPromises();
 
@@ -1095,12 +1218,13 @@ describe('ReportsView', () => {
     const unavailableMemberId = '33333333-3333-4333-8333-333333333332';
     const availableMemberId = '33333333-3333-4333-8333-333333333331';
     const state = createReportState();
-    state.organizationsLoaded = ref(false);
-    const visibleOrganizations = ref<{ label: string; value: string }[]>([]);
-    state.organizationOptions = computed(() => visibleOrganizations.value);
-    state.memberOptions = computed(() => [
-      { label: 'Alex Admin', value: availableMemberId },
+    state.membersLoaded = ref(false);
+    state.organizationOptions = computed(() => [
+      { label: 'Orion Group', value: orionOrganizationId },
     ]);
+    // Simulates the query-backed member options resolving with their wave.
+    const visibleMemberOptions = ref<{ label: string; value: string }[]>([]);
+    state.memberOptions = computed(() => visibleMemberOptions.value);
     reportMocks.state = state;
     const config = storedSavedReportConfigSchema.parse({
       dateRange: {
@@ -1122,8 +1246,8 @@ describe('ReportsView', () => {
       .vm.$emit('select', 'member');
     await flushPromises();
 
-    // Member options are still pending: the identity survives untouched and
-    // no false fallback is reported.
+    // The member list is still pending: the identity survives untouched and
+    // no false fallback is reported while the check is owed.
     expect(
       wrapper.getComponent(ReportsTableStub).props('filters'),
     ).toMatchObject({ memberId: unavailableMemberId });
@@ -1131,9 +1255,9 @@ describe('ReportsView', () => {
 
     // The member list arrives without the preset member: the owed check
     // drops it and reports the fallback.
-    state.organizationsLoaded.value = true;
-    visibleOrganizations.value = [
-      { label: 'Orion Group', value: orionOrganizationId },
+    state.membersLoaded.value = true;
+    visibleMemberOptions.value = [
+      { label: 'Alex Admin', value: availableMemberId },
     ];
     await flushPromises();
 

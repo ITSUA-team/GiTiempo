@@ -259,8 +259,9 @@ function handleOrganizationFilterUpdate(
 // user currently sees, so a search edits a selection without wiping the rest
 // of it. The query refs mirror each MultiSelect's internal filter: closing an
 // overlay clears the mirror, and a viewport switch resets both refs so the
-// other branch's fresh overlay starts in step. Each reset lives here instead
-// of relying on the library's resetFilterOnHide default.
+// other branch's fresh overlay starts in step. reset-filter-on-hide keeps the
+// library's internal filter in step, so the reopened panel and the mirror
+// always agree on which options a bulk toggle may touch.
 const projectFilterQuery = ref('');
 const organizationFilterQuery = ref('');
 
@@ -269,20 +270,56 @@ watch(isMobileViewport, () => {
   organizationFilterQuery.value = '';
 });
 
-// Mirrors the MultiSelect default filter (case-insensitive contains over the
-// option label) so bulk toggles act on exactly the option list the user sees.
+// Mirrors the MultiSelect default filter (accent-stripped, case-insensitive
+// contains over the option label) so bulk toggles act on exactly the option
+// list the user sees. PrimeVue's removeAccent builds the same string from a
+// lookup table for characters NFD cannot decompose (Cœur, Ørion, Æon, …), so
+// both halves have to be mirrored for the comparison to ever agree.
+const NON_DECOMPOSABLE_ACCENTS: ReadonlyMap<string, string> = new Map([
+  ['Æ', 'AE'],
+  ['æ', 'ae'],
+  ['Ø', 'O'],
+  ['ø', 'o'],
+  ['Ł', 'L'],
+  ['ł', 'l'],
+  ['Đ', 'D'],
+  ['đ', 'd'],
+  ['Œ', 'OE'],
+  ['œ', 'oe'],
+  ['ß', 'ss'],
+  ['Þ', 'TH'],
+  ['þ', 'th'],
+  ['Ð', 'D'],
+  ['ð', 'd'],
+  ['ı', 'i'],
+  ['Ÿ', 'Y'],
+]);
+
+function normalizeForFilter(value: string): string {
+  let result = '';
+
+  for (const char of value) {
+    result += NON_DECOMPOSABLE_ACCENTS.get(char) ?? char;
+  }
+
+  return result
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 function getMatchingFilterOptionValues(
   options: readonly ReportFilterOption[],
   query: string,
 ): string[] {
-  const normalizedQuery = query.toLowerCase();
+  const normalizedQuery = normalizeForFilter(query);
 
   if (!normalizedQuery) {
     return options.map((option) => option.value);
   }
 
   return options
-    .filter((option) => option.label.toLowerCase().includes(normalizedQuery))
+    .filter((option) => normalizeForFilter(option.label).includes(normalizedQuery))
     .map((option) => option.value);
 }
 
@@ -369,6 +406,57 @@ function handleOrganizationSelectAllChange(event: { checked: boolean }): void {
       filters.value.organizationIds,
       visibleOrganizationFilterValues.value,
     ),
+  );
+}
+
+// PrimeVue handles Meta/Ctrl+A on the hidden trigger input by replacing the
+// model with only the visible options, bypassing selectall-change and dropping
+// selections hidden by an active search. The capture-phase handler intercepts
+// the key before PrimeVue's input handler and routes it through the same
+// controlled select-all toggle the header checkbox uses. The overlay (and its
+// filter input) teleports to body, so Ctrl+A inside the search box still
+// selects the typed text natively.
+function handleFilterBulkKeydown(
+  event: KeyboardEvent,
+  changeHandler: (event: { checked: boolean }) => void,
+  visibleValues: readonly string[],
+  selectedIds: string[] | null,
+): void {
+  if (event.code !== 'KeyA' || !(event.metaKey || event.ctrlKey)) {
+    return;
+  }
+
+  // Auto-repeat only means the shortcut is still held down; a repeat must not
+  // retoggle the selection, and must stay swallowed so it cannot fall through
+  // to PrimeVue's native replace-with-visible handler, which would drop the
+  // selections a search is hiding.
+  event.preventDefault();
+  event.stopPropagation();
+
+  if (event.repeat) {
+    return;
+  }
+
+  changeHandler({
+    checked: !areAllValuesSelected(visibleValues, selectedIds),
+  });
+}
+
+function handleProjectFilterKeydown(event: KeyboardEvent): void {
+  handleFilterBulkKeydown(
+    event,
+    handleProjectSelectAllChange,
+    visibleProjectFilterValues.value,
+    filters.value.projectIds,
+  );
+}
+
+function handleOrganizationFilterKeydown(event: KeyboardEvent): void {
+  handleFilterBulkKeydown(
+    event,
+    handleOrganizationSelectAllChange,
+    visibleOrganizationFilterValues.value,
+    filters.value.organizationIds,
   );
 }
 
@@ -464,10 +552,12 @@ function handleMemberFilterUpdate(
             option-label="label"
             option-value="value"
             placeholder="All organizations"
+            reset-filter-on-hide
             show-clear
             :pt="organizationFilterPt"
             @filter="handleOrganizationFilterChange"
             @hide="handleOrganizationFilterHide"
+            @keydown.capture="handleOrganizationFilterKeydown"
             @selectall-change="handleOrganizationSelectAllChange"
             @update:model-value="handleOrganizationFilterUpdate"
           />
@@ -491,10 +581,12 @@ function handleMemberFilterUpdate(
             option-label="label"
             option-value="value"
             placeholder="All projects"
+            reset-filter-on-hide
             show-clear
             :pt="projectFilterPt"
             @filter="handleProjectFilterChange"
             @hide="handleProjectFilterHide"
+            @keydown.capture="handleProjectFilterKeydown"
             @selectall-change="handleProjectSelectAllChange"
             @update:model-value="handleProjectFilterUpdate"
           />
@@ -798,10 +890,12 @@ function handleMemberFilterUpdate(
                 option-label="label"
                 option-value="value"
                 placeholder="All organizations"
+                reset-filter-on-hide
                 show-clear
                 :pt="organizationFilterPt"
                 @filter="handleOrganizationFilterChange"
                 @hide="handleOrganizationFilterHide"
+                @keydown.capture="handleOrganizationFilterKeydown"
                 @selectall-change="handleOrganizationSelectAllChange"
                 @update:model-value="handleOrganizationFilterUpdate"
               />
@@ -819,10 +913,12 @@ function handleMemberFilterUpdate(
                 option-label="label"
                 option-value="value"
                 placeholder="All projects"
+                reset-filter-on-hide
                 show-clear
                 :pt="projectFilterPt"
                 @filter="handleProjectFilterChange"
                 @hide="handleProjectFilterHide"
+                @keydown.capture="handleProjectFilterKeydown"
                 @selectall-change="handleProjectSelectAllChange"
                 @update:model-value="handleProjectFilterUpdate"
               />

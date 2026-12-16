@@ -44,6 +44,10 @@ export function useReportRefresh({
       () => dateRange.value?.[1]?.getTime() ?? null,
       () => JSON.stringify(selectedOrganizationIds?.() ?? null),
       () => JSON.stringify(selectedProjectIds?.() ?? null),
+      // Closing the startup window re-fires this guard so selections changed
+      // while !initialLoaded are promoted from their latest state, not the
+      // setup-time one that the skipped emissions could not update.
+      () => initialLoaded.value,
     ],
     () => {
       if (!initialLoaded.value) {

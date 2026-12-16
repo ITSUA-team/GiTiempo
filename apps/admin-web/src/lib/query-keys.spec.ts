@@ -82,6 +82,7 @@ describe('admin-web query keys', () => {
       'reports',
       'visibility',
       [],
+      [],
       'time',
       {
         dateFrom: null,
@@ -108,6 +109,39 @@ describe('admin-web query keys', () => {
     expect(reportsKeys.time(scope, query, ['project-b', 'project-a'])).toEqual(
       reportsKeys.time(scope, query, ['project-a', 'project-b']),
     );
+  });
+
+  it('encodes the organization scope in the visibility key', () => {
+    expect(reportsKeys.visibility(scope, ['project-1'], ['org-1'])).toEqual([
+      'admin-web',
+      { role: 'admin', userId: 'user-1', workspaceId: 'workspace-1' },
+      'reports',
+      'visibility',
+      ['project-1'],
+      ['org-1'],
+    ]);
+
+    // An organization-only change must still split the retained-row scope, so
+    // cached rows from one organization scope never survive into another.
+    expect(
+      reportsKeys.visibility(scope, ['project-1'], ['org-1']),
+    ).not.toEqual(reportsKeys.visibility(scope, ['project-1'], ['org-2']));
+    expect(
+      reportsKeys.visibility(scope, ['project-1'], ['org-2', 'org-1']),
+    ).toEqual(reportsKeys.visibility(scope, ['project-1'], ['org-1', 'org-2']));
+  });
+
+  it('passes the organization scope through the time key visibility prefix', () => {
+    const query = { groupBy: ['project'] as 'project'[], page: 1 };
+
+    expect(reportsKeys.time(scope, query, ['project-1'], ['org-1'])).toEqual([
+      ...reportsKeys.visibility(scope, ['project-1'], ['org-1']),
+      'time',
+      normalizeTimeReportQuery(query),
+    ]);
+    expect(
+      reportsKeys.time(scope, query, ['project-1'], ['org-1']),
+    ).not.toEqual(reportsKeys.time(scope, query, ['project-1'], ['org-2']));
   });
 
   it('provides dashboard and settings keys', () => {
