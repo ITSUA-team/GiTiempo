@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import type { TimeReportExportFormat } from '@gitiempo/shared';
 import { StatCard, SurfaceCard } from '@gitiempo/web-shared';
 import { formatPaddedHoursMinutesDuration } from '@gitiempo/web-shared/time';
@@ -17,8 +17,12 @@ import { useSavedReports } from '@/composables/reports/useSavedReports';
 import {
   buildConfigFromState,
   describeSavedReportConfig,
+  reconcileIdentityFilters,
+  type ApplyConfigOptions,
+  type SavedReportFallback,
 } from '@/lib/saved-report-config';
 import { downloadReportExport } from '@/lib/report-download';
+import type { ReportTableFilters } from '@/validation/report-view-model';
 import {
   buildReportTree,
   createDefaultReportTableFilters,
@@ -94,55 +98,60 @@ const savedReportSummary = computed(() =>
   describeSavedReportConfig(currentSavedReportConfig.value),
 );
 
-const savedReports = useSavedReports({
-  currentConfig: currentSavedReportConfig,
-  onApply({ fallbacks, state }) {
-    dateRange.value = state.dateRange;
-    grouping.value = state.grouping;
-    tableFilters.value = state.filters;
+// A preset applied while identity option lists are still pending cannot run
+// their availability checks; this remembers that gap so the watch below can
+// reconcile the applied identities once the lists arrive.
+// `organizationsDeferred` marks an organization check owed on top of the
+// project wave that carries the organization mapping; `memberDeferred` marks
+// one owed on the member option list.
+const pendingIdentityCheck = shallowRef<{
+  memberDeferred: boolean;
+  organizationsDeferred: boolean;
+} | null>(null);
 
-    if (fallbacks.length > 0) {
-      const messages: string[] = [];
+// The organization availability each viewer can reconcile against: admins use
+// the loaded workspace-wide list; PMs never load the admin-only organization
+// list, so they reconcile against the organizations their visible projects
+// belong to. null means the list is not known yet and the check is skipped —
+// the server scopes the user's report rows regardless.
+function resolveAvailableOrganizationIds(): readonly string[] | null {
+  if (isAdminScope.value) {
+    return organizationsLoaded.value
+      ? organizationOptions.value.map((option) => option.value)
+      : null;
+  }
 
-      if (fallbacks.includes('organization')) {
-        messages.push(
-          state.filters.organizationIds === null
-            ? 'This report referenced organizations you can no longer see. Showing all instead.'
-            : 'Some organizations in this report are no longer available and were removed from the filter.',
-        );
-      }
+  if (!projectsLoaded.value) {
+    return null;
+  }
 
-      if (fallbacks.includes('project')) {
-        messages.push(
-          state.filters.projectIds === null
-            ? 'This report referenced projects you can no longer see. Showing all instead.'
-            : 'Some projects in this report are no longer available and were removed from the filter.',
-        );
-      }
+  // Loaded and authoritative even when empty: a PM with no visible projects
+  // can reach no organizations, so the check resolves instead of skipping.
+  const organizationIds = new Set<string>();
+  for (const mappedOrganizationId of projectOrganizationById.value.values()) {
+    if (mappedOrganizationId !== null) organizationIds.add(mappedOrganizationId);
+  }
+  return [...organizationIds];
+}
 
-      if (fallbacks.includes('project-org-mismatch')) {
-        messages.push(
-          'Some projects in this report don\'t belong to the selected organizations and were removed from the filter.',
-        );
-      }
+// The member availability each viewer can reconcile against: admins use the
+// loaded workspace member list; PMs never load the admin-only member list, so
+// their options derive from the visible projects and the project wave gates
+// the check too. null means the list is not known yet and the check is
+// skipped — the server scopes the user's report rows regardless.
+function resolveAvailableMemberIds(): readonly string[] | null {
+  const membersLoaded = isAdminScope.value
+    ? organizationsLoaded.value
+    : projectsLoaded.value;
+  return membersLoaded
+    ? memberOptions.value.map((option) => option.value)
+    : null;
+}
 
-      if (fallbacks.includes('member')) {
-        messages.push(
-          'This report referenced a member you can no longer see. Showing all instead.',
-        );
-      }
-
-      errorToast(messages.join(' '));
-    }
-  },
-  resolveOptions: () => ({
-    availableMemberIds: memberOptions.value.map((option) => option.value),
-    // PMs never load the admin-only organization list: null skips the
-    // availability check and the server scopes their report rows instead.
-    availableOrganizationIds:
-      isAdminScope.value && organizationsLoaded.value
-        ? organizationOptions.value.map((option) => option.value)
-        : null,
+function resolveApplyOptions(): ApplyConfigOptions {
+  return {
+    availableMemberIds: resolveAvailableMemberIds(),
+    availableOrganizationIds: resolveAvailableOrganizationIds(),
     // Availability is the workspace-wide project list: a preset project from
     // another organization is still visible here and is handled by the
     // project↔organization consistency check below.
@@ -155,8 +164,116 @@ const savedReports = useSavedReports({
       projectOrganizationById.value.size > 0
         ? projectOrganizationById.value
         : undefined,
-  }),
+  };
+}
+
+function buildFallbackMessages(
+  fallbacks: readonly SavedReportFallback[],
+  filters: Pick<ReportTableFilters, 'organizationIds' | 'projectIds'>,
+): string {
+  const messages: string[] = [];
+
+  if (fallbacks.includes('organization')) {
+    messages.push(
+      filters.organizationIds === null
+        ? 'This report referenced organizations you can no longer see. Showing all instead.'
+        : 'Some organizations in this report are no longer available and were removed from the filter.',
+    );
+  }
+
+  if (fallbacks.includes('project')) {
+    messages.push(
+      filters.projectIds === null
+        ? 'This report referenced projects you can no longer see. Showing all instead.'
+        : 'Some projects in this report are no longer available and were removed from the filter.',
+    );
+  }
+
+  if (fallbacks.includes('project-org-mismatch')) {
+    messages.push(
+      'Some projects in this report don\'t belong to the selected organizations and were removed from the filter.',
+    );
+  }
+
+  if (fallbacks.includes('member')) {
+    messages.push(
+      'This report referenced a member you can no longer see. Showing all instead.',
+    );
+  }
+
+  return messages.join(' ');
+}
+
+const savedReports = useSavedReports({
+  currentConfig: currentSavedReportConfig,
+  onApply({ fallbacks, state }) {
+    dateRange.value = state.dateRange;
+    grouping.value = state.grouping;
+    tableFilters.value = state.filters;
+
+    if (fallbacks.length > 0) {
+      errorToast(buildFallbackMessages(fallbacks, state.filters));
+    }
+
+    // Identity checks that could not run this visit — option lists still
+    // pending — are owed to the applied preset: the watch below re-runs them
+    // once the lists arrive. Presets without identity filters owe nothing.
+    const options = resolveApplyOptions();
+    const hasIdentityFilters =
+      state.filters.memberId !== null ||
+      state.filters.organizationIds !== null ||
+      state.filters.projectIds !== null;
+    pendingIdentityCheck.value =
+      hasIdentityFilters &&
+      (options.availableMemberIds === null ||
+        options.availableProjectIds === null ||
+        options.availableOrganizationIds === null ||
+        options.projectOrganizationById === undefined)
+        ? {
+            memberDeferred: options.availableMemberIds === null,
+            organizationsDeferred: options.availableOrganizationIds === null,
+          }
+        : null;
+  },
+  resolveOptions: resolveApplyOptions,
 });
+
+// Reconciliation for presets applied before identity option lists finished
+// loading: unavailable identities drop with a fallback toast once the lists
+// arrive. One-shot — a preset applied with every list already authoritative
+// owes nothing and skips this entirely.
+watch(
+  () => {
+    const owed = pendingIdentityCheck.value;
+    if (owed === null) return false;
+
+    const options = resolveApplyOptions();
+    return (
+      options.availableProjectIds !== null &&
+      (!owed.organizationsDeferred ||
+        options.availableOrganizationIds !== null) &&
+      (!owed.memberDeferred || options.availableMemberIds !== null)
+    );
+  },
+  (resolved) => {
+    if (!resolved) return;
+    pendingIdentityCheck.value = null;
+
+    const { fallbacks, memberId, organizationIds, projectIds } =
+      reconcileIdentityFilters(tableFilters.value, resolveApplyOptions());
+    if (fallbacks.length === 0) return;
+
+    tableFilters.value = {
+      ...tableFilters.value,
+      memberId,
+      organizationIds,
+      projectIds,
+    };
+    errorToast(
+      buildFallbackMessages(fallbacks, { organizationIds, projectIds }),
+    );
+  },
+);
 
 const presetVisit = ref(0);
 watch(
@@ -169,6 +286,7 @@ watch(
   () => {
     presetVisit.value += 1;
     savedReports.reset();
+    pendingIdentityCheck.value = null;
     tableFilters.value.organizationIds = null;
     tableFilters.value.projectIds = null;
     tableFilters.value.memberId = null;
@@ -187,6 +305,7 @@ onScopeDispose(savedReports.reset);
  */
 function startNewReport(): void {
   savedReports.clearActive();
+  pendingIdentityCheck.value = null;
   grouping.value = [...defaultReportGrouping];
   tableFilters.value = createDefaultReportTableFilters();
 }

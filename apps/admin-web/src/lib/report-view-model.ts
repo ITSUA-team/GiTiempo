@@ -1,4 +1,5 @@
 import {
+  MAX_FILTER_IDS,
   timeReportRequestSchema,
   type OrganizationsListResponse,
   type ProjectListResponse,
@@ -315,12 +316,29 @@ function toReportDateQuery(
   return query;
 }
 
+// Single cap shared by every report id filter (component selection and request
+// query): the report contract rejects filters over MAX_FILTER_IDS ids, so
+// truncate to the cap the API honors, keeping the first ids for a
+// deterministic result. Empty, undefined, and fully cleared selections read as
+// null — the "no filter" state both layers share.
+export function clampFilterIds(
+  ids: string[] | null | undefined,
+): string[] | null {
+  const clamped = ids?.slice(0, MAX_FILTER_IDS);
+
+  return clamped?.length ? clamped : null;
+}
+
 export function toTimeReportQuery(
   filters: ReportSetupFilters,
   page: number,
   limit: number,
 ): TimeReportRequest {
-  const parsedFilters = reportSetupFiltersSchema.parse(filters);
+  const parsedFilters = reportSetupFiltersSchema.parse({
+    ...filters,
+    organizationIds: clampFilterIds(filters.organizationIds),
+    projectIds: clampFilterIds(filters.projectIds),
+  });
 
   return timeReportRequestSchema.parse({
     ...toReportDateQuery(parsedFilters.dateRange),

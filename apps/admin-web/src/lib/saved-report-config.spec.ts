@@ -6,6 +6,7 @@ import {
   createDefaultSavedReportState,
   describeSavedReportConfig,
   isSameSavedReportConfig,
+  reconcileIdentityFilters,
   toApiGrouping,
   toUiGrouping,
   type SavedReportState,
@@ -317,6 +318,131 @@ describe('applyConfigToState', () => {
       organizationIds: null,
       projectIds: null,
     });
+  });
+});
+
+describe('reconcileIdentityFilters', () => {
+  function filtersWith(overrides: Partial<SavedReportState['filters']>) {
+    return { ...createDefaultSavedReportState(NOW).filters, ...overrides };
+  }
+
+  it('leaves null identity filters untouched', () => {
+    const result = reconcileIdentityFilters(filtersWith({}), {
+      availableOrganizationIds: [ORGANIZATION_ID],
+      availableProjectIds: [PROJECT_ID],
+    });
+
+    expect(result.fallbacks).toEqual([]);
+    expect(result.organizationIds).toBeNull();
+    expect(result.projectIds).toBeNull();
+  });
+
+  it('keeps identity selections that remain available and consistent', () => {
+    const result = reconcileIdentityFilters(
+      filtersWith({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID, OTHER_ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+        projectOrganizationById: new Map([
+          [PROJECT_ID, ORGANIZATION_ID],
+          [OTHER_PROJECT_ID, ORGANIZATION_ID],
+        ]),
+      },
+    );
+
+    expect(result.fallbacks).toEqual([]);
+    expect(result.organizationIds).toEqual([ORGANIZATION_ID]);
+    expect(result.projectIds).toEqual([PROJECT_ID, OTHER_PROJECT_ID]);
+  });
+
+  it('drops identities that are no longer available once the lists resolve', () => {
+    const result = reconcileIdentityFilters(
+      filtersWith({
+        organizationIds: [ORGANIZATION_ID, OTHER_ORGANIZATION_ID],
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID],
+        projectOrganizationById: new Map([[PROJECT_ID, ORGANIZATION_ID]]),
+      },
+    );
+
+    expect(result.fallbacks).toEqual(['organization', 'project']);
+    expect(result.organizationIds).toEqual([ORGANIZATION_ID]);
+    expect(result.projectIds).toEqual([PROJECT_ID]);
+  });
+
+  it('keeps the member when the resolved member list still contains them', () => {
+    const result = reconcileIdentityFilters(
+      filtersWith({ memberId: MEMBER_ID }),
+      {
+        availableMemberIds: [MEMBER_ID],
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID],
+      },
+    );
+
+    expect(result.fallbacks).toEqual([]);
+    expect(result.memberId).toBe(MEMBER_ID);
+  });
+
+  it('drops the member that is no longer available once the list resolves', () => {
+    const result = reconcileIdentityFilters(
+      filtersWith({ memberId: MEMBER_ID }),
+      {
+        availableMemberIds: [],
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID],
+      },
+    );
+
+    expect(result.fallbacks).toEqual(['member']);
+    expect(result.memberId).toBeNull();
+  });
+
+  it('drops projects outside the surviving organizations once the map resolves', () => {
+    const result = reconcileIdentityFilters(
+      filtersWith({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [ORGANIZATION_ID],
+        availableProjectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+        projectOrganizationById: new Map([
+          [PROJECT_ID, ORGANIZATION_ID],
+          [OTHER_PROJECT_ID, OTHER_ORGANIZATION_ID],
+        ]),
+      },
+    );
+
+    expect(result.fallbacks).toEqual(['project-org-mismatch']);
+    expect(result.projectIds).toEqual([PROJECT_ID]);
+  });
+
+  it('skips the cross-check when availability drop clears the organizations', () => {
+    const result = reconcileIdentityFilters(
+      filtersWith({
+        organizationIds: [ORGANIZATION_ID],
+        projectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+      }),
+      {
+        availableOrganizationIds: [],
+        availableProjectIds: [PROJECT_ID, OTHER_PROJECT_ID],
+        projectOrganizationById: new Map([
+          [PROJECT_ID, ORGANIZATION_ID],
+          [OTHER_PROJECT_ID, OTHER_ORGANIZATION_ID],
+        ]),
+      },
+    );
+
+    expect(result.fallbacks).toEqual(['organization']);
+    expect(result.organizationIds).toBeNull();
+    expect(result.projectIds).toEqual([PROJECT_ID, OTHER_PROJECT_ID]);
   });
 });
 

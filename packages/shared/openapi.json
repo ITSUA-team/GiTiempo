@@ -11079,13 +11079,6 @@
                   ]
                 },
                 "filters": {
-                  "default": {
-                    "activity": "any",
-                    "billable": "any",
-                    "billableShare": "any",
-                    "global": "",
-                    "hours": "any"
-                  },
                   "type": "object",
                   "properties": {
                     "activity": {
@@ -11131,19 +11124,9 @@
                         "gte40"
                       ]
                     }
-                  },
-                  "required": [
-                    "activity",
-                    "billable",
-                    "billableShare",
-                    "global",
-                    "hours"
-                  ]
+                  }
                 },
                 "grouping": {
-                  "default": [
-                    "project"
-                  ],
                   "minItems": 1,
                   "maxItems": 4,
                   "type": "array",
@@ -11161,7 +11144,6 @@
                   "type": "string",
                   "format": "uuid",
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-                  "default": null,
                   "nullable": true
                 },
                 "projectIds": {
@@ -11172,7 +11154,6 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
-                  "default": null,
                   "nullable": true
                 },
                 "organizationIds": {
@@ -11183,18 +11164,16 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
-                  "default": null,
-                  "nullable": true
-                },
-                "projectId": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
                   "nullable": true
                 }
               },
               "required": [
-                "dateRange"
+                "dateRange",
+                "filters",
+                "grouping",
+                "memberId",
+                "projectIds",
+                "organizationIds"
               ],
               "nullable": true
             },
@@ -11366,7 +11345,8 @@
             },
             "required": [
               "dateRange"
-            ]
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -11416,13 +11396,6 @@
                 ]
               },
               "filters": {
-                "default": {
-                  "activity": "any",
-                  "billable": "any",
-                  "billableShare": "any",
-                  "global": "",
-                  "hours": "any"
-                },
                 "type": "object",
                 "properties": {
                   "activity": {
@@ -11468,19 +11441,9 @@
                       "gte40"
                     ]
                   }
-                },
-                "required": [
-                  "activity",
-                  "billable",
-                  "billableShare",
-                  "global",
-                  "hours"
-                ]
+                }
               },
               "grouping": {
-                "default": [
-                  "project"
-                ],
                 "minItems": 1,
                 "maxItems": 4,
                 "type": "array",
@@ -11498,7 +11461,6 @@
                 "type": "string",
                 "format": "uuid",
                 "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-                "default": null,
                 "nullable": true
               },
               "projectIds": {
@@ -11509,7 +11471,6 @@
                   "format": "uuid",
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                 },
-                "default": null,
                 "nullable": true
               },
               "organizationIds": {
@@ -11520,18 +11481,16 @@
                   "format": "uuid",
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                 },
-                "default": null,
-                "nullable": true
-              },
-              "projectId": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
                 "nullable": true
               }
             },
             "required": [
-              "dateRange"
+              "dateRange",
+              "filters",
+              "grouping",
+              "memberId",
+              "projectIds",
+              "organizationIds"
             ],
             "nullable": true
           },
@@ -11702,7 +11661,8 @@
             },
             "required": [
               "dateRange"
-            ]
+            ],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

@@ -223,6 +223,12 @@ function reportToken(workspaceId: string, exp = 1): string {
   return `header.${btoa(JSON.stringify({ sub: 'admin', role: 'admin', workspaceId, exp }))}.signature`;
 }
 
+function pmReportToken(workspaceId: string): string {
+  return `header.${btoa(
+    JSON.stringify({ sub: 'pm-user', role: 'pm', workspaceId }),
+  )}.signature`;
+}
+
 function mountReportsView(
   accessToken = reportToken('workspace-a'),
   { realTable = false } = {},
@@ -519,6 +525,683 @@ describe('ReportsView', () => {
     expect(reportMocks.errorToast).toHaveBeenCalledWith(
       "Some projects in this report don't belong to the selected organizations and were removed from the filter.",
     );
+    wrapper.unmount();
+  });
+
+  it('keeps preset organizations a PM can reach through visible projects', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const foreignOrganizationId = '22222222-2222-4222-8222-222222222222';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const state = createReportState();
+    state.allProjectOptions = computed(() => [
+      { label: 'Orion project', value: orionProjectId },
+    ]);
+    state.projectOrganizationById = computed(
+      () => new Map([[orionProjectId, orionOrganizationId]]),
+    );
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId, foreignOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'scoped', name: 'Scoped', config },
+    ]);
+    const wrapper = mountReportsView(pmReportToken('workspace-a'));
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'scoped');
+    await flushPromises();
+
+    // The foreign organization is unreachable through PM's visible projects;
+    // the reachable one stays active while the server scopes the rows.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).toHaveBeenCalledWith(
+      'Some organizations in this report are no longer available and were removed from the filter.',
+    );
+    wrapper.unmount();
+  });
+
+  it('drops preset organizations outside the PM project scope and reports the fallback', async () => {
+    const foreignOrganizationId = '22222222-2222-4222-8222-222222222222';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const state = createReportState();
+    state.allProjectOptions = computed(() => [
+      { label: 'Orion project', value: orionProjectId },
+    ]);
+    state.projectOrganizationById = computed(() =>
+      // Orion project is unassigned, so PM can reach no organizations at all.
+      new Map([[orionProjectId, null]]),
+    );
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [foreignOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'scoped', name: 'Scoped', config },
+    ]);
+    const wrapper = mountReportsView(pmReportToken('workspace-a'));
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'scoped');
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: null,
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).toHaveBeenCalledWith(
+      'This report referenced organizations you can no longer see. Showing all instead.',
+    );
+    wrapper.unmount();
+  });
+
+  it('defers the PM organization check while visible projects are still loading', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const state = createReportState();
+    state.projectsLoaded = ref(false);
+    // Simulates the single query-backed option computeds: the view keeps the
+    // same instances while the underlying project list resolves.
+    const visibleProjects = ref<
+      { id: string; label: string; organizationId: string | null }[]
+    >([]);
+    state.allProjectOptions = computed(() =>
+      visibleProjects.value.map((project) => ({
+        label: project.label,
+        value: project.id,
+      })),
+    );
+    state.projectOrganizationById = computed(
+      () =>
+        new Map(
+          visibleProjects.value.map((project) => [
+            project.id,
+            project.organizationId,
+          ]),
+        ),
+    );
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'loading', name: 'Loading', config },
+    ]);
+    const wrapper = mountReportsView(pmReportToken('workspace-a'));
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'loading');
+    await flushPromises();
+
+    // Both checks are skipped while the option lists are pending: identities
+    // survive untouched and no fallback is reported.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+
+    // The visible projects arrive and still match the preset: no fallback.
+    state.projectsLoaded.value = true;
+    visibleProjects.value = [
+      {
+        id: orionProjectId,
+        label: 'Orion project',
+        organizationId: orionOrganizationId,
+      },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('re-reconciles a preset applied before the project options arrive', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const missingProjectId = '11111111-1111-4111-8111-111111111112';
+    const state = createReportState();
+    state.projectsLoaded = ref(false);
+    const visibleProjects = ref<
+      { id: string; label: string; organizationId: string | null }[]
+    >([]);
+    state.allProjectOptions = computed(() =>
+      visibleProjects.value.map((project) => ({
+        label: project.label,
+        value: project.id,
+      })),
+    );
+    state.projectOrganizationById = computed(
+      () =>
+        new Map(
+          visibleProjects.value.map((project) => [
+            project.id,
+            project.organizationId,
+          ]),
+        ),
+    );
+    state.organizationOptions = computed(() => [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ]);
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId, missingProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'deferred', name: 'Deferred', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'deferred');
+    await flushPromises();
+
+    // While the project list is pending only the organization check runs.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId, missingProjectId],
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+
+    // The project list arrives without missingProjectId; the owed
+    // reconciliation drops it and reports the fallback.
+    state.projectsLoaded.value = true;
+    visibleProjects.value = [
+      {
+        id: orionProjectId,
+        label: 'Orion project',
+        organizationId: orionOrganizationId,
+      },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).toHaveBeenCalledWith(
+      'Some projects in this report are no longer available and were removed from the filter.',
+    );
+
+    // The owed reconciliation is one-shot: replaying the option wave does not
+    // re-run it.
+    state.projectsLoaded.value = false;
+    await flushPromises();
+    state.projectsLoaded.value = true;
+    await flushPromises();
+    expect(reportMocks.errorToast).toHaveBeenCalledTimes(1);
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters').projectIds,
+    ).toEqual([orionProjectId]);
+    wrapper.unmount();
+  });
+
+  it('re-reconciles the PM organization scope after visible projects arrive', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const foreignOrganizationId = '22222222-2222-4222-8222-222222222222';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const state = createReportState();
+    state.projectsLoaded = ref(false);
+    const visibleProjects = ref<
+      { id: string; label: string; organizationId: string | null }[]
+    >([]);
+    state.allProjectOptions = computed(() =>
+      visibleProjects.value.map((project) => ({
+        label: project.label,
+        value: project.id,
+      })),
+    );
+    state.projectOrganizationById = computed(
+      () =>
+        new Map(
+          visibleProjects.value.map((project) => [
+            project.id,
+            project.organizationId,
+          ]),
+        ),
+    );
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId, foreignOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'deferred', name: 'Deferred', config },
+    ]);
+    const wrapper = mountReportsView(pmReportToken('workspace-a'));
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'deferred');
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId, foreignOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+
+    // The visible projects arrive: only the organizations PM can reach through
+    // them survive the owed organization check.
+    state.projectsLoaded.value = true;
+    visibleProjects.value = [
+      {
+        id: orionProjectId,
+        label: 'Orion project',
+        organizationId: orionOrganizationId,
+      },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).toHaveBeenCalledWith(
+      'Some organizations in this report are no longer available and were removed from the filter.',
+    );
+    wrapper.unmount();
+  });
+
+  it('defers the admin organization check while organizations are still loading', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const state = createReportState();
+    state.projectsLoaded = ref(false);
+    state.organizationsLoaded = ref(false);
+    // Simulates the single query-backed option computeds: the view keeps the
+    // same instances while the underlying lists resolve.
+    const visibleProjects = ref<
+      { id: string; label: string; organizationId: string | null }[]
+    >([]);
+    state.allProjectOptions = computed(() =>
+      visibleProjects.value.map((project) => ({
+        label: project.label,
+        value: project.id,
+      })),
+    );
+    state.projectOrganizationById = computed(
+      () =>
+        new Map(
+          visibleProjects.value.map((project) => [
+            project.id,
+            project.organizationId,
+          ]),
+        ),
+    );
+    const visibleOrganizations = ref<{ label: string; value: string }[]>([]);
+    state.organizationOptions = computed(() => visibleOrganizations.value);
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'loading', name: 'Loading', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'loading');
+    await flushPromises();
+
+    // Both option lists are pending: identities survive untouched and no
+    // fallback is reported.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+
+    // The waves arrive and still match the preset: no fallback.
+    state.projectsLoaded.value = true;
+    state.organizationsLoaded.value = true;
+    visibleProjects.value = [
+      {
+        id: orionProjectId,
+        label: 'Orion project',
+        organizationId: orionOrganizationId,
+      },
+    ];
+    visibleOrganizations.value = [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('reconciles owed checks against live filter edits after the options arrive', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const missingProjectId = '11111111-1111-4111-8111-111111111112';
+    const state = createReportState();
+    state.projectsLoaded = ref(false);
+    const visibleProjects = ref<
+      { id: string; label: string; organizationId: string | null }[]
+    >([]);
+    state.allProjectOptions = computed(() =>
+      visibleProjects.value.map((project) => ({
+        label: project.label,
+        value: project.id,
+      })),
+    );
+    state.projectOrganizationById = computed(
+      () =>
+        new Map(
+          visibleProjects.value.map((project) => [
+            project.id,
+            project.organizationId,
+          ]),
+        ),
+    );
+    state.organizationOptions = computed(() => [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ]);
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId],
+      projectIds: [missingProjectId, orionProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'deferred', name: 'Deferred', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'deferred');
+    await flushPromises();
+
+    // The user narrows the live selection to the project that stays
+    // available before the option list resolves.
+    wrapper
+      .getComponent(ReportsTableStub)
+      .vm.$emit('update:filters', {
+        ...wrapper.getComponent(ReportsTableStub).props('filters'),
+        projectIds: [orionProjectId],
+      });
+    await flushPromises();
+
+    // The project list arrives without the preset's other project: the live
+    // selection survives and the abandoned one is not resurrected or
+    // reported.
+    state.projectsLoaded.value = true;
+    visibleProjects.value = [
+      {
+        id: orionProjectId,
+        label: 'Orion project',
+        organizationId: orionOrganizationId,
+      },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+      memberId: null,
+    });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('keeps a preset member applied while member options are still loading', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const availableMemberId = '33333333-3333-4333-8333-333333333331';
+    const state = createReportState();
+    state.organizationsLoaded = ref(false);
+    const visibleOrganizations = ref<{ label: string; value: string }[]>([]);
+    state.organizationOptions = computed(() => visibleOrganizations.value);
+    state.memberOptions = computed(() => [
+      { label: 'Alex Admin', value: availableMemberId },
+    ]);
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      memberId: availableMemberId,
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'member', name: 'Member', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'member');
+    await flushPromises();
+
+    // Member options are still pending: the identity survives untouched and
+    // no false fallback is reported.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({ memberId: availableMemberId });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+
+    // Availability resolves with the option wave: the preset member remains
+    // selected without a fallback.
+    state.organizationsLoaded.value = true;
+    visibleOrganizations.value = [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({ memberId: availableMemberId });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('drops a preset member that is no longer available once member options arrive', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const unavailableMemberId = '33333333-3333-4333-8333-333333333332';
+    const availableMemberId = '33333333-3333-4333-8333-333333333331';
+    const state = createReportState();
+    state.organizationsLoaded = ref(false);
+    const visibleOrganizations = ref<{ label: string; value: string }[]>([]);
+    state.organizationOptions = computed(() => visibleOrganizations.value);
+    state.memberOptions = computed(() => [
+      { label: 'Alex Admin', value: availableMemberId },
+    ]);
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      memberId: unavailableMemberId,
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'member', name: 'Member', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'member');
+    await flushPromises();
+
+    // Member options are still pending: the identity survives untouched and
+    // no false fallback is reported.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({ memberId: unavailableMemberId });
+    expect(reportMocks.errorToast).not.toHaveBeenCalled();
+
+    // The member list arrives without the preset member: the owed check
+    // drops it and reports the fallback.
+    state.organizationsLoaded.value = true;
+    visibleOrganizations.value = [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ];
+    await flushPromises();
+
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({ memberId: null });
+    expect(reportMocks.errorToast).toHaveBeenCalledWith(
+      'This report referenced a member you can no longer see. Showing all instead.',
+    );
+    wrapper.unmount();
+  });
+
+  it('does not schedule reconciliation when the option lists are already loaded', async () => {
+    const orionOrganizationId = '22222222-2222-4222-8222-222222222221';
+    const orionProjectId = '11111111-1111-4111-8111-111111111111';
+    const missingProjectId = '11111111-1111-4111-8111-111111111112';
+    const state = createReportState();
+    state.organizationOptions = computed(() => [
+      { label: 'Orion Group', value: orionOrganizationId },
+    ]);
+    state.allProjectOptions = computed(() => [
+      { label: 'Orion project', value: orionProjectId },
+    ]);
+    state.projectOrganizationById = computed(
+      () => new Map([[orionProjectId, orionOrganizationId]]),
+    );
+    reportMocks.state = state;
+    const config = storedSavedReportConfigSchema.parse({
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      filters: {},
+      grouping: ['project'],
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId, missingProjectId],
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'ready', name: 'Ready', config },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    wrapper
+      .getComponent({ name: 'SavedReportsBar' })
+      .vm.$emit('select', 'ready');
+    await flushPromises();
+
+    // The apply-time check already handled the unavailable project.
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters'),
+    ).toMatchObject({
+      organizationIds: [orionOrganizationId],
+      projectIds: [orionProjectId],
+    });
+    expect(reportMocks.errorToast).toHaveBeenCalledWith(
+      'Some projects in this report are no longer available and were removed from the filter.',
+    );
+
+    // No owed check exists, so re-toggling the option wave stays inert.
+    state.projectsLoaded.value = false;
+    await flushPromises();
+    state.projectsLoaded.value = true;
+    await flushPromises();
+    expect(reportMocks.errorToast).toHaveBeenCalledTimes(1);
+    expect(
+      wrapper.getComponent(ReportsTableStub).props('filters').projectIds,
+    ).toEqual([orionProjectId]);
     wrapper.unmount();
   });
 

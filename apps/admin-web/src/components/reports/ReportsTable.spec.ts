@@ -4,9 +4,10 @@ import AutoComplete from 'primevue/autocomplete';
 import MultiSelect from 'primevue/multiselect';
 import PrimeVue from 'primevue/config';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  ProjectListResponse,
-  ProjectResponse,
+import {
+  MAX_FILTER_IDS,
+  type ProjectListResponse,
+  type ProjectResponse,
 } from '@gitiempo/shared';
 import {
   giTiempoPrimeVueOptions,
@@ -22,6 +23,12 @@ import {
   type ReportTableRow,
 } from '@/lib/report-view-model';
 import ReportsTable from './ReportsTable.vue';
+
+const toastMocks = vi.hoisted(() => ({ infoToast: vi.fn() }));
+
+vi.mock('@/composables/feedback/useToasts', () => ({
+  useToasts: () => toastMocks,
+}));
 
 type AutoCompletePt = {
   overlay?: {
@@ -167,25 +174,44 @@ function mountTable({
   });
 }
 
+type MobileViewportChangeHandler = (event: MediaQueryListEvent) => void;
+
+const mobileViewportChangeHandlers = new Set<MobileViewportChangeHandler>();
+
 function setMobileViewport(matches: boolean) {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: vi.fn().mockImplementation((query: string) => ({
-      addEventListener: vi.fn(),
-      addListener: vi.fn(),
+      addEventListener: (_type: string, handler: MobileViewportChangeHandler) => {
+        mobileViewportChangeHandlers.add(handler);
+      },
+      addListener: (handler: MobileViewportChangeHandler) => {
+        mobileViewportChangeHandlers.add(handler);
+      },
       dispatchEvent: vi.fn(),
       matches,
       media: query,
       onchange: null,
-      removeEventListener: vi.fn(),
-      removeListener: vi.fn(),
+      removeEventListener: (_type: string, handler: MobileViewportChangeHandler) => {
+        mobileViewportChangeHandlers.delete(handler);
+      },
+      removeListener: (handler: MobileViewportChangeHandler) => {
+        mobileViewportChangeHandlers.delete(handler);
+      },
     })),
   });
+
+  // A viewport switch re-evaluates the media query on every mounted
+  // composable, so registered handlers observe the reported match state.
+  for (const handler of [...mobileViewportChangeHandlers]) {
+    handler({ matches } as MediaQueryListEvent);
+  }
 }
 
 describe('ReportsTable', () => {
   beforeEach(() => {
     setMobileViewport(false);
+    toastMocks.infoToast.mockReset();
   });
 
   it('renders grouped report rows and exposes the global report-row search control', async () => {
@@ -258,7 +284,13 @@ describe('ReportsTable', () => {
     expect(projectFilter.props('optionLabel')).toBe('label');
     expect(projectFilter.props('optionValue')).toBe('value');
     expect(projectFilter.props('showClear')).toBe(true);
-    expect(projectFilter.props('pt')).toBe(managementTableFilterMultiSelectPt);
+    expect(projectFilter.props('maxSelectedLabels')).toBe(0);
+    expect(projectFilter.props('filterPlaceholder')).toBe('Search projects');
+    expect(projectFilter.props('selectAll')).toBe(false);
+    expect(projectFilter.props('pt')).toEqual({
+      ...managementTableFilterMultiSelectPt,
+      pcFilter: { root: { 'aria-label': 'Search projects' } },
+    });
     expect(
       projectFilter.find('[aria-label="Filter report rows by project"]').exists() ||
         projectFilter.attributes('aria-label') === 'Filter report rows by project',
@@ -273,9 +305,15 @@ describe('ReportsTable', () => {
     expect(organizationFilter.props('optionLabel')).toBe('label');
     expect(organizationFilter.props('optionValue')).toBe('value');
     expect(organizationFilter.props('showClear')).toBe(true);
-    expect(organizationFilter.props('pt')).toBe(
-      managementTableFilterMultiSelectPt,
+    expect(organizationFilter.props('maxSelectedLabels')).toBe(0);
+    expect(organizationFilter.props('filterPlaceholder')).toBe(
+      'Search organizations',
     );
+    expect(organizationFilter.props('selectAll')).toBe(false);
+    expect(organizationFilter.props('pt')).toEqual({
+      ...managementTableFilterMultiSelectPt,
+      pcFilter: { root: { 'aria-label': 'Search organizations' } },
+    });
     expect(
       organizationFilter.find('[aria-label="Filter report rows by organization"]').exists() ||
         organizationFilter.attributes('aria-label') ===
@@ -722,17 +760,46 @@ describe('ReportsTable', () => {
     expect(projectFilter.props('inputId')).toBe('mobile-report-project-filter');
     expect(projectFilter.props('modelValue')).toBeNull();
     expect(projectFilter.props('placeholder')).toBe('All projects');
-    expect(projectFilter.props('pt')).toBe(managementTableFilterMultiSelectPt);
-    expect(wrapper.text()).toContain('Projects');
-    expect(wrapper.text()).toContain('Organizations');
+    expect(projectFilter.props('maxSelectedLabels')).toBe(0);
+    expect(projectFilter.props('filterPlaceholder')).toBe('Search projects');
+    expect(projectFilter.props('selectAll')).toBe(false);
+    expect(projectFilter.props('pt')).toEqual({
+      ...managementTableFilterMultiSelectPt,
+      pcFilter: { root: { 'aria-label': 'Search projects' } },
+    });
     expect(organizationFilter.props('inputId')).toBe(
       'mobile-report-organization-filter',
     );
     expect(organizationFilter.props('modelValue')).toBeNull();
     expect(organizationFilter.props('placeholder')).toBe('All organizations');
-    expect(organizationFilter.props('pt')).toBe(
-      managementTableFilterMultiSelectPt,
+    expect(organizationFilter.props('maxSelectedLabels')).toBe(0);
+    expect(organizationFilter.props('filterPlaceholder')).toBe(
+      'Search organizations',
     );
+    expect(organizationFilter.props('selectAll')).toBe(false);
+    expect(organizationFilter.props('pt')).toEqual({
+      ...managementTableFilterMultiSelectPt,
+      pcFilter: { root: { 'aria-label': 'Search organizations' } },
+    });
+
+    // The mobile cascade matches the desktop order: organizations first
+    // because selecting them narrows the project options.
+    const filterLabelOrder = [
+      'Organizations',
+      'Projects',
+      'Member',
+      'Hours',
+      'Billable',
+      'Billable %',
+      'Last activity',
+    ];
+
+    expect(
+      wrapper
+        .findAll('label')
+        .map((label) => label.text())
+        .filter((text) => filterLabelOrder.includes(text)),
+    ).toEqual(filterLabelOrder);
 
     await organizationFilter.vm.$emit('update:modelValue', ['org-1']);
     expect(filters.organizationIds).toEqual(['org-1']);
@@ -1030,6 +1097,236 @@ describe('ReportsTable', () => {
       ]);
       expect(projectFilter.props('modelValue')).toBeNull();
     });
+  });
+
+  describe('multi-select filters', () => {
+    it('keeps a hidden project selection when select all matches an active search', async () => {
+      const filters = createDefaultReportTableFilters();
+      filters.projectIds = ['project-1'];
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.vm.$emit('filter', { value: 'billing' });
+      await nextTick();
+
+      // The controlled checkbox reflects only the visible matching project.
+      expect(projectFilter.props('selectAll')).toBe(false);
+
+      await projectFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-1', 'project-2']);
+      expect(projectFilter.props('selectAll')).toBe(true);
+    });
+
+    it('keeps hidden organization selections when select all unchecks with an active search', async () => {
+      const filters = createDefaultReportTableFilters();
+      filters.organizationIds = ['org-1', 'org-2', 'org-3'];
+      const wrapper = mountTable({
+        filters,
+        organizationOptions: [
+          { label: 'Orion Group', value: 'org-1' },
+          { label: 'Billing Group', value: 'org-2' },
+          { label: 'Other Group', value: 'org-3' },
+        ],
+      });
+      const organizationFilter = findFilterMultiSelect(
+        wrapper,
+        'All organizations',
+      );
+
+      await organizationFilter.vm.$emit('filter', { value: 'billing' });
+      await nextTick();
+
+      // Only the visible matching organization is unchecked; the ones hidden
+      // by the search stay selected.
+      expect(organizationFilter.props('selectAll')).toBe(true);
+
+      await organizationFilter.vm.$emit('selectall-change', { checked: false });
+      await nextTick();
+
+      expect(filters.organizationIds).toEqual(['org-1', 'org-3']);
+    });
+
+    it('toggles every option through select all with no active search', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        organizationOptions: [
+          { label: 'Orion Group', value: 'org-1' },
+          { label: 'Billing Group', value: 'org-2' },
+        ],
+      });
+      const organizationFilter = findFilterMultiSelect(
+        wrapper,
+        'All organizations',
+      );
+
+      expect(organizationFilter.props('selectAll')).toBe(false);
+
+      await organizationFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.organizationIds).toEqual(['org-1', 'org-2']);
+      expect(organizationFilter.props('selectAll')).toBe(true);
+
+      await organizationFilter.vm.$emit('selectall-change', { checked: false });
+      await nextTick();
+
+      expect(filters.organizationIds).toBeNull();
+    });
+
+    it('resets the select-all search when the viewport switches so every option stays reachable', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({
+        filters,
+        projectOptions: [
+          { label: 'Project Orion', value: 'project-1' },
+          { label: 'Billing API', value: 'project-2' },
+        ],
+      });
+      const projectFilter = findProjectMultiSelect(wrapper);
+
+      await projectFilter.vm.$emit('filter', { value: 'billing' });
+      await nextTick();
+
+      // With the search active, select all would only cover the matching
+      // subset.
+      expect(projectFilter.props('selectAll')).toBe(false);
+
+      setMobileViewport(true);
+      await nextTick();
+
+      // The switch dropped the mirrored search, so the fresh mobile select all
+      // targets the unfiltered option list.
+      await findProjectMultiSelect(wrapper).vm.$emit('selectall-change', {
+        checked: true,
+      });
+      await nextTick();
+
+      expect(filters.projectIds).toEqual(['project-1', 'project-2']);
+      expect(findProjectMultiSelect(wrapper).props('selectAll')).toBe(true);
+
+      wrapper.unmount();
+    });
+
+    it('clamps multi-select selections to MAX_FILTER_IDS ids', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({ filters });
+      const organizationFilter = findFilterMultiSelect(
+        wrapper,
+        'All organizations',
+      );
+      const ids = Array.from(
+        { length: MAX_FILTER_IDS + 1 },
+        (_, index) => `org-${index}`,
+      );
+
+      await organizationFilter.vm.$emit('update:modelValue', ids);
+
+      expect(filters.organizationIds).toHaveLength(MAX_FILTER_IDS);
+      expect(filters.organizationIds).toEqual(ids.slice(0, MAX_FILTER_IDS));
+
+      // The select-all union keeps prior selections first, so the extra
+      // visible options fall to the cap without dropping earlier ones.
+      await organizationFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.organizationIds).toEqual(ids.slice(0, MAX_FILTER_IDS));
+      expect(filters.organizationIds).toHaveLength(MAX_FILTER_IDS);
+    });
+
+    it('shows a limit info toast when a project selection exceeds MAX_FILTER_IDS', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({ filters });
+      const projectFilter = findProjectMultiSelect(wrapper);
+      const ids = Array.from(
+        { length: MAX_FILTER_IDS + 1 },
+        (_, index) => `project-${index}`,
+      );
+
+      await projectFilter.vm.$emit('update:modelValue', ids);
+
+      expect(filters.projectIds).toEqual(ids.slice(0, MAX_FILTER_IDS));
+      expect(filters.projectIds).toHaveLength(MAX_FILTER_IDS);
+      expect(toastMocks.infoToast).toHaveBeenCalledOnce();
+      expect(toastMocks.infoToast).toHaveBeenCalledWith(
+        `You can filter by up to ${MAX_FILTER_IDS} projects at a time. ` +
+          `Only the first ${MAX_FILTER_IDS} were applied.`,
+      );
+    });
+
+    it('does not show the limit toast when the project selection fits MAX_FILTER_IDS', async () => {
+      const filters = createDefaultReportTableFilters();
+      const wrapper = mountTable({ filters });
+      const projectFilter = findProjectMultiSelect(wrapper);
+      const ids = Array.from(
+        { length: MAX_FILTER_IDS },
+        (_, index) => `project-${index}`,
+      );
+
+      await projectFilter.vm.$emit('update:modelValue', ids);
+
+      expect(filters.projectIds).toEqual(ids);
+      expect(toastMocks.infoToast).not.toHaveBeenCalled();
+    });
+
+    it('shows the organization limit toast when select all unions past MAX_FILTER_IDS', async () => {
+      const filters = createDefaultReportTableFilters();
+      const orgIds = Array.from(
+        { length: MAX_FILTER_IDS + 1 },
+        (_, index) => `org-${index}`,
+      );
+      const wrapper = mountTable({
+        filters,
+        organizationOptions: orgIds.map((value, index) => ({
+          label: `Org ${index}`,
+          value,
+        })),
+      });
+      const organizationFilter = findFilterMultiSelect(
+        wrapper,
+        'All organizations',
+      );
+
+      await organizationFilter.vm.$emit('selectall-change', { checked: true });
+      await nextTick();
+
+      expect(filters.organizationIds).toEqual(orgIds.slice(0, MAX_FILTER_IDS));
+      expect(filters.organizationIds).toHaveLength(MAX_FILTER_IDS);
+      expect(toastMocks.infoToast).toHaveBeenCalledOnce();
+      expect(toastMocks.infoToast).toHaveBeenCalledWith(
+        `You can filter by up to ${MAX_FILTER_IDS} organizations at a time. ` +
+          `Only the first ${MAX_FILTER_IDS} were applied.`,
+      );
+    });
+
+    it.each([false, true])(
+      'shows a count summary instead of chip labels for several selections (mobile: %s)',
+      async (mobile) => {
+        setMobileViewport(mobile);
+        const filters = createDefaultReportTableFilters();
+        filters.projectIds = ['project-1', 'project-2', 'project-3'];
+        const wrapper = mountTable({
+          filters,
+          projectOptions: [
+            { label: 'Project Orion', value: 'project-1' },
+            { label: 'Billing API', value: 'project-2' },
+            { label: 'Other API', value: 'project-3' },
+          ],
+        });
+        const projectFilter = findProjectMultiSelect(wrapper);
+
+        expect(projectFilter.props('maxSelectedLabels')).toBe(0);
+        expect(wrapper.text()).toContain('3 items selected');
+      },
+    );
   });
 
   it.each([false, true])('selects and clears Hours (mobile: %s)', async (mobile) => {

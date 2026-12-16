@@ -61,6 +61,13 @@ export interface AppliedConfig {
   fallbacks: SavedReportFallback[];
 }
 
+export interface ReconciledIdentityFilters {
+  fallbacks: SavedReportFallback[];
+  memberId: string | null;
+  organizationIds: string[] | null;
+  projectIds: string[] | null;
+}
+
 const apiToUiDimension: Record<TimeReportGroupBy, ReportGroupingDimension> = {
   project: 'project',
   task: 'task',
@@ -208,6 +215,49 @@ export function applyConfigToState(
       },
       grouping: toUiGrouping(config.grouping),
     },
+  };
+}
+
+/**
+ * Re-checks the page's current identity filters once previously pending option
+ * lists resolve. A preset applied before availability was known keeps
+ * identities that were never checked; this runs the same member, organization,
+ * and project availability and cross-checks as applyConfigToState against live
+ * filter state instead of a stored config, so later filter edits by the user
+ * survive.
+ */
+export function reconcileIdentityFilters(
+  filters: ReportTableFilters,
+  options: ApplyConfigOptions,
+): ReconciledIdentityFilters {
+  const member = keepAvailable(filters.memberId, options.availableMemberIds);
+  const organizations = keepAvailableIds(
+    filters.organizationIds,
+    options.availableOrganizationIds,
+  );
+  const projects = keepAvailableIds(
+    filters.projectIds,
+    options.availableProjectIds,
+  );
+  const reconciledProjects = reconcileProjectSelection(
+    projects.ids,
+    options.projectOrganizationById,
+    organizations.ids,
+  );
+
+  const fallbacks: SavedReportFallback[] = [];
+  if (organizations.dropped) fallbacks.push('organization');
+  if (projects.dropped) fallbacks.push('project');
+  if (reconciledProjects !== projects.ids) {
+    fallbacks.push('project-org-mismatch');
+  }
+  if (member.dropped) fallbacks.push('member');
+
+  return {
+    fallbacks,
+    memberId: member.id,
+    organizationIds: organizations.ids,
+    projectIds: reconciledProjects,
   };
 }
 

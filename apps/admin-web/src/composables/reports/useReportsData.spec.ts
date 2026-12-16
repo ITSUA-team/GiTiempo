@@ -416,6 +416,49 @@ describe('useReportsData', () => {
     expect(reports.summary.value.entryCount).toBe(3);
   });
 
+  it('shows the initial loading state while the first report fetch is pending', async () => {
+    // Positive control for the isInitialLoading skeleton: the very first load
+    // must report loading with no committed response yet. The existing
+    // hasEverLoaded tests only guard against flashing on later refetches, so a
+    // skeleton that never shows (e.g. hasEverLoaded seeded true) would
+    // otherwise pass every test.
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    let resolveFirstFetch: ((value: TimeReportResponse) => void) | undefined;
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveFirstFetch = resolve;
+        }),
+    );
+
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+    });
+
+    await flushPromises();
+
+    expect(reports.loading.value).toBe(true);
+    expect(reports.initialLoaded.value).toBe(false);
+    expect(reports.isInitialLoading.value).toBe(true);
+
+    resolveFirstFetch!(
+      createReportResponse([...reportRowsByProject.values()].flat()),
+    );
+    await flushPromises();
+
+    expect(reports.loading.value).toBe(false);
+    expect(reports.initialLoaded.value).toBe(true);
+    expect(reports.isInitialLoading.value).toBe(false);
+    expect(reports.rows.value).toHaveLength(3);
+  });
+
   it('reuses fresh rows after a remount and refreshes stale rows without replacing them', async () => {
     const enabled = ref(true);
     const queryClient = createTestQueryClient();
@@ -1306,9 +1349,150 @@ describe('useReportsData', () => {
     expect(reports.hasRetainedRows.value).toBe(false);
     expect(reports.isShowingPreviousRows.value).toBe(false);
     expect(reports.rows.value).toEqual([]);
+    expect(reports.isInitialLoading.value).toBe(false);
 
     resolveNewScope!(createReportResponse([]));
     await flushPromises();
+  });
+
+  it('keeps initial loading off while rapid project selections refetch a changed scope', async () => {
+    const selection = ref<string[] | null>(null);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports, wrapper } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope: createScope(),
+      selectedProjectIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reports.rows.value).toHaveLength(3);
+    expect(reports.isInitialLoading.value).toBe(false);
+    reportsClient.getTimeReport.mockClear();
+
+    let resolveFirstPick: ((value: TimeReportResponse) => void) | undefined;
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveFirstPick = resolve;
+        }),
+    );
+
+    selection.value = [projectOrionId];
+    await flushPromises();
+
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reports.hasRetainedRows.value).toBe(false);
+    expect(reports.isInitialLoading.value).toBe(false);
+    expect(reports.rows.value).toEqual([]);
+
+    let resolveSecondPick: ((value: TimeReportResponse) => void) | undefined;
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveSecondPick = resolve;
+        }),
+    );
+
+    selection.value = [projectBillingId];
+    await flushPromises();
+
+    // The first pick's fetch is still pending: the full-page skeleton must
+    // not come back, and the table shows nothing from unloaded scopes.
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    expect(reports.loading.value).toBe(true);
+    expect(reports.isInitialLoading.value).toBe(false);
+    expect(reports.hasRetainedRows.value).toBe(false);
+    expect(reports.rows.value).toEqual([]);
+    expect(reports.isEmpty.value).toBe(false);
+
+    resolveSecondPick!(
+      createReportResponse(reportRowsByProject.get(projectBillingId) ?? []),
+    );
+    await flushPromises();
+
+    expect(reports.loading.value).toBe(false);
+    expect(reports.rows.value).toEqual([
+      expect.objectContaining({ projectName: 'Billing API' }),
+    ]);
+
+    resolveFirstPick!(
+      createReportResponse(reportRowsByProject.get(projectOrionId) ?? []),
+    );
+    await flushPromises();
+
+    // The late first-pick response belongs to its own scope and cannot
+    // replace the committed second-pick rows.
+    expect(reports.rows.value).toEqual([
+      expect.objectContaining({ projectName: 'Billing API' }),
+    ]);
+    wrapper.unmount();
+  });
+
+  it('invalidates retained rows when a selected project leaves the visible workspace list', async () => {
+    const scope = createScope();
+    const selection = ref<string[] | null>([projectOrionId]);
+    const listProjects = vi.fn().mockResolvedValue(projects);
+    const membersClient = createMembersClientMocks();
+    const reportsClient = createReportsClientMocks();
+    const { reports, wrapper, queryClient } = mountReports({
+      enabled: ref(true),
+      membersClient,
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects },
+      reportsClient,
+      scope,
+      selectedProjectIds: () => selection.value,
+    });
+
+    await flushPromises();
+    expect(reports.rows.value).toEqual([
+      expect.objectContaining({ projectName: 'Project Orion' }),
+      expect.objectContaining({ projectName: 'Project Orion' }),
+    ]);
+    expect(reports.hasRetainedRows.value).toBe(true);
+    reportsClient.getTimeReport.mockClear();
+
+    let resolveNarrowedFetch:
+      | ((value: TimeReportResponse) => void)
+      | undefined;
+    reportsClient.getTimeReport.mockImplementationOnce(
+      () =>
+        new Promise<TimeReportResponse>((resolve) => {
+          resolveNarrowedFetch = resolve;
+        }),
+    );
+
+    queryClient.setQueryData(adminProjectsKeys.list(scope.value), [
+      projects[1],
+    ]);
+    await flushPromises();
+
+    // The selection alone no longer matches the visible set: the visibility
+    // key changes, retained rows drop, and the narrowed scope refetches.
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+    expect(reports.hasRetainedRows.value).toBe(false);
+    expect(reports.isInitialLoading.value).toBe(false);
+    expect(reports.loading.value).toBe(true);
+    expect(reports.rows.value).toEqual([]);
+    expect(reports.isEmpty.value).toBe(false);
+    expect(
+      reportsClient.getTimeReport.mock.calls[0]?.[0]?.projectIds,
+    ).toEqual([projectOrionId]);
+
+    resolveNarrowedFetch!(createReportResponse([]));
+    await flushPromises();
+
+    expect(reports.loading.value).toBe(false);
+    expect(reports.loadError.value).toBeNull();
+    expect(reports.rows.value).toEqual([]);
+    expect(reports.isEmpty.value).toBe(true);
+    wrapper.unmount();
   });
 
   it('keeps loaded leaf rows without refetching when grouping changes', async () => {

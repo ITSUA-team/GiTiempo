@@ -102,17 +102,26 @@ export function useReportRowsData({
   }
 
   /**
-   * Bounds which projects rows can come from for reuse and retention: exactly
-   * the applied selection, or every fetched in-scope project when the request
-   * was unscoped (the workspace project list is the frontend's view of that).
+   * Bounds which projects rows can come from for reuse and retention: the
+   * applied selection intersected with the authoritative workspace project
+   * list, or every fetched in-scope project when the request was unscoped.
+   * Keying on the intersection — not on the raw selection — means a selected
+   * project that loses visibility changes the key, so cached and retained
+   * rows can no longer survive the revocation under the old scope.
    */
-  const visibleProjectIds = computed(() =>
-    appliedFilters.value.projectIds ??
-      projects.value.map((project) => project.id),
+  const allVisibleProjectIds = computed(() =>
+    projects.value.map((project) => project.id),
   );
-  const visibilityScopeKey = computed(() =>
-    JSON.stringify(reportsKeys.visibility(scope.value, visibleProjectIds.value)),
-  );
+  const visibleProjectIds = computed(() => {
+    const selected = appliedFilters.value.projectIds;
+
+    if (selected === null) {
+      return allVisibleProjectIds.value;
+    }
+
+    const visibleIdSet = new Set(allVisibleProjectIds.value);
+    return selected.filter((id) => visibleIdSet.has(id));
+  });
   const reportRowsKey = computed(() =>
       reportsKeys.time(
         scope.value,
@@ -120,7 +129,9 @@ export function useReportRowsData({
         visibleProjectIds.value,
       ),
   );
-  const lastStartedFetch = shallowRef<{ key: string } | null>(null);
+  const lastStartedFetch = shallowRef<
+    { key: string; queryKey: readonly unknown[] } | null
+  >(null);
   const reportRowsQuery = useQuery({
     queryKey: reportRowsKey,
     gcTime: REPORT_ROWS_GC_TIME_MS,
@@ -132,7 +143,7 @@ export function useReportRowsData({
         isReportDateRangeValid(appliedFilters.value.dateRange),
     ),
     queryFn: ({ queryKey }) => {
-      lastStartedFetch.value = { key: JSON.stringify(queryKey) };
+      lastStartedFetch.value = { key: JSON.stringify(queryKey), queryKey };
       return fetchReportRowsForScope(appliedFilters.value);
     },
     placeholderData: (previousData, previousQuery) =>
@@ -145,27 +156,55 @@ export function useReportRowsData({
         : undefined,
   });
   const lastCommittedRows = shallowRef<ReportTableRow[] | undefined>(undefined);
-  const lastCommittedVisibilityScopeKey = shallowRef<string | null>(null);
+  const lastCommittedSourceQueryKey = shallowRef<readonly unknown[] | null>(
+    null,
+  );
+  const hasEverLoaded = shallowRef(false);
 
+  /**
+   * Rows are committed with the key of the fetch that produced them as
+   * provenance. Watching the current scope key here alongside data straddles a
+   * scheduler round where the key changed but TanStack's observed data still
+   * belongs to the previous query, which files previous-scope rows under the
+   * new scope; the gate also skips commits whose data materialized without a
+   * fetch for the active key (cache re-entry), keeping the previous honest
+   * commit standing instead.
+   */
   watch(
     [
       () => reportRowsQuery.data.value,
       () => reportRowsQuery.isPlaceholderData.value,
-      visibilityScopeKey,
     ],
-    ([data, isPlaceholderData, nextVisibilityScopeKey]) => {
-      if (data !== undefined && !isPlaceholderData) {
+    ([data, isPlaceholderData]) => {
+      if (data === undefined || isPlaceholderData) {
+        return;
+      }
+
+      hasEverLoaded.value = true;
+      const startedFetch = lastStartedFetch.value;
+
+      if (startedFetch?.key === JSON.stringify(reportRowsKey.value)) {
         lastCommittedRows.value = data;
-        lastCommittedVisibilityScopeKey.value = nextVisibilityScopeKey;
+        lastCommittedSourceQueryKey.value = startedFetch.queryKey;
       }
     },
     { immediate: true },
   );
 
   const hasCommittedRowsForVisibilityScope = computed(
-    () =>
-      lastCommittedRows.value !== undefined &&
-      lastCommittedVisibilityScopeKey.value === visibilityScopeKey.value,
+    () => {
+      const sourceQueryKey = lastCommittedSourceQueryKey.value;
+
+      return (
+        lastCommittedRows.value !== undefined &&
+        sourceQueryKey !== null &&
+        hasSameReportVisibilityScope(
+          sourceQueryKey,
+          scope.value,
+          visibleProjectIds.value,
+        )
+      );
+    },
   );
   const isUsingCommittedRowsFallback = computed(
     () =>
@@ -198,9 +237,15 @@ export function useReportRowsData({
       reportRowsQuery.isFetching.value ||
       (isAdminScope.value && membersQuery.isFetching.value),
   );
+  /**
+   * Stays true once the first response has committed, so filter promotions
+   * (and refresh action naming) keep working through scope-change refetches
+   * whose retained window has not been resolved yet, while the empty-state
+   * control below keeps requiring rows that actually match the scope.
+   */
   const initialLoaded = computed(
     () =>
-      hasRetainedRows.value &&
+      (hasRetainedRows.value || hasEverLoaded.value) &&
       membersLoaded.value,
   );
   const loadError = computed(() => {
@@ -210,7 +255,10 @@ export function useReportRowsData({
 
     return error ? getReportErrorMessage(error) : null;
   });
-  const isInitialLoading = computed(() => loading.value && !initialLoaded.value);
+  // The full-page skeleton covers only the very first load: once a response
+  // has committed, later refetches — including scope changes — must keep the
+  // page controls mounted instead of flashing the skeleton back on.
+  const isInitialLoading = computed(() => loading.value && !hasEverLoaded.value);
   const isEmpty = computed(
     () =>
       initialLoaded.value &&

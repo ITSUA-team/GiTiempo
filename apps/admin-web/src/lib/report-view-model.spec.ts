@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { TimeReportResponse } from '@gitiempo/shared';
-import type { ProjectListResponse } from '@gitiempo/shared';
+import {
+  MAX_FILTER_IDS,
+  type ProjectListResponse,
+  type TimeReportResponse,
+} from '@gitiempo/shared';
 import {
   nextLocalDayStartIso,
   startOfLocalDayIso,
@@ -8,6 +11,7 @@ import {
 
 import {
   buildReportTree,
+  clampFilterIds,
   createDefaultReportTableFilters,
   deriveProjectOptions,
   filterReportRows,
@@ -187,6 +191,56 @@ describe('report-view-model', () => {
 
     expect(query.organizationIds).toEqual([organizationId]);
     expect(query.projectIds).toEqual([projectId]);
+  });
+
+  it('truncates project filter ids beyond the API maximum instead of throwing', () => {
+    const projectIds = Array.from(
+      { length: MAX_FILTER_IDS + 1 },
+      (_, index) => `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${9000 + index}`,
+    );
+
+    const query = toTimeReportQuery(
+      {
+        dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
+        groupBy: ['project'],
+        memberId: null,
+        organizationIds: null,
+        projectIds,
+      },
+      1,
+      100,
+    );
+
+    expect(query.projectIds).toHaveLength(MAX_FILTER_IDS);
+    expect(query.projectIds).toEqual(projectIds.slice(0, MAX_FILTER_IDS));
+  });
+
+  it('keeps project filters at the API maximum intact', () => {
+    const projectIds = Array.from(
+      { length: MAX_FILTER_IDS },
+      (_, index) => `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${9000 + index}`,
+    );
+
+    const query = toTimeReportQuery(
+      {
+        dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
+        groupBy: ['project'],
+        memberId: null,
+        organizationIds: null,
+        projectIds,
+      },
+      1,
+      100,
+    );
+
+    expect(query.projectIds).toEqual(projectIds);
+  });
+
+  it('normalizes empty report id selections to null and keeps the capped ids', () => {
+    expect(clampFilterIds(null)).toBeNull();
+    expect(clampFilterIds(undefined)).toBeNull();
+    expect(clampFilterIds([])).toBeNull();
+    expect(clampFilterIds([projectId])).toEqual([projectId]);
   });
 
   it('keeps report query and export date boundaries aligned', () => {

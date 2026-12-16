@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { MAX_FILTER_IDS } from '@gitiempo/shared';
 import {
   giTiempoFieldWidthSelectPt,
 } from '@gitiempo/web-config/theme';
@@ -37,9 +38,11 @@ import {
   adminTableMinWidthClass,
 } from '@/lib/admin-table-classes';
 import ReportGroupingBuilder from '@/components/reports/ReportGroupingBuilder.vue';
+import { useToasts } from '@/composables/feedback/useToasts';
 import { useReportDatePickerWidth } from '@/composables/reports/use-report-date-picker-width';
 import { useReportTableTree } from '@/composables/reports/useReportTableTree';
 import {
+  clampFilterIds,
   formatReportPercent,
   reconcileProjectSelection,
   reportGroupingDimensionLabels,
@@ -72,6 +75,7 @@ const props = defineProps<{
 const filters = defineModel<ReportTableFilters>('filters', { required: true });
 const dateRange = defineModel<DateRangeValue>('dateRange', { required: true });
 const grouping = defineModel<ReportGrouping>('grouping', { required: true });
+const { infoToast } = useToasts();
 const isMobileViewport = useIsMobileViewport();
 const reportDatePickerWidth = useReportDatePickerWidth(dateRange);
 const datePickerStyle = computed(() => {
@@ -218,14 +222,27 @@ function handleGlobalSearchUpdate(value: string | null | undefined): void {
   filters.value.global = value ?? '';
 }
 
+function showFilterLimitToast(filterType: 'projects' | 'organizations'): void {
+  infoToast(
+    `You can filter by up to ${MAX_FILTER_IDS} ${filterType} at a time. ` +
+      `Only the first ${MAX_FILTER_IDS} were applied.`,
+  );
+}
+
 function handleProjectFilterUpdate(value: string[] | null | undefined): void {
-  filters.value.projectIds = value?.length ? value : null;
+  if (value && value.length > MAX_FILTER_IDS) {
+    showFilterLimitToast('projects');
+  }
+  filters.value.projectIds = clampFilterIds(value);
 }
 
 function handleOrganizationFilterUpdate(
   value: string[] | null | undefined,
 ): void {
-  const organizationIds = value?.length ? value : null;
+  if (value && value.length > MAX_FILTER_IDS) {
+    showFilterLimitToast('organizations');
+  }
+  const organizationIds = clampFilterIds(value);
   filters.value.organizationIds = organizationIds;
   // Keeps the project selection inside the chosen organizations (see
   // reconcileProjectSelection).
@@ -235,6 +252,136 @@ function handleOrganizationFilterUpdate(
     organizationIds,
   );
 }
+
+// PrimeVue's uncontrolled header checkbox replaces the whole selection with
+// the visible options, silently dropping selections hidden by an active
+// search. The controlled selectAll unions or subtracts only the options the
+// user currently sees, so a search edits a selection without wiping the rest
+// of it. The query refs mirror each MultiSelect's internal filter: closing an
+// overlay clears the mirror, and a viewport switch resets both refs so the
+// other branch's fresh overlay starts in step. Each reset lives here instead
+// of relying on the library's resetFilterOnHide default.
+const projectFilterQuery = ref('');
+const organizationFilterQuery = ref('');
+
+watch(isMobileViewport, () => {
+  projectFilterQuery.value = '';
+  organizationFilterQuery.value = '';
+});
+
+// Mirrors the MultiSelect default filter (case-insensitive contains over the
+// option label) so bulk toggles act on exactly the option list the user sees.
+function getMatchingFilterOptionValues(
+  options: readonly ReportFilterOption[],
+  query: string,
+): string[] {
+  const normalizedQuery = query.toLowerCase();
+
+  if (!normalizedQuery) {
+    return options.map((option) => option.value);
+  }
+
+  return options
+    .filter((option) => option.label.toLowerCase().includes(normalizedQuery))
+    .map((option) => option.value);
+}
+
+const visibleProjectFilterValues = computed(() =>
+  getMatchingFilterOptionValues(props.projectOptions, projectFilterQuery.value),
+);
+const visibleOrganizationFilterValues = computed(() =>
+  getMatchingFilterOptionValues(
+    props.organizationOptions,
+    organizationFilterQuery.value,
+  ),
+);
+
+const projectSelectAllValue = computed(() =>
+  areAllValuesSelected(
+    visibleProjectFilterValues.value,
+    filters.value.projectIds,
+  ),
+);
+const organizationSelectAllValue = computed(() =>
+  areAllValuesSelected(
+    visibleOrganizationFilterValues.value,
+    filters.value.organizationIds,
+  ),
+);
+
+function areAllValuesSelected(
+  values: readonly string[],
+  selectedIds: string[] | null,
+): boolean {
+  if (values.length === 0) {
+    return false;
+  }
+
+  const selected = new Set(selectedIds ?? []);
+
+  return values.every((value) => selected.has(value));
+}
+
+function toggleVisibleFilterValues(
+  event: { checked: boolean },
+  selectedIds: string[] | null,
+  visibleValues: readonly string[],
+): string[] {
+  if (event.checked) {
+    return [...new Set([...(selectedIds ?? []), ...visibleValues])];
+  }
+
+  const visible = new Set(visibleValues);
+
+  return (selectedIds ?? []).filter((value) => !visible.has(value));
+}
+
+function handleProjectFilterChange(event: { value: string }): void {
+  projectFilterQuery.value = event.value;
+}
+
+function handleOrganizationFilterChange(event: { value: string }): void {
+  organizationFilterQuery.value = event.value;
+}
+
+function handleProjectFilterHide(): void {
+  projectFilterQuery.value = '';
+}
+
+function handleOrganizationFilterHide(): void {
+  organizationFilterQuery.value = '';
+}
+
+function handleProjectSelectAllChange(event: { checked: boolean }): void {
+  handleProjectFilterUpdate(
+    toggleVisibleFilterValues(
+      event,
+      filters.value.projectIds,
+      visibleProjectFilterValues.value,
+    ),
+  );
+}
+
+function handleOrganizationSelectAllChange(event: { checked: boolean }): void {
+  handleOrganizationFilterUpdate(
+    toggleVisibleFilterValues(
+      event,
+      filters.value.organizationIds,
+      visibleOrganizationFilterValues.value,
+    ),
+  );
+}
+
+// The popup's filter input only carries PrimeVue's generated role="searchbox";
+// the pcFilter label gives each field's search a stable accessible name.
+const projectFilterPt = {
+  ...managementTableFilterMultiSelectPt,
+  pcFilter: { root: { 'aria-label': 'Search projects' } },
+};
+const organizationFilterPt = {
+  ...managementTableFilterMultiSelectPt,
+  pcFilter: { root: { 'aria-label': 'Search organizations' } },
+};
 
 function handleMemberFilterComplete(event: AutoCompleteCompleteEvent): void {
   memberFilterSuggestions.value = filterAutocompleteOptions(
@@ -296,26 +443,6 @@ function handleMemberFilterUpdate(
 
     <template v-if="isMobileViewport">
       <div class="grid gap-3">
-        <div class="flex flex-col gap-1.5">
-          <label
-            for="mobile-report-project-filter"
-            class="text-text-muted text-[12px] font-medium"
-          >Projects</label>
-          <MultiSelect
-            input-id="mobile-report-project-filter"
-            :model-value="filters.projectIds"
-            :options="projectOptions"
-            display="chip"
-            filter
-            option-label="label"
-            option-value="value"
-            placeholder="All projects"
-            show-clear
-            :pt="managementTableFilterMultiSelectPt"
-            @update:model-value="handleProjectFilterUpdate"
-          />
-        </div>
-
         <div
           v-if="organizationOptions.length > 0"
           class="flex flex-col gap-1.5"
@@ -328,14 +455,48 @@ function handleMemberFilterUpdate(
             input-id="mobile-report-organization-filter"
             :model-value="filters.organizationIds"
             :options="organizationOptions"
+            :select-all="organizationSelectAllValue"
+            :max-selected-labels="0"
             display="chip"
             filter
+            filter-match-mode="contains"
+            filter-placeholder="Search organizations"
             option-label="label"
             option-value="value"
             placeholder="All organizations"
             show-clear
-            :pt="managementTableFilterMultiSelectPt"
+            :pt="organizationFilterPt"
+            @filter="handleOrganizationFilterChange"
+            @hide="handleOrganizationFilterHide"
+            @selectall-change="handleOrganizationSelectAllChange"
             @update:model-value="handleOrganizationFilterUpdate"
+          />
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label
+            for="mobile-report-project-filter"
+            class="text-text-muted text-[12px] font-medium"
+          >Projects</label>
+          <MultiSelect
+            input-id="mobile-report-project-filter"
+            :model-value="filters.projectIds"
+            :options="projectOptions"
+            :select-all="projectSelectAllValue"
+            :max-selected-labels="0"
+            display="chip"
+            filter
+            filter-match-mode="contains"
+            filter-placeholder="Search projects"
+            option-label="label"
+            option-value="value"
+            placeholder="All projects"
+            show-clear
+            :pt="projectFilterPt"
+            @filter="handleProjectFilterChange"
+            @hide="handleProjectFilterHide"
+            @selectall-change="handleProjectSelectAllChange"
+            @update:model-value="handleProjectFilterUpdate"
           />
         </div>
 
@@ -627,28 +788,42 @@ function handleMemberFilterUpdate(
                 class="w-[180px]"
                 :model-value="filters.organizationIds"
                 :options="organizationOptions"
+                :select-all="organizationSelectAllValue"
+                :max-selected-labels="0"
                 aria-label="Filter report rows by organization"
                 display="chip"
                 filter
+                filter-match-mode="contains"
+                filter-placeholder="Search organizations"
                 option-label="label"
                 option-value="value"
                 placeholder="All organizations"
                 show-clear
-                :pt="managementTableFilterMultiSelectPt"
+                :pt="organizationFilterPt"
+                @filter="handleOrganizationFilterChange"
+                @hide="handleOrganizationFilterHide"
+                @selectall-change="handleOrganizationSelectAllChange"
                 @update:model-value="handleOrganizationFilterUpdate"
               />
               <MultiSelect
                 class="w-[180px]"
                 :model-value="filters.projectIds"
                 :options="projectOptions"
+                :select-all="projectSelectAllValue"
+                :max-selected-labels="0"
                 aria-label="Filter report rows by project"
                 display="chip"
                 filter
+                filter-match-mode="contains"
+                filter-placeholder="Search projects"
                 option-label="label"
                 option-value="value"
                 placeholder="All projects"
                 show-clear
-                :pt="managementTableFilterMultiSelectPt"
+                :pt="projectFilterPt"
+                @filter="handleProjectFilterChange"
+                @hide="handleProjectFilterHide"
+                @selectall-change="handleProjectSelectAllChange"
                 @update:model-value="handleProjectFilterUpdate"
               />
               <FilterAutoComplete
