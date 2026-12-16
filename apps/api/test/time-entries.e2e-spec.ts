@@ -10,7 +10,7 @@ import {
   it,
   vi,
 } from 'vitest';
-import { and, eq, inArray, like, or } from 'drizzle-orm';
+import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { GithubInstallationsService } from '../src/github/services/github-installations.service';
@@ -26,10 +26,12 @@ import {
   timeEntries,
   users,
   workspaceGitHubOrganizations,
+  workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 const githubInstallations = {
   assertCurrent: vi.fn().mockResolvedValue(undefined),
@@ -1036,7 +1038,16 @@ describe('Time entries (e2e)', () => {
     await db
       .delete(workspaceGitHubOrganizations)
       .where(eq(workspaceGitHubOrganizations.normalizedLogin, 'gitiempo-test'));
-    await db.insert(workspaceGitHubOrganizations).values({
+    // Drop an entity left behind by an earlier fixture pass in this workspace.
+    await db
+      .delete(workspaceOrganizations)
+      .where(
+        and(
+          eq(workspaceOrganizations.workspaceId, workspaceId),
+          sql`lower(${workspaceOrganizations.normalizedLogin}) = 'gitiempo-test'`,
+        ),
+      );
+    await seedAllowedGitHubOrganization(db, {
       workspaceId,
       organizationLogin: 'Gitiempo-Test',
       normalizedLogin: 'gitiempo-test',

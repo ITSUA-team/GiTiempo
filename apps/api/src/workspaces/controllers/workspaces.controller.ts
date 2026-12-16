@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -158,7 +159,7 @@ export class WorkspacesController {
   @ApiForbiddenResponse({ description: 'Admin role required' })
   removeGitHubOrganization(
     @CurrentUser() user: AuthUser,
-    @Param('organizationId') organizationId: string,
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
   ): Promise<void> {
     return this.workspaceGitHubOrganizations.remove(
       user.workspaceId,

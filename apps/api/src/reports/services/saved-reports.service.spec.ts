@@ -177,7 +177,8 @@ describe('SavedReportsService reads', () => {
         },
         grouping: ['project'],
         memberId: null,
-        projectId: null,
+        projectIds: null,
+        organizationIds: null,
       },
       createdAt: '2026-07-01T10:00:00.000Z',
       createdBy: adminUser.sub,
@@ -319,7 +320,7 @@ describe('SavedReportsService writes', () => {
     expect(captured[0]!.config).toMatchObject({
       grouping: ['project'],
       memberId: null,
-      projectId: null,
+      projectIds: null,
       filters: { activity: 'any', billable: 'any' },
     });
   });
@@ -330,7 +331,7 @@ describe('SavedReportsService writes', () => {
 
     await expect(
       service.create(adminUser, {
-        config: { ...validConfig, projectId: 'not-a-uuid' } as never,
+        config: { ...validConfig, projectIds: ['not-a-uuid'] } as never,
         name: 'Broken',
       }),
     ).rejects.toThrow();
@@ -370,7 +371,7 @@ describe('SavedReportsService writes', () => {
 
     expect(captured[0]!.config).toMatchObject({
       grouping: ['project', 'user'],
-      projectId: null,
+      projectIds: null,
     });
   });
 

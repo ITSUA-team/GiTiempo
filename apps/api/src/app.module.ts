@@ -17,6 +17,7 @@ import { CommonsModule } from './commons/commons.module';
 import { MembersModule } from './members/members.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
 import { InvitesModule } from './invites/invites.module';
+import { OrganizationsModule } from './organizations/organizations.module';
 import { ProjectImportsModule } from './project-imports/project-imports.module';
 import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
@@ -50,6 +51,7 @@ import { AppThrottlerGuard } from './commons/guards/app-throttler.guard';
     AuthModule,
     WorkspacesModule,
     InvitesModule,
+    OrganizationsModule,
     ProjectsModule,
     ProjectImportsModule,
     TasksModule,

@@ -20,12 +20,14 @@ import { GithubAccountService } from '../src/github/services/github-account.serv
 import { GithubConnectionsService } from '../src/github/services/github-connections.service';
 import {
   workspaceGitHubOrganizations,
+  workspaceOrganizations,
   users,
   workspaceMembers,
   workspaceSettings,
   workspaces,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 describe('Workspace settings (e2e)', () => {
   const githubApiClient = {
@@ -146,6 +148,14 @@ describe('Workspace settings (e2e)', () => {
       await db
         .delete(workspaceMembers)
         .where(eq(workspaceMembers.workspaceId, workspaceId));
+      // Entity rows created by the allow-list add flow restrict the workspace
+      // delete; release the policy links first.
+      await db
+        .delete(workspaceGitHubOrganizations)
+        .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+      await db
+        .delete(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.workspaceId, workspaceId));
       await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     }
     if (adminUserId) {
@@ -257,26 +267,23 @@ describe('Workspace settings (e2e)', () => {
         throw new Error('Failed to create other workspace');
       }
 
+      let otherEntityId: string | undefined;
       try {
-        const [targetRow] = await db
-          .insert(workspaceGitHubOrganizations)
-          .values({
-            workspaceId,
-            organizationLogin: 'Delete-Me',
-            normalizedLogin: 'delete-me',
-            createdByUserId: adminUserId,
-          })
-          .returning();
-        const [otherRow] = await db
-          .insert(workspaceGitHubOrganizations)
-          .values({
+        const { policy: targetRow } = await seedAllowedGitHubOrganization(db, {
+          workspaceId,
+          organizationLogin: 'Delete-Me',
+          normalizedLogin: 'delete-me',
+          createdByUserId: adminUserId,
+        });
+        const { policy: otherRow, entity: otherEntity } =
+          await seedAllowedGitHubOrganization(db, {
             workspaceId: otherWorkspace.id,
             organizationLogin: 'Keep-Me',
             normalizedLogin: 'keep-me',
             createdByUserId: adminUserId,
-          })
-          .returning();
-        if (!targetRow || !otherRow) {
+          });
+        otherEntityId = otherEntity.id;
+        if (!targetRow?.id || !otherRow?.id) {
           throw new Error(
             'Failed to create workspace GitHub organization rows',
           );
@@ -308,6 +315,11 @@ describe('Workspace settings (e2e)', () => {
           .where(
             eq(workspaceGitHubOrganizations.workspaceId, otherWorkspace.id),
           );
+        if (otherEntityId) {
+          await db
+            .delete(workspaceOrganizations)
+            .where(eq(workspaceOrganizations.id, otherEntityId));
+        }
         await db.delete(workspaces).where(eq(workspaces.id, otherWorkspace.id));
       }
     });

@@ -116,6 +116,7 @@ describe('ProjectImportsService GitHub project import', () => {
     getRepository: ReturnType<typeof vi.fn>;
     resolveImportableProject: ReturnType<typeof vi.fn>;
   };
+  let githubTasks: { resolveOwnerOrganizationId: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     inserts = [];
@@ -129,6 +130,9 @@ describe('ProjectImportsService GitHub project import', () => {
         url: 'https://github.com/orgs/approved-org/projects/7',
       })),
     };
+    githubTasks = {
+      resolveOwnerOrganizationId: vi.fn(async () => 'org-entity-1'),
+    };
   });
 
   function createService(db = createDbStub(inserts)) {
@@ -136,7 +140,7 @@ describe('ProjectImportsService GitHub project import', () => {
       db as never,
       members as never,
       github as never,
-      {} as never,
+      githubTasks as never,
     );
   }
 
@@ -152,11 +156,17 @@ describe('ProjectImportsService GitHub project import', () => {
       user,
       'PVT_kwDO',
     );
+    expect(githubTasks.resolveOwnerOrganizationId).toHaveBeenCalledWith(
+      expect.anything(),
+      'workspace-1',
+      'approved-org',
+    );
 
     const project = inserts.find((row) => 'name' in row.values);
     const ref = inserts.find((row) => 'externalKey' in row.values);
 
     expect(project?.values.name).toBe('approved-org/Real Board');
+    expect(project?.values.organizationId).toBe('org-entity-1');
     expect(ref?.values.externalUrl).toBe(
       'https://github.com/orgs/approved-org/projects/7',
     );
@@ -165,6 +175,20 @@ describe('ProjectImportsService GitHub project import', () => {
       githubProjectOwner: 'approved-org',
       githubProjectTitle: 'Real Board',
     });
+  });
+
+  it('leaves a board ungrouped when its owner resolves to no organization entity', async () => {
+    githubTasks.resolveOwnerOrganizationId.mockResolvedValueOnce(null);
+    const service = createService();
+
+    const response = await service.importGitHubProjects(user, {
+      githubProjects: [{ githubProjectId: 'PVT_kwDO', githubRepos: [] }],
+    });
+
+    expect(response.results[0]).toMatchObject({ status: 'imported' });
+    expect(
+      inserts.find((row) => 'name' in row.values)?.values.organizationId,
+    ).toBeNull();
   });
 
   it('refuses a board whose derived name an active project already holds', async () => {

@@ -30,6 +30,7 @@ export const importProjectFormSchema = createProjectFormSchema.extend({
 export type ImportProjectFormInput = z.infer<typeof importProjectFormSchema>;
 
 export const projectEditFormSchema = z.object({
+  name: z.string().trim().min(1, "Project name is required").max(255),
   defaultBillableForTasks: z.boolean(),
   timeRoundingStepMinutes: formRoundingStepSchema.nullable().optional(),
   managerUserId: z.string().nullable().optional(),

@@ -369,16 +369,16 @@ onMounted(load);
               :data-imported="option.importedProjectId !== null ? 'true' : 'false'"
               :data-addable="isBoardAddable(option) ? 'true' : 'false'"
             >
-              <span class="flex items-center gap-2">
+              <span class="flex min-w-0 flex-1 items-center gap-2">
                 <span
-                  class="text-[14px] font-semibold"
+                  class="min-w-0 truncate text-[14px] font-semibold"
                   :class="
                     isBoardAddable(option) ? 'text-text-dark' : 'text-text-muted'
                   "
                 >
                   {{ option.board.title }}
                 </span>
-                <span class="text-text-muted text-xs">
+                <span class="text-text-muted shrink-0 text-xs">
                   #{{ option.board.number }}
                 </span>
               </span>
@@ -391,7 +391,7 @@ onMounted(load);
               </span>
               <span
                 v-else
-                class="text-text-muted text-xs"
+                class="text-text-muted shrink-0 text-xs"
               >
                 {{ option.reason }}
               </span>

@@ -43,6 +43,31 @@ describe('ManagementTableRowAction', () => {
     expect(wrapper.find('svg').exists()).toBe(true);
   });
 
+  it('applies the compact sm size for sidebar rows so the name column keeps width', () => {
+    const wrapper = mount(ManagementTableRowAction, {
+      props: {
+        icon: TestIcon,
+        label: 'Rename',
+        size: 'sm',
+      },
+      global: {
+        directives: {
+          tooltip: {
+            mounted(el, binding) {
+              el.setAttribute('data-tooltip', String(binding.value));
+            },
+          },
+        },
+      },
+    });
+
+    const button = wrapper.get('button');
+
+    expect(button.classes()).toContain('h-8');
+    expect(button.classes()).toContain('w-8');
+    expect(button.classes()).not.toContain('h-11');
+  });
+
   it('re-emits click through an explicit component contract', async () => {
     const wrapper = mount(ManagementTableRowAction, {
       props: {

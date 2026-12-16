@@ -1,0 +1,37 @@
+meta {
+  name: Archive organization with cascade
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/organizations/{{organizationId}}/archive
+  body: none
+  auth: bearer
+}
+
+tests {
+  test("status is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("organization is archived", function() {
+    expect(res.body.organization.isArchived).to.equal(true);
+  });
+
+  test("reports affected counts", function() {
+    expect(res.body).to.have.property("affectedProjects");
+    expect(res.body).to.have.property("affectedTasks");
+    expect(res.body).to.have.property("stoppedRunningEntries");
+  });
+}
+
+docs {
+  Destructive cascade in one transaction: archives the organization, deactivates
+  its currently active projects, archives their tasks, and stops any running
+  timers (endedAt clamped, minimum 1s duration). Idempotent on already-archived
+  organizations - re-running is a no-op.
+
+  Run **Delete archived organization** after this: active organizations are
+  rejected with 409.
+}

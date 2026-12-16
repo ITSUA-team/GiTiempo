@@ -153,19 +153,19 @@ function getStepPresentation(
         case 'blocked':
           return {
             description:
-              'Return to this Settings card and retry the same organization login after you finish the earlier steps.',
+              'Retry the same organization login from this dialog after you finish the earlier steps.',
             title: 'Retry workspace allow-list check',
           };
         case 'ready':
           return {
             description:
-              'Return to this Settings card and retry the same organization login.',
+              'Retry the same organization login from this dialog.',
             title: 'Retry workspace allow-list check',
           };
         default:
           return {
             description:
-              'Retry the same organization login from this Settings card once GitHub access is ready.',
+              'Retry the same organization login from this dialog once GitHub access is ready.',
             title: 'Retry workspace allow-list check',
           };
       }

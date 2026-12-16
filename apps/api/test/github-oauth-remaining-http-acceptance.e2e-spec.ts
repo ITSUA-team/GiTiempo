@@ -30,6 +30,7 @@ import {
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
   workspaceMembers,
+  workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
 import { GithubAccountOauthClientService } from '../src/github/services/github-account-oauth-client.service';
@@ -209,6 +210,13 @@ describe('manual HTTP acceptance: remaining OAuth account-linking boundaries', (
   afterAll(async () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    // Entity rows created by the allow-list add flow restrict the workspace delete.
+    await db
+      .delete(workspaceGitHubOrganizations)
+      .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+    await db
+      .delete(workspaceOrganizations)
+      .where(eq(workspaceOrganizations.workspaceId, workspaceId));
     await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     for (const userId of createdUserIds) {
       await db.delete(users).where(eq(users.id, userId));
