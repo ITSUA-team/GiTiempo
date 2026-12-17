@@ -488,7 +488,7 @@ export class AuthGithubService {
     if (redirect) claims.redirect = redirect;
     if (challenge) claims.challenge = challenge;
     if (browser && browser !== 'chrome') claims.browser = browser;
-    return jwt.sign(claims, this.secret(), { expiresIn: '10m' });
+    return jwt.sign(claims, this.stateSecret(), { expiresIn: '10m' });
   }
 
   /**
@@ -514,7 +514,9 @@ export class AuthGithubService {
     token: string,
     cookieNonce: string | undefined,
   ): GithubStateClaims {
-    const decoded = jwt.verify(token, this.secret()) as GithubStateClaims;
+    const decoded = jwt.verify(token, this.stateSecret(), {
+      algorithms: ['HS256'],
+    }) as GithubStateClaims;
     if (
       decoded.purpose !== 'gh-login-state' ||
       typeof decoded.nonceHash !== 'string' ||
@@ -550,7 +552,9 @@ export class AuthGithubService {
   private resolveStateApp(state: string | undefined): GithubRedirectTarget {
     if (!state) return { app: 'user', browser: 'chrome' };
     try {
-      const decoded = jwt.verify(state, this.secret()) as GithubStateClaims;
+      const decoded = jwt.verify(state, this.stateSecret(), {
+        algorithms: ['HS256'],
+      }) as GithubStateClaims;
       if (
         decoded.purpose === 'gh-login-state' &&
         GITHUB_LOGIN_APPS.includes(decoded.app)
@@ -706,8 +710,11 @@ export class AuthGithubService {
     return url.toString();
   }
 
-  private secret(): string {
-    return this.config.get('JWT_ACCESS_SECRET', { infer: true });
+  // State is its own signing contract, separate from the session JWT secrets:
+  // the key that minted sessions or refresh tokens must not be able to forge
+  // OAuth state, and vice versa.
+  private stateSecret(): string {
+    return this.config.get('OAUTH_STATE_SECRET', { infer: true });
   }
 
   private requireConfig(key: keyof Env): string {

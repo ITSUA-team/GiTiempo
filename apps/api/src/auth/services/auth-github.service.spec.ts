@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Logger, UnauthorizedException } from '@nestjs/common';
+import jwt, { type JwtPayload } from 'jsonwebtoken';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthGithubService, type GithubLoginApp } from './auth-github.service';
 import { GithubAccountOauthClientService } from '../../github/services/github-account-oauth-client.service';
@@ -12,7 +13,10 @@ const env: Record<string, string> = {
   USER_SPA_URL: 'http://localhost:5173',
   ADMIN_SPA_URL: 'http://localhost:5174',
   GITHUB_SIGNIN_EXTENSION_REDIRECT_URL: 'https://abcdef.chromiumapp.org/',
+  // JWT_ACCESS_SECRET stays set here on purpose: state handling must not read
+  // it, and the rejection tests below prove that a state signed with it fails.
   JWT_ACCESS_SECRET: 'test-secret-value',
+  OAUTH_STATE_SECRET: 'test-state-secret-value',
   NODE_ENV: 'test',
 };
 const config = { get: (key: string) => env[key] } as never;
@@ -126,6 +130,27 @@ function startTransaction(
   );
   const state = new URL(url).searchParams.get('state')!;
   return { state, stateNonce };
+}
+
+/** Claims indistinguishable from a genuine state token, bound to the given nonce. */
+function boundStateClaims(nonce: string) {
+  return {
+    purpose: 'gh-login-state',
+    startedAt: Date.now(),
+    app: 'user',
+    nonceHash: createHash('sha256').update(nonce).digest('hex'),
+  };
+}
+
+/** Hand-minted token declaring `alg` with a signature that proves nothing. */
+function forgedStateToken(
+  alg: string,
+  signature: string,
+  claims: object,
+): string {
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encode({ alg, typ: 'JWT' })}.${encode(claims)}.${signature}`;
 }
 
 describe('AuthGithubService', () => {
@@ -752,6 +777,82 @@ describe('AuthGithubService', () => {
     expect(withoutCookie.searchParams.get('githubError')).toBe('state');
     expect(wrongCookie.searchParams.get('githubError')).toBe('state');
   });
+
+  it('signs state with the dedicated OAuth state secret, not a session secret', () => {
+    const { svc } = createService();
+    const { state, stateNonce } = startTransaction(svc);
+
+    const claims = jwt.verify(state, env.OAUTH_STATE_SECRET) as JwtPayload;
+    expect(claims).toMatchObject({
+      purpose: 'gh-login-state',
+      app: 'user',
+      nonceHash: createHash('sha256').update(stateNonce).digest('hex'),
+    });
+    expect(() => jwt.verify(state, env.JWT_ACCESS_SECRET)).toThrow();
+  });
+
+  it('rejects a state token signed with the session access secret', async () => {
+    const { svc } = createService();
+    const nonce = 'c'.repeat(64);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const redirect = new URL(
+      await svc.completeCallback({
+        code: 'abc',
+        state: jwt.sign(boundStateClaims(nonce), env.JWT_ACCESS_SECRET),
+        stateNonce: nonce,
+      }),
+    );
+
+    expect(redirect.searchParams.get('githubError')).toBe('state');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the session refresh secret', 'test-refresh-secret-value'],
+    ['a foreign unrelated secret', 'attacker-held-signing-secret'],
+  ])('rejects a state token signed with %s', async (_label, secret) => {
+    const { svc } = createService();
+    const nonce = 'c'.repeat(64);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const redirect = new URL(
+      await svc.completeCallback({
+        code: 'abc',
+        state: jwt.sign(boundStateClaims(nonce), secret),
+        stateNonce: nonce,
+      }),
+    );
+
+    expect(redirect.searchParams.get('githubError')).toBe('state');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['RS256', 'f'.repeat(64)],
+    ['none', ''],
+  ])(
+    'rejects a state token declaring the %s algorithm',
+    async (alg, signature) => {
+      const { svc } = createService();
+      const nonce = 'd'.repeat(64);
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+
+      const redirect = new URL(
+        await svc.completeCallback({
+          code: 'abc',
+          state: forgedStateToken(alg, signature, boundStateClaims(nonce)),
+          stateNonce: nonce,
+        }),
+      );
+
+      expect(redirect.searchParams.get('githubError')).toBe('state');
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns a GitHub denial to the app named in the state, not always the user app', async () => {
     const { svc } = createService();
