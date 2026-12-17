@@ -35,9 +35,9 @@
 
 ## 7. Deploy / infra (#648)
 
-- [ ] 7.1 Change the runtime stage of `apps/api/Dockerfile` to `ENV NODE_ENV="production"` and verify `./scripts/api-smoke-docker.sh` boots the image with readiness passing.
-- [ ] 7.2 Update `deploy/api/.env.example` (and `apps/api/.env.example` for consistency): `NODE_ENV=production`, `SWAGGER_ENABLED=false`, add the `OAUTH_STATE_SECRET=` placeholder with a staging-opts-into-development comment; verify the file diff against `docs/deployment.md` wording.
-- [ ] 7.3 Add a production-only step to `.github/workflows/deploy-api.yml` (in the VPS rollout portion) that asserts the remote `.env` sets `NODE_ENV=production` and fails the job otherwise, skipped for non-production environments; verify by dry-running the guard script body in CI parity (bash syntax check) and by reviewing environment selection wiring.
+- [x] 7.1 Change the runtime stage of `apps/api/Dockerfile` to `ENV NODE_ENV="production"` and verify `./scripts/api-smoke-docker.sh` boots the image with readiness passing.
+- [x] 7.2 Update `deploy/api/.env.example` (and `apps/api/.env.example` for consistency): `NODE_ENV=production`, `SWAGGER_ENABLED=false`, add the `OAUTH_STATE_SECRET=` placeholder with a staging-opts-into-development comment; verify the file diff against `docs/deployment.md` wording.
+- [x] 7.3 Add a production-only step to `.github/workflows/deploy-api.yml` (in the VPS rollout portion) that asserts the remote `.env` sets `NODE_ENV=production` and fails the job otherwise, skipped for non-production environments; verify by dry-running the guard script body in CI parity (bash syntax check) and by reviewing environment selection wiring.
 
 ## 8. Docs
 

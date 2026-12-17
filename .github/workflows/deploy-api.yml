@@ -267,6 +267,14 @@ jobs:
              ' .env > \"\$tmp_env\"
              mv \"\$tmp_env\" .env"
 
+          if [ "$DEPLOY_ENV" = "production" ]; then
+            if ! ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
+                "cd $remote_api_deploy_path && grep -Eq '^NODE_ENV=\"?production\"?\$' .env"; then
+              printf '::error::Production deploy requires NODE_ENV=production in the VPS runtime .env (edit %s/.env on the VPS and rerun the workflow)\n' "$API_DEPLOY_PATH"
+              exit 1
+            fi
+          fi
+
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
             "set -eu
              tmp_docker_config=\$(mktemp -d)

@@ -33,7 +33,7 @@ RUN pnpm install --frozen-lockfile --prod --filter @gitiempo/api...
 
 FROM node:24-bookworm-slim AS runtime
 
-ENV NODE_ENV="development"
+ENV NODE_ENV="production"
 ENV PORT="3000"
 
 WORKDIR /app
