@@ -316,9 +316,6 @@
           "400": {
             "description": "Invalid registration input or weak password"
           },
-          "409": {
-            "description": "Duplicate email"
-          },
           "429": {
             "description": "Too many registration attempts"
           },

@@ -7,6 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import { invites } from '../schemas/invites.schema';
 import { workspaceMembers } from '../../members/schemas/workspace-members.schema';
 import { InvitesService } from './invites.service';
 
@@ -598,6 +599,75 @@ describe('InvitesService resendInvite', () => {
     };
   }
 
+  // Unlike makeResendEnv, every select is dispatched by its FROM table so two
+  // interleaved resend calls each resolve their own invite and workspace rows,
+  // and every update writes into one shared digest holder (last writer wins).
+  function makeConcurrentResendEnv() {
+    const storedDigest = { value: pendingInvite.token };
+    const appliedDigests: string[] = [];
+
+    const inviteLimit = vi.fn().mockResolvedValue([{ ...pendingInvite }]);
+    const inviteWhere = vi.fn().mockReturnValue({ limit: inviteLimit });
+
+    const workspaceLimit = vi
+      .fn()
+      .mockResolvedValue([{ name: 'Test Workspace' }]);
+    const workspaceWhere = vi.fn().mockReturnValue({ limit: workspaceLimit });
+
+    const updateReturning = vi.fn().mockResolvedValue([{ ...pendingInvite }]);
+    const updateWhere = vi.fn().mockReturnValue({ returning: updateReturning });
+    const updateSet = vi.fn((values: { token: string }) => {
+      storedDigest.value = values.token;
+      appliedDigests.push(values.token);
+      return { where: updateWhere };
+    });
+
+    const db = {
+      select: vi.fn().mockImplementation(() => ({
+        from: (table: unknown) =>
+          table === invites
+            ? { where: inviteWhere }
+            : { where: workspaceWhere },
+      })),
+      transaction: vi.fn(),
+      update: vi.fn().mockReturnValue({ set: updateSet }),
+    };
+
+    const delivery = { deliver: vi.fn().mockResolvedValue(undefined) };
+    const firebase = {
+      generatePasswordSetupLink: vi
+        .fn()
+        .mockResolvedValue('https://firebase.test/reset'),
+      getOrCreateInvitedUserByEmail: vi
+        .fn()
+        .mockImplementation(async (email: string) => ({
+          uid: 'firebase-invitee',
+          email,
+          isExistingUser: false,
+        })),
+      verifyIdToken: vi.fn(),
+    };
+    const config = makeConfig();
+    const auth = {
+      prepareInvitationIdentity: vi.fn(async (email: string) =>
+        firebase.getOrCreateInvitedUserByEmail(email),
+      ),
+    };
+
+    return {
+      service: new InvitesService(
+        db as never,
+        firebase as never,
+        config as never,
+        delivery as never,
+        auth as never,
+      ),
+      delivery,
+      storedDigest,
+      appliedDigests,
+    };
+  }
+
   it('delivers a fresh token and swaps the stored digest on success', async () => {
     const { service, delivery, firebase, db, updateSet } = makeResendEnv();
 
@@ -717,5 +787,49 @@ describe('InvitesService resendInvite', () => {
 
     expect(delivery.deliver).toHaveBeenCalledTimes(1);
     expect(updateReturning).toHaveBeenCalledTimes(1);
+  });
+
+  // Two resends race while the invite stays pending: both deliver distinct
+  // raw links, both digest swaps land, and last-writer-wins leaves exactly
+  // one resolvable link. The accept/cancel races are covered by the two
+  // tests above, where the losing resend instead fails with 404.
+  it('keeps both concurrent resends of a pending invite successful so only one delivered link stays valid', async () => {
+    const { service, delivery, storedDigest, appliedDigests } =
+      makeConcurrentResendEnv();
+
+    const outcomes = await Promise.allSettled([
+      service.resendInvite('workspace-1', 'invite-1'),
+      service.resendInvite('workspace-1', 'invite-1'),
+    ]);
+
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') throw outcome.reason;
+      expect(outcome.value).toMatchObject({
+        id: 'invite-1',
+        status: 'pending',
+      });
+    }
+    expect(delivery.deliver).toHaveBeenCalledTimes(2);
+
+    const deliveredTokens = delivery.deliver.mock.calls.map((call) => {
+      const { inviteUrl } = call[0] as { inviteUrl: string };
+      const token = new URL(inviteUrl).searchParams.get('token');
+      if (!token) throw new Error('Expected raw token in delivered invite URL');
+      return token;
+    });
+    expect(new Set(deliveredTokens).size).toBe(2);
+    expect(deliveredTokens).not.toContain('invite-token');
+
+    expect([...appliedDigests].sort()).toEqual(
+      deliveredTokens.map(sha256Hex).sort(),
+    );
+    expect(appliedDigests).not.toContain(pendingInvite.token);
+    // Last-writer-wins digest state: exactly one of the delivered links can
+    // still resolve, so the two links were never valid simultaneously.
+    expect(
+      deliveredTokens.filter(
+        (token) => sha256Hex(token) === storedDigest.value,
+      ),
+    ).toHaveLength(1);
   });
 });

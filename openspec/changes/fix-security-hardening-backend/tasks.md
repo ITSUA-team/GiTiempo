@@ -8,9 +8,9 @@
 
 ## 2. API — runtime validation and logging (#648)
 
-- [ ] 2.1 Flip `SWAGGER_ENABLED` default to disabled in `apps/api/src/config/env.validation.ts` and verify existing tests stay green (`pnpm --filter @gitiempo/api test -- src/config/env.validation.spec.ts`).
-- [ ] 2.2 Add production validation rules for placeholder secrets (fragment-based rejection), `FIREBASE_AUTH_EMULATOR_HOST` (must be unset), the new always-required `OAUTH_STATE_SECRET` (min 32 chars), and confirm the existing GitHub App / `ENCRYPTION_KEY` 32-byte checks; extend `apps/api/src/config/env.validation.spec.ts` with one test per rejection plus safe-combination acceptance.
-- [ ] 2.3 Add a URL sanitizer in `apps/api/src/config/logger.config.ts` that redacts `code`, `state`, and `token` query values from logged request URLs in both compact and extended modes and verify with a unit test that a callback-shaped URL logs redacted values and paths stay intact.
+- [x] 2.1 Flip `SWAGGER_ENABLED` default to disabled in `apps/api/src/config/env.validation.ts` and verify existing tests stay green (`pnpm --filter @gitiempo/api test -- src/config/env.validation.spec.ts`).
+- [x] 2.2 Add production validation rules for placeholder secrets (fragment-based rejection), `FIREBASE_AUTH_EMULATOR_HOST` (must be unset), the new always-required `OAUTH_STATE_SECRET` (min 32 chars), and confirm the existing GitHub App / `ENCRYPTION_KEY` 32-byte checks; extend `apps/api/src/config/env.validation.spec.ts` with one test per rejection plus safe-combination acceptance.
+- [x] 2.3 Add a URL sanitizer in `apps/api/src/config/logger.config.ts` that redacts `code`, `state`, and `token` query values from logged request URLs in both compact and extended modes and verify with a unit test that a callback-shaped URL logs redacted values and paths stay intact.
 
 ## 3. API — neutral register response (#650 item 1)
 
@@ -26,12 +26,12 @@
 
 ## 5. API — OAuth state signing (#650 item 4)
 
-- [ ] 5.1 In `apps/api/src/auth/services/auth-github.service.ts`, sign state JWTs with `OAUTH_STATE_SECRET` and verify with `algorithms: ['HS256']` pinned in `signState`/`verifyBoundState`; update `auth-github.service.spec.ts` fixtures to supply the new secret and verify cases for: state signed with the legacy session secret rejected, foreign/algorithm-confused token rejected, normal flows still pass.
+- [x] 5.1 In `apps/api/src/auth/services/auth-github.service.ts`, sign state JWTs with `OAUTH_STATE_SECRET` and verify with `algorithms: ['HS256']` pinned in `signState`/`verifyBoundState`; update `auth-github.service.spec.ts` fixtures to supply the new secret and verify cases for: state signed with the legacy session secret rejected, foreign/algorithm-confused token rejected, normal flows still pass.
 
 ## 6. API verification
 
-- [ ] 6.1 Run `pnpm --filter @gitiempo/api lint && pnpm --filter @gitiempo/api typecheck && pnpm --filter @gitiempo/api test` and fix any regressions in this change's scope.
-- [ ] 6.2 Run `pnpm openapi:export` (build-based workflow, per `apps/api/AGENTS.md`) and confirm the exported contract reflects the dropped register-409 annotation and unchanged token-pair register schema.
+- [x] 6.1 Run `pnpm --filter @gitiempo/api lint && pnpm --filter @gitiempo/api typecheck && pnpm --filter @gitiempo/api test` and fix any regressions in this change's scope.
+- [x] 6.2 Run `pnpm openapi:export` (build-based workflow, per `apps/api/AGENTS.md`) and confirm the exported contract reflects the dropped register-409 annotation and unchanged token-pair register schema.
 
 ## 7. Deploy / infra (#648)
 
@@ -41,11 +41,11 @@
 
 ## 8. Docs
 
-- [ ] 8.1 Update `docs/deployment.md`: new required `OAUTH_STATE_SECRET` variable, production-mode default guidance, staging development-mode opt-in note, and a rollback note that re-hashed invite tokens are not reversible; verify the documented values match `deploy/api/.env.example` line for line.
+- [x] 8.1 Update `docs/deployment.md`: new required `OAUTH_STATE_SECRET` variable, production-mode default guidance, staging development-mode opt-in note, and a rollback note that re-hashed invite tokens are not reversible; verify the documented values match `deploy/api/.env.example` line for line.
 
 ## 9. Monorepo-wide verification (Definition of Done)
 
-- [ ] 9.1 Run `pnpm typecheck && pnpm lint` at the repo root and confirm no new errors.
-- [ ] 9.2 Run `pnpm test` at the repo root; both frontend suites included because shared contracts changed.
-- [ ] 9.3 Run `pnpm test:e2e` (Docker-backed API e2e) since auth registration, invites, and env wiring changed.
-- [ ] 9.4 Manually verify against the specs: duplicate register behaves neutrally, log lines for OAuth callback routes carry redacted `code`/`state`, and an invite accept works with a delivered-token link against a digest-only database.
+- [x] 9.1 Run `pnpm typecheck && pnpm lint` at the repo root and confirm no new errors.
+- [x] 9.2 Run `pnpm test` at the repo root; both frontend suites included because shared contracts changed.
+- [x] 9.3 Run `pnpm test:e2e` (Docker-backed API e2e) since auth registration, invites, and env wiring changed.
+- [ ] 9.4 Manually verify against the specs: duplicate register behaves neutrally, log lines for OAuth callback routes carry redacted `code`/`state`, and an invite accept works with a delivered-token link against a digest-only database. (Requires a staging deployment — manual verification against a deployed environment.)

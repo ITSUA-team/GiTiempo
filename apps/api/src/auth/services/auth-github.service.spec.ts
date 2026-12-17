@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Logger, UnauthorizedException } from '@nestjs/common';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -853,6 +853,35 @@ describe('AuthGithubService', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     },
   );
+
+  it('rejects a state token that is a cryptographically valid RS256 JWT, not only a spoofed header', async () => {
+    const { svc } = createService();
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const nonce = 'e'.repeat(64);
+    const state = jwt.sign(boundStateClaims(nonce), privateKey, {
+      algorithm: 'RS256',
+    });
+
+    // The signature is genuinely valid RS256 against the attacker's own key;
+    // only the pinned HS256 algorithm can exclude it.
+    expect(() =>
+      jwt.verify(state, publicKey, { algorithms: ['RS256'] }),
+    ).not.toThrow();
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const redirect = new URL(
+      await svc.completeCallback({ code: 'abc', state, stateNonce: nonce }),
+    );
+
+    expect(redirect.searchParams.get('githubError')).toBe('state');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it('returns a GitHub denial to the app named in the state, not always the user app', async () => {
     const { svc } = createService();
