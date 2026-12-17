@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import type { DrizzleDB } from '../../src/db/db.types';
 import { pendingEmailVerifications } from '../../src/db/schema';
 import request from 'supertest';
-import { sha256Hex } from './invite-token';
+import { sha256Hex } from '../../src/commons/utils/crypto';
 
 let forwardedForCounter = 1;
 

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   ConflictException,
   ForbiddenException,
@@ -21,6 +21,7 @@ import {
   type FirebaseAdminService,
 } from '../../auth/services/firebase-admin.interface';
 import { AuthService } from '../../auth/services/auth.service';
+import { sha256Hex } from '../../commons/utils/crypto';
 import { normalizeEmail } from '../../commons/utils/normalize-email';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DrizzleDB } from '../../db/db.types';
@@ -37,10 +38,6 @@ interface InviteDeliveryDetails {
   email: string;
   token: string;
   workspaceName: string;
-}
-
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 @Injectable()

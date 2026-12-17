@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   Inject,
   Injectable,
@@ -9,7 +9,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
 import type { Env } from '../../config/env.validation';
-import { DomainError } from '../../commons/errors/domain-error';
+import { sha256Hex } from '../../commons/utils/crypto';
+import { parseDurationToSeconds } from '../../commons/utils/duration';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DrizzleDB } from '../../db/db.types';
 import { users } from '../../users/schemas/users.schema';
@@ -382,7 +383,7 @@ export class RegistrationEmailWorkerService
     const rawToken = randomBytes(VERIFICATION_TOKEN_BYTES).toString(
       'base64url',
     );
-    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const tokenHash = sha256Hex(rawToken);
     const expiresAt = new Date(
       now.getTime() + this.settings.tokenTtlSeconds * 1_000,
     );
@@ -525,8 +526,9 @@ export function registrationWorkerSettingsFromEnv(
   config: ConfigService<Env, true>,
 ): Partial<RegistrationEmailWorkerSettings> {
   return {
-    tokenTtlSeconds: parseDurationSeconds(
+    tokenTtlSeconds: parseDurationToSeconds(
       config.get('REGISTRATION_VERIFICATION_TOKEN_TTL', { infer: true }),
+      'REGISTRATION_VERIFICATION_TOKEN_TTL',
     ),
     resendCooldownSeconds: config.get(
       'REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS',
@@ -539,24 +541,4 @@ export function registrationWorkerSettingsFromEnv(
       infer: true,
     }),
   };
-}
-
-function parseDurationSeconds(duration: string): number {
-  const match = /^(\d+)\s*([smhd]?)$/i.exec(duration.trim());
-  if (!match) {
-    throw DomainError.internal(
-      'invalid_duration_config',
-      `Invalid duration "${duration}" for REGISTRATION_VERIFICATION_TOKEN_TTL`,
-    );
-  }
-  const value = Number.parseInt(match[1]!, 10);
-  const unit = match[2]?.toLowerCase() ?? '';
-  const multipliers: Record<string, number> = {
-    '': 1,
-    s: 1,
-    m: 60,
-    h: 3_600,
-    d: 86_400,
-  };
-  return value * multipliers[unit]!;
 }

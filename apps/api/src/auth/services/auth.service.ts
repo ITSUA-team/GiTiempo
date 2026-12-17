@@ -1,5 +1,5 @@
 import { GithubAccountService } from '../../github/services/github-account.service';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -18,8 +18,9 @@ import type {
   RegisterRequest,
 } from '@gitiempo/shared';
 import type { Env } from '../../config/env.validation';
+import { sha256Hex } from '../../commons/utils/crypto';
+import { parseDurationToMs } from '../../commons/utils/duration';
 import { normalizeEmail } from '../../commons/utils/normalize-email';
-import { DomainError } from '../../commons/errors/domain-error';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DbTransaction, DrizzleDB } from '../../db/db.types';
 import {
@@ -70,10 +71,6 @@ export interface TokenPair {
 
 const POSTGRES_UNIQUE_VIOLATION = '23505';
 const USERS_EMAIL_LOOKUP_UNIQUE_INDEX = 'users_email_lookup_unique';
-
-function hashVerificationToken(rawToken: string): string {
-  return createHash('sha256').update(rawToken).digest('hex');
-}
 
 export type SocialIdentityProvider = 'google' | 'github' | 'invitation';
 
@@ -156,35 +153,6 @@ function isRegistrationDuplicateEmailConstraint(error: unknown): boolean {
   return constraint === USERS_EMAIL_LOOKUP_UNIQUE_INDEX;
 }
 
-/**
- * Parses a TTL string like `"15m"`, `"7d"`, `"3600s"`, or a bare number
- * of seconds, into milliseconds. Supports `s` / `m` / `h` / `d`.
- *
- * Kept local to this service because both the access-token `expiresIn`
- * (reported to the client) and the refresh-token `expires_at` (stored)
- * need a numeric duration, and `jsonwebtoken` itself only consumes the
- * string form for signing.
- */
-function parseDurationMs(input: string): number {
-  const trimmed = input.trim();
-  const match = /^(\d+)\s*([smhd]?)$/i.exec(trimmed);
-  if (!match) {
-    throw DomainError.internal(
-      'invalid_duration_config',
-      `Invalid duration: "${input}"`,
-    );
-  }
-  const value = Number.parseInt(match[1]!, 10);
-  const unit = match[2]?.toLowerCase() || 's';
-  const multipliers: Record<string, number> = {
-    s: 1_000,
-    m: 60_000,
-    h: 3_600_000,
-    d: 86_400_000,
-  };
-  return value * multipliers[unit]!;
-}
-
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -208,13 +176,13 @@ export class AuthService {
     private readonly googleIdTokens: GoogleIdTokenVerifier,
     private readonly registrationEmailQueue: RegistrationEmailQueueService,
   ) {
-    this.refreshTtlMs = parseDurationMs(
+    this.refreshTtlMs = parseDurationToMs(
       config.get('JWT_REFRESH_TTL', { infer: true }),
     );
-    this.accessTtlMs = parseDurationMs(
+    this.accessTtlMs = parseDurationToMs(
       config.get('JWT_ACCESS_TTL', { infer: true }),
     );
-    this.agedReservationThresholdMs = parseDurationMs(
+    this.agedReservationThresholdMs = parseDurationToMs(
       config.get('AUTH_AGED_RESERVATION_THRESHOLD', { infer: true }),
     );
     this.reservations = new IdentityReservationCoordinator(
@@ -599,7 +567,7 @@ export class AuthService {
     rawToken: string,
   ): Promise<RegistrationVerificationResponse> {
     const pending = await this.findClaimablePendingVerification(
-      hashVerificationToken(rawToken),
+      sha256Hex(rawToken),
     );
     if (!pending) throw createInvalidVerificationToken();
     return {
@@ -624,7 +592,7 @@ export class AuthService {
   async completeRegistration(
     input: CompleteRegistrationRequest,
   ): Promise<TokenPair> {
-    const tokenHash = hashVerificationToken(input.token);
+    const tokenHash = sha256Hex(input.token);
     const pending = await this.findClaimablePendingVerification(tokenHash);
     if (!pending) throw createInvalidVerificationToken();
 
