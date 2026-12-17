@@ -269,8 +269,10 @@ jobs:
 
           if [ "$DEPLOY_ENV" = "production" ]; then
             if ! ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
-                "cd $remote_api_deploy_path && grep -Eq '^NODE_ENV=\"?production\"?\$' .env"; then
-              printf '::error::Production deploy requires NODE_ENV=production in the VPS runtime .env (edit %s/.env on the VPS and rerun the workflow)\n' "$API_DEPLOY_PATH"
+                "cd $remote_api_deploy_path && \
+                 grep -Eq '^NODE_ENV=\"?production\"?\$' .env && \
+                 ! grep -E '^NODE_ENV=' .env | grep -Eqv '^NODE_ENV=\"?production\"?\$'"; then
+              printf '::error::Production deploy requires NODE_ENV=production as the only NODE_ENV value in the VPS runtime .env (edit %s/.env on the VPS and rerun the workflow)\n' "$API_DEPLOY_PATH"
               exit 1
             fi
           fi

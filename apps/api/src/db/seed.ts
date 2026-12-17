@@ -2,13 +2,13 @@
  * Idempotent API dev seed script.
  * Run with `pnpm --filter @gitiempo/api db:seed`.
  */
+import { createHash } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { users } from '../users/schemas/users.schema';
 import { workspaces } from '../workspaces/schemas/workspaces.schema';
 import { workspaceSettings } from '../workspaces/schemas/workspace-settings.schema';
-import { createHash } from 'node:crypto';
 import type { WorkspaceRole } from '@gitiempo/shared';
 import { workspaceMembers } from '../members/schemas/workspace-members.schema';
 import { invites } from '../invites/schemas/invites.schema';

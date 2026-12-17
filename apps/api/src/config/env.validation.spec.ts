@@ -56,7 +56,14 @@ describe('validate', () => {
       JWT_REFRESH_SECRET: 'replace-with-at-least-32-characters',
       OAUTH_STATE_SECRET: 'replace-with-at-least-32-characters',
       GITHUB_APP_CLIENT_SECRET: 'change-me',
+      GITHUB_APP_PRIVATE_KEY:
+        '-----BEGIN PRIVATE KEY-----\\nreplace-with-github-app-private-key',
+      GITHUB_APP_WEBHOOK_SECRET: 'replace-with-github-app-webhook-secret',
       GITHUB_SIGNIN_CLIENT_SECRET: 'change-me',
+      FIREBASE_CLIENT_EMAIL: 'replace-with-firebase-client-email@example.com',
+      FIREBASE_PRIVATE_KEY:
+        '-----BEGIN PRIVATE KEY-----\\nreplace-with-firebase-private-key',
+      SMTP_PASSWORD: 'replace-with-smtp-password',
       ENCRYPTION_KEY: 'change-me',
     };
     for (const [key, value] of Object.entries(placeholderValues)) {
