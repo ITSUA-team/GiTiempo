@@ -50,7 +50,8 @@
       "sharp": "0.35.5",
       "js-yaml@5": "5.4.1",
       "schema-utils": "4.7.0",
-      "@vitest/mocker": "4.1.12"
+      "@vitest/mocker": "4.1.12",
+      "websocket-driver": ">=0.8.0"
     }
   }
 }
