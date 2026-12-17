@@ -100,6 +100,18 @@ export function useMembersTableState({
     }
   }, { flush: 'sync' });
 
+  const hasActiveFilters = computed(() =>
+    filters.global.trim() !== '' ||
+    filters.memberQuery.trim() !== '' ||
+    filters.role !== null ||
+    filters.projectIds.length > 0 ||
+    filters.lastActive !== 'any',
+  );
+
+  function clearFilters(): void {
+    Object.assign(filters, createDefaultFilters());
+  }
+
   function updateFilters(update: MembersTableFilterUpdate): void {
     pendingAssignmentEdit.value = null;
     if ('global' in update) {
@@ -292,6 +304,8 @@ export function useMembersTableState({
     emptyDescription,
     expandedRows,
     filters,
+    hasActiveFilters,
+    clearFilters,
     lastActiveFilterOptions,
     pendingAssignmentEdit,
     retainAssignmentEdit,

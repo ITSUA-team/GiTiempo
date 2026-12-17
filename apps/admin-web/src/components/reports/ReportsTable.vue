@@ -26,6 +26,8 @@ import InputText from 'primevue/inputtext';
 import Skeleton from 'primevue/skeleton';
 import Select from 'primevue/select';
 
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
+import { countActiveReportFilters } from '@/lib/saved-report-config';
 import ManagementDesktopRowSkeleton from '@/components/loading/ManagementDesktopRowSkeleton.vue';
 import {
   adminTableBodyRowClass,
@@ -64,6 +66,9 @@ const props = defineProps<{
 }>();
 
 const filters = defineModel<ReportTableFilters>('filters', { required: true });
+const emit = defineEmits<{ clearFilters: [] }>();
+const hasActiveFilters = computed(() => countActiveReportFilters(filters.value) > 0);
+const clearDescription = 'Clears table filters and keeps the date range, grouping and selected report.';
 const dateRange = defineModel<DateRangeValue>('dateRange', { required: true });
 const grouping = defineModel<ReportGrouping>('grouping', { required: true });
 const isMobileViewport = useIsMobileViewport();
@@ -75,6 +80,15 @@ const datePickerStyle = computed(() => {
 });
 const projectFilterSuggestions = ref<ReportFilterOption[]>([]);
 const memberFilterSuggestions = ref<ReportFilterOption[]>([]);
+const autocompleteReset = ref(0);
+
+function clearFilters(): void {
+  // A queued PrimeVue completion can survive blur. Replace both input sessions.
+  autocompleteReset.value++;
+  projectFilterSuggestions.value = [];
+  memberFilterSuggestions.value = [];
+  emit('clearFilters');
+}
 
 const selectedProjectFilterOption = computed(
   () =>
@@ -266,7 +280,10 @@ function handleMemberFilterUpdate(
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div
+    class="flex flex-col gap-4"
+    data-filter-surface
+  >
     <div>
       <SectionHeader title="Results">
         <template #actions>
@@ -285,6 +302,7 @@ function handleMemberFilterUpdate(
               <InputIcon class="pi pi-search text-text-muted" />
               <InputText
                 :model-value="filters.global"
+                data-filter-search
                 aria-label="Search report rows"
                 class="h-[38px] w-full rounded-[6px] text-[14px]"
                 placeholder="Search report rows"
@@ -292,6 +310,11 @@ function handleMemberFilterUpdate(
               />
             </IconField>
 
+            <ClearFiltersButton
+              v-if="!isMobileViewport && hasActiveFilters"
+              :aria-description="clearDescription"
+              @clear="clearFilters"
+            />
             <slot name="actions" />
           </div>
         </template>
@@ -308,6 +331,7 @@ function handleMemberFilterUpdate(
             class="text-text-muted text-[12px] font-medium"
           >Project</label>
           <FilterAutoComplete
+            :key="`project-${autocompleteReset}`"
             append-to="self"
             input-id="mobile-report-project-filter"
             :model-value="selectedProjectFilterOption"
@@ -327,6 +351,7 @@ function handleMemberFilterUpdate(
             class="text-text-muted text-[12px] font-medium"
           >Member</label>
           <FilterAutoComplete
+            :key="`member-${autocompleteReset}`"
             append-to="self"
             input-id="mobile-report-member-filter"
             :model-value="selectedMemberFilterOption"
@@ -402,6 +427,13 @@ function handleMemberFilterUpdate(
           </div>
         </div>
       </div>
+
+      <ClearFiltersButton
+        v-if="hasActiveFilters"
+        class="self-end"
+        :aria-description="clearDescription"
+        @clear="clearFilters"
+      />
 
       <div class="flex flex-col gap-3">
         <template v-if="loading && rows.length === 0">
@@ -605,6 +637,7 @@ function handleMemberFilterUpdate(
           >
             <div class="flex min-w-0 flex-1 items-center gap-2 px-3">
               <FilterAutoComplete
+                :key="`project-${autocompleteReset}`"
                 class="w-[180px]"
                 :model-value="selectedProjectFilterOption"
                 aria-label="Filter report rows by project"
@@ -617,6 +650,7 @@ function handleMemberFilterUpdate(
                 @update:model-value="handleProjectFilterUpdate"
               />
               <FilterAutoComplete
+                :key="`member-${autocompleteReset}`"
                 class="w-[180px]"
                 :model-value="selectedMemberFilterOption"
                 aria-label="Filter report rows by member"

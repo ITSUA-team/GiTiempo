@@ -256,6 +256,12 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     expect(namedByLabels).toEqual(['Type', 'Date range', 'Sort', 'Project', 'User']);
   });
 
+  it('keeps one reset in the count row when no activities match', () => {
+    const wrapper = mountActivityFeed(createFeedProps({ hasActiveFilters: true, matchingCount: 0, rows: [] }));
+    expect(wrapper.findAll('button').filter(button => button.text() === 'Clear filters')).toHaveLength(1);
+    expect(findCountRow(wrapper)?.text()).toContain('Clear filters');
+  });
+
   it('renders the result count and clear filters in a horizontal row', async () => {
     const wrapper = mountActivityFeed(createFeedProps({ hasActiveFilters: true }));
 
@@ -271,7 +277,7 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     const clearButton = countRow
       ?.findAll('button')
       .find((button) => button.text() === 'Clear filters');
-    expect(clearButton?.classes()).toContain('h-[38px]');
+    expect(clearButton?.classes()).toContain('min-h-[44px]');
 
     await clearButton?.trigger('click');
 

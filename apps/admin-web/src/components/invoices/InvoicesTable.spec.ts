@@ -305,6 +305,26 @@ describe('InvoicesTable', () => {
     expect(checkboxes.every(input => !input.element.disabled)).toBe(true);
   });
 
+  it.each([true, false])('keeps one reset above results through load and empty states (mobile %s)', async (isMobileViewport) => {
+    const wrapper = mountInvoicesTable({ isMobileViewport });
+    const actions = () => wrapper.findAll('[data-testid="invoices-clear-filters"]');
+    expect(actions()).toHaveLength(0);
+    await wrapper.setProps({ hasActiveFilters: true, filters: { ...defaultFilters, status: 'paid' } });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ loading: true });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ rows: [] });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ loading: false });
+    expect(actions()).toHaveLength(1);
+    expect(wrapper.text()).toContain('No matching invoices');
+    await wrapper.setProps({ hasActiveFilters: false, filters: defaultFilters, emptyPersonalGroup: true });
+    expect(actions()).toHaveLength(0);
+    expect(wrapper.text()).toContain('Browse all invoices');
+    expect(wrapper.text()).toContain('Create invoice');
+    wrapper.unmount();
+  });
+
   it('offers to clear filters after a successful empty result', async () => {
     const wrapper = mountInvoicesTable({ rows: [], filters: { ...defaultFilters, search: 'missing' } });
     await wrapper.setProps({ hasActiveFilters: true });

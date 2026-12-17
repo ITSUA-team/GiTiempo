@@ -77,6 +77,8 @@ const {
   emptyDescription: projectTableEmptyDescription,
   expandedRows: projectTableExpandedRows,
   filters: projectTableFilters,
+  hasActiveFilters,
+  clearFilters,
   hoursFilterOptions,
   memberFilterOptions,
   rows: projectTableRows,
@@ -191,11 +193,15 @@ onScopeDispose(() => {
         />
       </div>
 
-      <SurfaceCard padding-class="p-6">
+      <SurfaceCard
+        data-filter-surface
+        padding-class="p-6"
+      >
         <ProjectsTable
           :empty-description="projectTableEmptyDescription"
           :expanded-rows="projectTableExpandedRows"
           :filters="projectTableFilters"
+          :has-active-filters="hasActiveFilters"
           :hours-filter-options="hoursFilterOptions"
           :is-mobile-viewport="isMobileViewport"
           :loading="loading"
@@ -203,6 +209,7 @@ onScopeDispose(() => {
           :rows="projectTableRows"
           :source-filter-options="sourceFilterOptions"
           :visibility-filter-options="visibilityFilterOptions"
+          @clear-filters="clearFilters"
           @edit-project="handleEditProject"
           @new-project="handleNewProject"
           @update:expanded-rows="setProjectTableExpandedRows"

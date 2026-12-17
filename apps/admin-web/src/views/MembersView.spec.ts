@@ -93,11 +93,13 @@ const MembersTableStub = {
     'edit-member',
     'invite-member',
     'update:expandedRows',
+    'clear-filters',
     'update:filters',
   ],
   props: {
     emptyDescription: { type: String, required: true },
     expandedRows: { type: Object, required: true },
+    hasActiveFilters: Boolean,
     filters: { type: Object, required: true },
     isMobileViewport: { type: Boolean, required: true },
     lastActiveFilterOptions: { type: Array, required: true },
@@ -415,6 +417,7 @@ describe('MembersView', () => {
       const table = wrapper.getComponent({ name: 'MembersTable' });
       testMocks.updateMemberRole.mockImplementationOnce(() => {
         expect(table.props('memberEditingDisabled')).toBe(false);
+        table.vm.$emit('clear-filters');
         roleFilter.vm.$emit('update:modelValue', 'admin');
         table.vm.$emit('update:expandedRows', {});
         otherName().element.click();
@@ -426,6 +429,8 @@ describe('MembersView', () => {
       expect(activeName().element.disabled).toBe(true);
       expect(otherName().element.disabled).toBe(true);
       expect(roleFilter.props('disabled')).toBe(true);
+      expect(table.props('filters').role).toBe('pm');
+      expect(table.getComponent({ name: 'ClearFiltersButton' }).props('disabled')).toBe(true);
       activeName().element.click();
       otherName().element.click();
       await flushPromises();
@@ -837,6 +842,15 @@ describe('MembersView', () => {
     expect(wrapper.get('[data-testid="members-table"]').text()).toContain(
       '1 rows | 0 project filters | loading=false | search=pat',
     );
+    const table = wrapper.getComponent(MembersTableStub);
+    expect(table.props('hasActiveFilters')).toBe(true);
+    table.vm.$emit('clear-filters');
+    await flushPromises();
+    expect(table.props('hasActiveFilters')).toBe(false);
+    expect(table.props('rows')).toHaveLength(2);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
+    expect(testMocks.listInvites).toHaveBeenCalledTimes(1);
   });
 
   it('renders request errors with a retry action', async () => {
@@ -1098,6 +1112,59 @@ describe('MembersView', () => {
       expect(table.props('rows')).toHaveLength(0);
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('retains a failed assignment draft after clearing filters and remounting the editor on mobile', async () => {
+    const viewport = new EventTarget();
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: false,
+      media,
+      addEventListener: viewport.addEventListener.bind(viewport),
+      removeEventListener: viewport.removeEventListener.bind(viewport),
+    }));
+    const member = { ...createMember(), workspaceId: 'A', projectsAssignedCount: 2 };
+    const orion = { id: 'project-1', name: 'Orion', isActive: true, members: [member] };
+    const vega = { id: 'project-2', name: 'Vega', isActive: true, members: [member] };
+    testMocks.listMembers.mockResolvedValueOnce([member]).mockResolvedValue([{ ...member, projectsAssignedCount: 1 }]);
+    testMocks.listProjects.mockResolvedValueOnce([orion, vega]).mockResolvedValue([{ ...orion, members: [] }, vega]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.removeAssignment.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Vega unavailable'));
+    const wrapper = mountMembersView(workspaceToken('A'), true);
+
+    try {
+      await flushPromises();
+      const table = wrapper.getComponent({ name: 'MembersTable' });
+      const editor = () => wrapper.getComponent({ name: 'MemberEditForm' });
+      await table.get('input[aria-label="Search members"]').setValue('Pat');
+      await table.get(`[data-testid="member-name-${member.id}"]`).trigger('click');
+      const desktopEditor = editor();
+      const desktopForm = desktopEditor.get('form').element;
+      for (const project of [orion, vega]) {
+        await desktopEditor.get(`[data-pc-section="chipitem"][aria-label="${project.name}"] [data-pc-section="removeicon"]`).trigger('click');
+      }
+      await desktopEditor.get('form').trigger('submit');
+      await flushPromises();
+      expect(testMocks.errorToast).toHaveBeenCalledWith('Vega unavailable', expect.anything());
+      expect(editor().props('saving')).toBe(false);
+
+      await table.getComponent({ name: 'ClearFiltersButton' }).get('button').trigger('click');
+      expect(table.findComponent({ name: 'ClearFiltersButton' }).exists()).toBe(false);
+      viewport.dispatchEvent(Object.assign(new Event('change'), { matches: true }));
+      await flushPromises();
+      expect(table.get(`[data-testid="member-mobile-name-${member.id}"]`).attributes('aria-expanded')).toBe('true');
+      expect(editor().get('form').element).not.toBe(desktopForm);
+      expect(editor().findAll('[data-pc-section="chipitem"]')).toHaveLength(0);
+
+      await editor().get('form').trigger('submit');
+      await flushPromises();
+      expect(testMocks.removeAssignment.mock.calls).toEqual([
+        [orion.id, member.userId], [vega.id, member.userId], [vega.id, member.userId],
+      ]);
+      expect(wrapper.findComponent({ name: 'MemberEditForm' }).exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
     }
   });
 

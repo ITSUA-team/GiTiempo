@@ -125,6 +125,10 @@ watch(
 );
 onScopeDispose(savedReports.reset);
 
+function clearTableFilters(): void {
+  tableFilters.value = createDefaultReportTableFilters();
+}
+
 /**
  * Clears the loaded preset and resets grouping, scope, and column filters.
  * The date window is deliberately preserved — resetting it mid-analysis is
@@ -133,7 +137,7 @@ onScopeDispose(savedReports.reset);
 function startNewReport(): void {
   savedReports.clearActive();
   grouping.value = [...defaultReportGrouping];
-  tableFilters.value = createDefaultReportTableFilters();
+  clearTableFilters();
 }
 
 async function handleSaveReport(): Promise<void> {
@@ -376,6 +380,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           :loading="loading || isDateRangeChangePending"
           :project-options="projectOptions"
           :member-options="memberOptions"
+          @clear-filters="clearTableFilters"
         >
           <template #actions>
             <Button

@@ -818,6 +818,94 @@ describe('Time Entries', () => {
     wrapper.unmount();
   });
 
+  it.each([false, true])('clears all entry filters once within the selected project (mobile: %s)', async viewport => {
+    mobile.value = viewport;
+    mocks.list.mockResolvedValue(response([editable], 21));
+    const { wrapper } = render({ attachToDocument: true });
+    await flushPromises();
+    const resets = () => wrapper.findAll('button').filter(button => button.text() === 'Clear filters');
+    const search = wrapper.get('input[aria-label="Search entries"]');
+    await search.setValue('  ');
+    expect(resets()).toHaveLength(0);
+    await search.setValue('historic');
+    const member = wrapper.getComponent(AutoComplete);
+    member.vm.$emit('update:modelValue', { ...past, label: past.displayName });
+    const picker = wrapper.getComponent(SharedUi.DateRangePicker);
+    const day = new Date(2026, 3, 17);
+    picker.vm.$emit('update:modelValue', [day, day]);
+    await flushPromises();
+    picker.vm.$emit('update:modelValue', null);
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({ search: 'historic', userId: past.id, dateFrom: undefined }));
+    picker.vm.$emit('update:modelValue', [day, day]);
+    await flushPromises();
+    await wrapper.get('button[aria-label="Next page"]').trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 2, expect.anything());
+    const before = mocks.list.mock.calls.length;
+    expect(resets()).toHaveLength(1);
+    await resets()[0]!.trigger('click');
+    await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(before + 1);
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, {
+      search: undefined, userId: undefined, dateFrom: undefined, dateTo: undefined,
+    });
+    expect(resets()).toHaveLength(0);
+    expect(wrapper.getComponent(AutoComplete).props('modelValue')).toBeNull();
+    expect(document.activeElement).toBe(search.element);
+    wrapper.unmount();
+  });
+
+  it('discards a pending member autocomplete when clearing filters', async () => {
+    const { wrapper } = render({ attachToDocument: true });
+    try {
+      await flushPromises();
+      vi.useFakeTimers();
+      const search = wrapper.get('input[aria-label="Search entries"]');
+      await search.setValue('historic');
+      const memberInput = () => wrapper.get<HTMLInputElement>('input[aria-label="Filter by member"]');
+      await memberInput().setValue('Former');
+      const reset = wrapper.findAll('button').find(button => button.text() === 'Clear filters')!;
+      reset.element.focus();
+      await reset.trigger('click');
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(document.activeElement).toBe(search.element);
+      expect(memberInput().element.value).toBe('');
+      expect(memberInput().attributes('aria-expanded')).toBe('false');
+      const labels = () => wrapper.getComponent(AutoComplete).props('suggestions')?.map(option => option.label);
+      expect(labels()).toEqual(expect.arrayContaining([past.displayName, active.displayName]));
+
+      await memberInput().setValue('Active');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(memberInput().attributes('aria-expanded')).toBe('true');
+      expect(labels()).toEqual([active.displayName]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('discards a partial picker session on reset even with no applied date', async () => {
+    const { wrapper } = render();
+    await flushPromises();
+    await wrapper.get('input[aria-label="Search entries"]').setValue('historic');
+    const picker = wrapper.getComponent(DatePicker);
+    picker.vm.$emit('show');
+    picker.vm.$emit('update:modelValue', [new Date(2026, 3, 17), null]);
+    await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === 'Clear filters')!.trigger('click');
+    await flushPromises();
+    picker.vm.$emit('hide');
+    await wrapper.get('input[aria-label="Filter by date range"]').trigger('focus');
+    wrapper.getComponent(DatePicker).vm.$emit('show');
+    await flushPromises();
+    await wrapper.get('[data-testid="date-range-cancel"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.getComponent(SharedUi.DateRangePicker).props('modelValue')).toBeNull();
+    expect(mocks.list).toHaveBeenLastCalledWith(alpha.id, 1, expect.objectContaining({ dateFrom: undefined, dateTo: undefined }));
+    wrapper.unmount();
+  });
+
   it('restarts pagination and keeps historical member filters scoped to the selected project', async () => {
     mocks.list.mockResolvedValueOnce(response([editable], 21)).mockResolvedValue(response([], 21, 2));
     const { wrapper } = render();

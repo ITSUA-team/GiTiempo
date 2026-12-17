@@ -81,6 +81,19 @@ export function useProjectsTableState({ members, projects }: UseProjectsTableSta
   const filters = reactive<ProjectsTableFilters>(createDefaultFilters());
   const expandedRows = ref<ProjectsTableExpandedRows>({});
 
+  const hasActiveFilters = computed(() =>
+    filters.global.trim() !== '' ||
+    filters.projectQuery.trim() !== '' ||
+    filters.source !== null ||
+    filters.memberIds.length > 0 ||
+    filters.hours !== 'any' ||
+    filters.visibility !== null,
+  );
+
+  function clearFilters(): void {
+    updateFilters(createDefaultFilters());
+  }
+
   function updateFilters(update: ProjectsTableFilterUpdate): void {
     if ('global' in update) {
       filters.global = update.global ?? '';
@@ -232,6 +245,8 @@ export function useProjectsTableState({ members, projects }: UseProjectsTableSta
     emptyDescription,
     expandedRows,
     filters,
+    hasActiveFilters,
+    clearFilters,
     hoursFilterOptions,
     memberFilterOptions,
     rows,

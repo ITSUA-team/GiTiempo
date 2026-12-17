@@ -241,6 +241,34 @@ describe('useProjectsTableState', () => {
     expect(rowNames(state)).toEqual(['Billing API', 'Legacy Project']);
   });
 
+  it('detects each effective filter and restores fresh defaults together', () => {
+    const { state } = createState();
+    const defaults = { ...state.filters };
+    const initial = state.rows.value;
+    state.updateFilters({ global: '  ', projectQuery: '  ' });
+    expect(state.hasActiveFilters.value).toBe(false);
+    const active = {
+      global: 'archived',
+      hours: 'tracked',
+      memberIds: ['user-3'],
+      projectQuery: 'billing',
+      source: 'manual',
+      visibility: 'private',
+    } as const;
+    for (const [key, value] of Object.entries(active)) {
+      state.updateFilters({ [key]: value });
+      expect(state.hasActiveFilters.value).toBe(true);
+      state.clearFilters();
+      expect(state.hasActiveFilters.value).toBe(false);
+      expect(state.filters).toEqual(defaults);
+    }
+    state.updateFilters({ ...active, memberIds: [...active.memberIds] });
+    state.clearFilters();
+    expect(state.filters).toEqual(defaults);
+    expect(state.rows.value).toEqual(initial);
+    expect(state.hoursFilterOptions.map(({ label }) => label)).toEqual(['Any', 'Tracked', '40h+', 'No hours']);
+  });
+
   it('applies filter updates and normalizes cleared controls', () => {
     const { state } = createState();
 
@@ -291,6 +319,8 @@ describe('useProjectsTableState', () => {
     state.updateFilters({ projectQuery: 'billing' });
     await nextTick();
 
+    state.clearFilters();
+    await nextTick();
     expect(state.expandedRows.value).toEqual({});
   });
 

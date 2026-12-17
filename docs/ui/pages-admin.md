@@ -10,6 +10,7 @@
 
 ## Dashboard
 
+- Keep the single Recent Activity reset at the end of the wrapping desktop toolbar or opposite the mobile result count. Sorting alone activates it.
 - Initial page load uses a skeleton matching the dashboard header, summary cards, and recent activity feed.
 - Four summary stat cards use existing API-backed workspace metrics only. Admin users see Active Members, Hours This Week, Pending Invites, and Active Projects. PM users use PM-safe project/report metrics only and must not call member or invite management clients.
 - Hours This Week is derived from the reports/time endpoint using a frontend-supplied local-week window: local Monday at `00:00:00.000` through the current request time, converted to ISO timestamps. Member, invite, and project metrics are derived only from endpoints allowed for the current role.
@@ -20,10 +21,10 @@
 - Filter semantics: when no types are selected every type is included; date presets match rows by activity timestamp relative to the current date, the default Any time includes every timestamp, and clearing the control returns to Any time; selecting a project excludes rows not associated with any project and clearing it restores rows regardless of project association; selecting a user excludes rows not associated with any user and clearing it restores rows regardless of user association; text search matches activity description case-insensitively and clearing it restores rows matching the remaining filters.
 - Sort options: Newest first orders by timestamp descending (default), Oldest first orders by timestamp ascending, and By type groups rows alphabetically by activity type (Invite, Member, Project, Time) with each group sorted newest first.
 - A result count (`X of Y activities`) renders between the filter bar and the feed and updates immediately when any filter or sort changes. A `Clear filters` action renders only when any filter is non-default or the sort differs from Newest first; activating it resets every filter and the sort to their defaults so all available rows are shown.
-- When activity rows exist but none match the active filters, the feed renders a no-match message offering `Clear filters` instead of the shared empty state used when no rows can be derived at all.
+- When activity rows exist but none match the active filters, the feed renders a no-match message with the single `Clear filters` action remaining in the filter area instead of the shared empty state used when no rows can be derived at all.
 - The `View all activity` / `Show less` toggle operates on the filtered result set: it previews the first five matching rows, expands to all matching rows locally, can collapse back to the five-row preview, and is not rendered when filters reduce the matching rows to five or fewer.
 - PM dashboards keep the project, type, date-range, text-search, and sort controls; the user filter is hidden because member and invite data are not fetched for the PM role.
-- Below 640px the filter bar stays always visible and stacks vertically with a visible text label above each control (`Search`, `Type`, `Date range`, `Project`, `User`, `Sort`) set in `text-text-muted text-[12px] font-medium`. The Search and Type rows take the full width, Date range and Sort share an adaptive `grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3` pair that collapses to a single column on narrow phones to prevent placeholder truncation, Project and User share the next adaptive pair (Project takes the full row when the user filter is hidden for PM), and the result count and `Clear filters` action share one flex `justify-between` row beneath the stack. Every control is `w-full` at the shared 38px height, the `Clear filters` action keeps a 38px touch target, and opened dropdown option rows keep a minimum 44px height for touch.
+- Below 640px the filter bar stays always visible and stacks vertically with a visible text label above each control (`Search`, `Type`, `Date range`, `Project`, `User`, `Sort`) set in `text-text-muted text-[12px] font-medium`. The Search and Type rows take the full width, Date range and Sort share an adaptive `grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3` pair that collapses to a single column on narrow phones to prevent placeholder truncation, Project and User share the next adaptive pair (Project takes the full row when the user filter is hidden for PM), and the result count and `Clear filters` action share one flex `justify-between` row beneath the stack. Every control is `w-full` at the shared 38px height, the `Clear filters` action has a minimum 44px mobile touch target, and opened dropdown option rows keep a minimum 44px height for touch.
 - On viewports 640px and wider the filters render in a horizontal row without per-control labels; when the combined control widths exceed the available card width (roughly tablet through small-desktop viewports), the controls wrap onto additional lines within the card instead of shrinking. The type and date filters are fixed at 150px, the project and user filters at 190px, and sort at 170px so project and user names truncate less often; the text search input fills the remaining horizontal space on its line up to a 360px maximum so search stays usable without starving the dropdown filters. No filter overflows the card or requires horizontal scrolling.
 - Activity type labels are not rendered as visible tags; expose the type on the circular indicator with the same PrimeVue `v-tooltip` treatment used by navigation and with `aria-label`.
 - Request failures render the standard retryable request-error surface and toast feedback; do not collapse failed required requests into empty/default dashboard content.
@@ -31,6 +32,7 @@
 
 ## Reports Page
 
+- Clear filters resets table search, project, member, Hours, Billable, Billable % and Last activity only. Preserve the date range, grouping, collapsed nodes and selected preset. Recompute unsaved state without saving or refetching. Keep the action near search on desktop and below mobile filters, separate from New report and Export. Its accessible description is “Clears table filters and keeps the date range, grouping and selected report.”
 - Saved-report creation, save, rename, and deletion update selection, preset names, and Saved/Unsaved state quietly without replacement collection reads. Export retains an explicit `Download started` acknowledgement after generation and handoff to the browser; it does not claim the file was saved to disk. Generation/download errors remain visible.
 
 - Initial report load uses a skeleton matching the reports header, summary cards, and results table with its header controls. There is no separate setup bar to reserve space for.
@@ -64,6 +66,7 @@
 
 ## Invoices Page
 
+- Place Clear filters below the three-field grid before bulk actions, including during list or statistics errors. Clear search, project, period and status, return to page one and clear bulk selection within the selected group. Preserve Retry and empty-group navigation.
 - Successful creation, edits, status transitions, and deletion use the existing list/detail state or navigation without success toasts. Preserve confirmation, errors, pending business edits, and dirty-state clearing only for edits actually saved.
 
 ### List page (`/invoices`)
@@ -137,6 +140,7 @@ The shared example includes Dashboard UX 17h (10h + 7h; 2h excluded) and Invoice
 
 ## Time Entries Page
 
+- Clear filters after Member and Date range resets task search, member and both dates, returns to page one and keeps the selected project.
 - The protected `/time-entries` route and its accessible **Time Entries** navigation link are available to Admins and PMs. Admins see all projects in the active workspace. PMs see only projects to which they are explicitly assigned, including public ones. The page uses its own project lookup independently of invoice access.
 - The desktop layout follows **Admin · Time Entries** in `GITiempo.pen` (frame `te471_1069`). A 312 px sidebar uses 16 px text for the project list beside the selected project's listing. The table follows Invoices styling and shows task and description, member, date and time, duration and billability, status, and actions. The toolbar shows the project name, task-title search, and an icon-only plus button with the accessible name **New time entry**. Member and date filters sit above the table. Below 640 px a project selector and the same search, filters and create action sit above stacked cards (frame `te471_1569`).
 - Changing project clears the previous project rows and member filter, resets pagination and closes the previous editor. Distinguish loading, request failure, no manageable projects and no matching entries. Historical contributors remain selectable in the member filter.
@@ -150,6 +154,7 @@ The shared example includes Dashboard UX 17h (10h + 7h; 2h excluded) and Invoice
 
 ## Members Page
 
+- Clear filters restores blank search and name/email, all roles, all projects and Any activity locally. Respect member editing locks and leave invitations intact.
 - Successful assignment, invoice-permission, member removal, initial invitation, and invitation cancellation update the existing rows/counters and form state without redundant success toasts. Destructive confirmations and error/retry feedback remain. Resending an invitation retains its acknowledgement without claiming email delivery.
 
 - Initial page load uses a skeleton matching the stats header, stat cards, and members table before rendering empty or request-error states.
@@ -168,6 +173,7 @@ The shared example includes Dashboard UX 17h (10h + 7h; 2h excluded) and Invoice
 
 ## Projects Page
 
+- Clear filters restores blank search and project name, all sources, all members, Any hours and all visibilities locally. Tracked remains an available Projects option.
 - Creation, editing, archiving, and ordinary unarchiving update the existing list/navigation quietly. Retain destructive confirmations, errors, billable-backfill affected-record counts, and the explanatory notification when unarchiving automatically renames a project.
 
 - Initial page load uses a skeleton matching the stats header, stat cards, and projects table before rendering empty or request-error states.

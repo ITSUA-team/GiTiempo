@@ -93,6 +93,8 @@ const {
   emptyDescription: memberTableEmptyDescription,
   expandedRows: memberTableExpandedRows,
   filters: memberTableFilters,
+  hasActiveFilters,
+  clearFilters,
   lastActiveFilterOptions,
   pendingAssignmentEdit,
   retainAssignmentEdit,
@@ -206,14 +208,15 @@ async function fetchAll(): Promise<void> {
 }
 
 // A save can start before Vue propagates the disabled prop to the table.
-function whenMemberEditorIdle<T>(action: (value: T) => void) {
-  return (value: T) => {
-    if (pendingMemberEditId.value === null) action(value);
+function whenMemberEditorIdle<T extends unknown[]>(action: (...args: T) => void) {
+  return (...args: T) => {
+    if (pendingMemberEditId.value === null) action(...args);
   };
 }
 
 const handleEditMember = whenMemberEditorIdle(toggleMemberExpansion);
 const handleExpandedRows = whenMemberEditorIdle(setMemberTableExpandedRows);
+const handleClearFilters = whenMemberEditorIdle(clearFilters);
 const handleTableFilters = whenMemberEditorIdle(updateMemberTableFilters);
 
 watch(
@@ -283,12 +286,14 @@ watch(
       </div>
 
       <SurfaceCard
+        data-filter-surface
         padding-class="p-6"
       >
         <MembersTable
           :empty-description="memberTableEmptyDescription"
           :expanded-rows="memberTableExpandedRows"
           :filters="memberTableFilters"
+          :has-active-filters="hasActiveFilters"
           :is-mobile-viewport="isMobileViewport"
           :last-active-filter-options="lastActiveFilterOptions"
           :loading="loading"
@@ -296,6 +301,7 @@ watch(
           :project-filter-options="projectFilterOptions"
           :role-filter-options="roleFilterOptions"
           :rows="memberTableRows"
+          @clear-filters="handleClearFilters"
           @edit-member="handleEditMember"
           @invite-member="canManageMembers && (inviteDialogVisible = true)"
           @update:expanded-rows="handleExpandedRows"

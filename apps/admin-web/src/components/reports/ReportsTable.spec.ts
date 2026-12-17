@@ -149,6 +149,74 @@ describe('ReportsTable', () => {
     setMobileViewport(false);
   });
 
+  it.each([false, true])('offers a single table reset for effective criteria (mobile %s)', async (mobile) => {
+    setMobileViewport(mobile);
+    const wrapper = mountTable();
+    const buttons = () => wrapper.findAll('button').filter((button) => button.text() === 'Clear filters');
+    expect(wrapper.find('table').exists()).toBe(!mobile);
+    expect(buttons()).toHaveLength(0);
+    await wrapper.setProps({ dateRange: [new Date(2026, 1, 1), new Date(2026, 1, 3)] });
+    expect(buttons()).toHaveLength(0);
+    await wrapper.setProps({ dateRange: null, grouping: ['member'] });
+    expect(buttons()).toHaveLength(0);
+    const defaults = createDefaultReportTableFilters();
+    await wrapper.setProps({ filters: { ...defaults, global: '  ' } });
+    expect(buttons()).toHaveLength(0);
+    for (const criterion of [
+      { global: 'Orion' }, { projectId: 'project-1' }, { memberId: 'member-1' },
+      { hours: 'gte8' }, { billable: 'gte40' }, { billableShare: 'below50' }, { activity: 'last7' },
+    ] as const) {
+      await wrapper.setProps({ filters: { ...defaults, ...criterion } });
+      expect(buttons()).toHaveLength(1);
+    }
+    await wrapper.setProps({ rows: [] });
+    expect(buttons()).toHaveLength(1);
+    await wrapper.setProps({ loading: true });
+    expect(buttons()).toHaveLength(1);
+    expect(buttons()[0]!.attributes('aria-description')).toBe(
+      'Clears table filters and keeps the date range, grouping and selected report.',
+    );
+    await buttons()[0]!.trigger('click');
+    expect(wrapper.emitted('clearFilters')).toHaveLength(1);
+    expect(wrapper.emitted('update:dateRange')).toBeUndefined();
+    expect(wrapper.emitted('update:grouping')).toBeUndefined();
+    await wrapper.setProps({ filters: defaults });
+    expect(buttons()).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it.each([
+    [false, 'project', 'Orion'],
+    [false, 'member', 'Alex'],
+    [true, 'project', 'Orion'],
+    [true, 'member', 'Alex'],
+  ] as const)('discards a pending autocomplete on reset (mobile: %s, field: %s)', async (mobile, field, query) => {
+    setMobileViewport(mobile);
+    vi.useFakeTimers();
+    const defaults = createDefaultReportTableFilters();
+    const wrapper = mountTable({ filters: { ...defaults, global: 'Orion' } });
+    try {
+      const input = () => wrapper.get<HTMLInputElement>(mobile
+        ? `#mobile-report-${field}-filter`
+        : `input[aria-label="Filter report rows by ${field}"]`);
+      await input().setValue(query);
+      await wrapper.get('button[aria-description]').trigger('click');
+      await wrapper.setProps({ filters: defaults });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(input().element.value).toBe('');
+      expect(input().attributes('aria-expanded')).toBe('false');
+      expect(wrapper.findAllComponents(AutoComplete).map(control => control.props('suggestions'))).toEqual([[], []]);
+
+      await input().setValue(query);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(input().attributes('aria-expanded')).toBe('true');
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('renders grouped report rows and exposes the global report-row search control', async () => {
     const filters = createDefaultReportTableFilters();
     const wrapper = mountTable({

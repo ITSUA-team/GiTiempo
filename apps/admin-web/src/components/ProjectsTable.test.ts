@@ -29,6 +29,7 @@ describe('ProjectsTable', () => {
           visibility: null,
         },
         hoursFilterOptions: [{ label: 'Any', value: 'any' }],
+        hasActiveFilters: false,
         isMobileViewport: true,
         loading: false,
         memberFilterOptions: [],

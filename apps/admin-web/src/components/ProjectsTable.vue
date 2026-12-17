@@ -31,6 +31,7 @@ import {
   adminTableHeaderClass,
   adminTableMinWidthClass,
 } from '@/lib/admin-table-classes';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import MobileRecordMetadataList from '@/components/MobileRecordMetadataList.vue';
 import { projectsTableColumns } from '@/lib/management-table-columns';
 import type {
@@ -50,6 +51,7 @@ const props = defineProps<{
   emptyDescription: string;
   expandedRows: ProjectsTableExpandedRows;
   filters: ProjectsTableFilters;
+  hasActiveFilters: boolean;
   hoursFilterOptions: ProjectsTableFilterOption<ProjectHoursFilter>[];
   isMobileViewport: boolean;
   loading: boolean;
@@ -76,6 +78,7 @@ const emit = defineEmits<{
   'edit-project': [project: ProjectResponse];
   'new-project': [];
   'update:expandedRows': [expandedRows: ProjectsTableExpandedRows | undefined];
+  'clear-filters': [];
   'update:filters': [filters: ProjectsTableFilterUpdate];
 }>();
 
@@ -123,10 +126,11 @@ const columns = Object.values(projectsTableColumns);
   <div class="mb-4">
     <SectionHeader title="Projects Table">
       <template #actions>
-        <div class="flex w-full items-center gap-3 sm:w-auto">
+        <div class="flex w-full items-center gap-3 sm:w-auto sm:flex-wrap">
           <IconField class="w-full sm:w-[260px]">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
+              data-filter-search
               :model-value="filters.global"
               aria-label="Search projects"
               class="h-[38px] w-full rounded-[6px] text-[14px]"
@@ -134,6 +138,10 @@ const columns = Object.values(projectsTableColumns);
               @update:model-value="updateGlobalFilter"
             />
           </IconField>
+          <ClearFiltersButton
+            v-if="hasActiveFilters && !isMobileViewport"
+            @clear="emit('clear-filters')"
+          />
           <EntryActionButton
             data-testid="projects-table-new-project"
             :icon="FolderPlusIcon"
@@ -240,6 +248,11 @@ const columns = Object.values(projectsTableColumns);
         />
       </div>
     </div>
+    <ClearFiltersButton
+      v-if="hasActiveFilters"
+      class="justify-self-end"
+      @clear="emit('clear-filters')"
+    />
   </div>
 
   <div

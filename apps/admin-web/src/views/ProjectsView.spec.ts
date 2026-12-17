@@ -135,11 +135,13 @@ const ProjectsTableStub = {
     'edit-project',
     'new-project',
     'update:expandedRows',
+    'clear-filters',
     'update:filters',
   ],
   props: {
     emptyDescription: { type: String, required: true },
     expandedRows: { type: Object, required: true },
+    hasActiveFilters: Boolean,
     filters: { type: Object, required: true },
     hoursFilterOptions: { type: Array, required: true },
     isMobileViewport: { type: Boolean, required: true },
@@ -628,6 +630,17 @@ describe('ProjectsView', () => {
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
       '1 rows | 0 member filters | loading=false | search=orion',
     );
+    const table = wrapper.getComponent(ProjectsTableStub);
+    expect(table.props('hasActiveFilters')).toBe(true);
+    table.vm.$emit('clear-filters');
+    await flushPromises();
+    expect(table.props('hasActiveFilters')).toBe(false);
+    expect(table.props('rows')).toHaveLength(2);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(table.props('hoursFilterOptions')).toContainEqual({ label: 'Tracked', value: 'tracked' });
   });
 
   it('navigates to the add-project page from the table header action', async () => {

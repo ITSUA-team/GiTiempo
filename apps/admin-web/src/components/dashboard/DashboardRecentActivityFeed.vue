@@ -7,6 +7,7 @@ import {
 } from '@gitiempo/web-shared';
 import { giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
 import Button from 'primevue/button';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
@@ -84,11 +85,6 @@ const multiSelectPt = computed(() =>
     : typeMultiSelectPt,
 );
 
-const clearFiltersButtonPt = {
-  root: 'h-[38px] rounded-sm px-3 text-brand hover:bg-accent-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-  label: 'text-[13px] font-semibold text-brand',
-};
-
 function updateTypes(types: AdminDashboardActivityType[] | null): void {
   emit('update:filters', { types: types ?? [] });
 }
@@ -128,7 +124,10 @@ function getDotClass(type: AdminDashboardActivityType): string {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div
+    data-filter-surface
+    class="flex flex-col gap-4"
+  >
     <h2 class="text-text-dark text-lg font-semibold">
       Recent Activity
     </h2>
@@ -153,6 +152,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
               id="mobile-activity-search-filter"
+              data-filter-search
               :model-value="filters.search"
               class="h-[38px] w-full rounded-[6px] text-[14px]"
               placeholder="Search activity..."
@@ -268,12 +268,9 @@ function getDotClass(type: AdminDashboardActivityType): string {
           >
             {{ matchingCount }} of {{ totalCount }} activities
           </p>
-          <Button
+          <ClearFiltersButton
             v-if="hasActiveFilters"
-            label="Clear filters"
-            variant="text"
-            :pt="clearFiltersButtonPt"
-            @click="emit('clearFilters')"
+            @clear="emit('clearFilters')"
           />
         </div>
       </div>
@@ -344,6 +341,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
           <IconField class="max-w-[360px] min-w-[150px] flex-1">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
+              data-filter-search
               :model-value="filters.search"
               aria-label="Search activity"
               class="h-[38px] w-full rounded-[6px] text-[14px]"
@@ -365,12 +363,9 @@ function getDotClass(type: AdminDashboardActivityType): string {
             />
           </div>
 
-          <Button
+          <ClearFiltersButton
             v-if="hasActiveFilters"
-            label="Clear filters"
-            variant="text"
-            :pt="clearFiltersButtonPt"
-            @click="emit('clearFilters')"
+            @clear="emit('clearFilters')"
           />
         </div>
 
@@ -389,12 +384,6 @@ function getDotClass(type: AdminDashboardActivityType): string {
         <p class="text-text-muted text-[13px] font-normal">
           No activities match your filters.
         </p>
-        <Button
-          label="Clear filters"
-          variant="text"
-          :pt="clearFiltersButtonPt"
-          @click="emit('clearFilters')"
-        />
       </div>
 
       <ul

@@ -22420,11 +22420,11 @@
                                       "type": "text",
                                       "id": "l9ThaH",
                                       "name": "dateFilterLabel",
-                                      "fill": "$color-text-muted",
+                                      "fill": "$color-text-dark",
                                       "fontFamily": "Inter",
                                       "fontSize": 13,
                                       "fontWeight": "normal",
-                                      "content": "Any time"
+                                      "content": "Today"
                                     },
                                     {
                                       "type": "icon",
@@ -22595,14 +22595,27 @@
                                   ]
                                 },
                                 {
-                                  "type": "text",
-                                  "id": "xEhbc",
-                                  "name": "clearFilters",
-                                  "fill": "$color-brand",
-                                  "fontFamily": "Inter",
-                                  "fontSize": 13,
-                                  "fontWeight": "600",
-                                  "content": "Clear filters"
+                                  "type": "frame",
+                                  "id": "cf634_0",
+                                  "name": "Clear filters",
+                                  "height": 38,
+                                  "width": 104,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "cornerRadius": "$radius-sm",
+                                  "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "xEhbc",
+                                      "name": "clearFilters",
+                                      "fill": "$color-brand",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 13,
+                                      "fontWeight": "600",
+                                      "content": "Clear filters"
+                                    }
+                                  ]
                                 }
                               ]
                             },
@@ -23729,16 +23742,6 @@
                                       "fill": "$color-text-muted"
                                     }
                                   ]
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "KDf88",
-                                  "name": "clearFilters",
-                                  "fill": "$color-brand",
-                                  "fontFamily": "Inter",
-                                  "fontSize": 13,
-                                  "fontWeight": "600",
-                                  "content": "Clear filters"
                                 }
                               ]
                             },
@@ -23750,7 +23753,7 @@
                               "fontFamily": "Inter",
                               "fontSize": 12,
                               "fontWeight": "normal",
-                              "content": "5 of 15 activities"
+                              "content": "15 of 15 activities"
                             },
                             {
                               "type": "frame",
@@ -25080,16 +25083,6 @@
                                       "fill": "$color-text-muted"
                                     }
                                   ]
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "DBqH6",
-                                  "name": "clearFilters",
-                                  "fill": "$color-brand",
-                                  "fontFamily": "Inter",
-                                  "fontSize": 13,
-                                  "fontWeight": "600",
-                                  "content": "Clear filters"
                                 }
                               ]
                             },
@@ -25101,7 +25094,7 @@
                               "fontFamily": "Inter",
                               "fontSize": 12,
                               "fontWeight": "normal",
-                              "content": "5 of 15 activities"
+                              "content": "15 of 15 activities"
                             },
                             {
                               "type": "frame",
@@ -26561,6 +26554,28 @@
                                     },
                                     {
                                       "type": "frame",
+                                      "id": "cf634_71",
+                                      "name": "Clear filters",
+                                      "height": 38,
+                                      "width": 104,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "cornerRadius": "$radius-sm",
+                                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "cf634_70",
+                                          "content": "Clear filters",
+                                          "fontSize": 13,
+                                          "fontFamily": "Inter",
+                                          "fontWeight": "600",
+                                          "fill": "$color-brand"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
                                       "id": "d08vr",
                                       "name": "newProjectAction",
                                       "width": 38,
@@ -26825,11 +26840,11 @@
                                           "type": "text",
                                           "id": "KM5V0",
                                           "name": "projF4Text",
-                                          "fill": "$color-text-muted",
+                                          "fill": "$color-text-dark",
                                           "fontFamily": "Inter",
                                           "fontSize": 12,
                                           "fontWeight": "normal",
-                                          "content": "Any"
+                                          "content": "40h+"
                                         }
                                       ]
                                     },
@@ -28570,7 +28585,7 @@
                           "fontFamily": "$font-sans",
                           "fontSize": 13,
                           "fontWeight": "normal",
-                          "content": "Any hours",
+                          "content": "40h+",
                           "textGrowth": "fixed-width"
                         },
                         {
@@ -28635,6 +28650,38 @@
                           "library": "lucide",
                           "icon": "chevron-down",
                           "fill": "$color-text-muted"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_74",
+                  "name": "Filter actions",
+                  "width": "fill_container",
+                  "justifyContent": "end",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_73",
+                      "name": "Clear filters",
+                      "height": 44,
+                      "width": 104,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "cornerRadius": "$radius-sm",
+                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_72",
+                          "content": "Clear filters",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
                         }
                       ]
                     }
@@ -36536,11 +36583,33 @@
                                           "type": "text",
                                           "id": "M4S84R",
                                           "name": "memSearchText",
-                                          "fill": "$color-text-muted",
+                                          "fill": "$color-text-dark",
                                           "fontFamily": "Inter",
                                           "fontSize": 14,
                                           "fontWeight": "normal",
-                                          "content": "Search members"
+                                          "content": "example.com"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "cf634_69",
+                                      "name": "Clear filters",
+                                      "height": 38,
+                                      "width": 104,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "cornerRadius": "$radius-sm",
+                                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "cf634_68",
+                                          "content": "Clear filters",
+                                          "fontSize": 13,
+                                          "fontFamily": "Inter",
+                                          "fontWeight": "600",
+                                          "fill": "$color-brand"
                                         }
                                       ]
                                     },
@@ -38578,6 +38647,472 @@
                   ]
                 }
               ]
+            },
+            {
+              "type": "text",
+              "id": "cf634_75",
+              "x": 1840,
+              "y": 84,
+              "name": "Members mobile caption",
+              "width": 380,
+              "height": 48,
+              "fill": "#52525B",
+              "fontFamily": "Inter",
+              "fontSize": 18,
+              "fontWeight": "500",
+              "lineHeight": 1.3,
+              "content": "Members · Filtered mobile list",
+              "textGrowth": "fixed-width-height"
+            },
+            {
+              "type": "frame",
+              "id": "cf634_114",
+              "name": "Admin Members — Mobile",
+              "x": 1840,
+              "y": 148,
+              "width": 375,
+              "layout": "vertical",
+              "padding": 16,
+              "gap": 12,
+              "fill": "$color-app-bg",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "cf634_86",
+                  "content": "Members Table",
+                  "fontSize": 18,
+                  "fontFamily": "Inter",
+                  "fontWeight": "600",
+                  "fill": "$color-text-dark"
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_89",
+                  "name": "Search and invite",
+                  "width": "fill_container",
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_76",
+                      "name": "globalSearch",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        0,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "cf634_77",
+                          "name": "memIcon",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "search",
+                          "fill": "$color-text-muted"
+                        },
+                        {
+                          "type": "text",
+                          "id": "cf634_78",
+                          "name": "memSearchText",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "normal",
+                          "content": "example.com"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_87",
+                      "name": "inviteMemberAction",
+                      "width": 38,
+                      "height": 38,
+                      "fill": "#5D2B85",
+                      "cornerRadius": 6,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "cf634_88",
+                          "name": "inviteMemberActionIcon",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "user-plus",
+                          "fill": "#FFFFFF"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_94",
+                  "name": "Member",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "cf634_90",
+                      "content": "Member",
+                      "fontSize": 12,
+                      "fontFamily": "Inter",
+                      "fontWeight": "500",
+                      "fill": "$color-text-muted"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_91",
+                      "name": "Filter name or email",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_92",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "Filter name or email",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_93",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_105",
+                  "name": "Role and activity",
+                  "width": "fill_container",
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_99",
+                      "name": "Role",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "width": "fill_container",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_95",
+                          "content": "Role",
+                          "fontSize": 12,
+                          "fontFamily": "Inter",
+                          "fontWeight": "500",
+                          "fill": "$color-text-muted"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634_96",
+                          "name": "PM",
+                          "width": "fill_container",
+                          "height": 38,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "gap": 8,
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "cf634_97",
+                              "width": "fill_container",
+                              "height": 22,
+                              "fill": "$color-text-dark",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "PM",
+                              "textGrowth": "fixed-width-height"
+                            },
+                            {
+                              "type": "icon",
+                              "id": "cf634_98",
+                              "name": "chevron-down",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "chevron-down",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_104",
+                      "name": "Last active",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "width": "fill_container",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_100",
+                          "content": "Last active",
+                          "fontSize": 12,
+                          "fontFamily": "Inter",
+                          "fontWeight": "500",
+                          "fill": "$color-text-muted"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634_101",
+                          "name": "Any activity",
+                          "width": "fill_container",
+                          "height": 38,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "gap": 8,
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "cf634_102",
+                              "width": "fill_container",
+                              "height": 22,
+                              "fill": "$color-text-dark",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Any activity",
+                              "textGrowth": "fixed-width-height"
+                            },
+                            {
+                              "type": "icon",
+                              "id": "cf634_103",
+                              "name": "chevron-down",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "chevron-down",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_110",
+                  "name": "Assigned projects",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "cf634_106",
+                      "content": "Assigned projects",
+                      "fontSize": 12,
+                      "fontFamily": "Inter",
+                      "fontWeight": "500",
+                      "fill": "$color-text-muted"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_107",
+                      "name": "All projects",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_108",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "All projects",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_109",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_113",
+                  "name": "Filter actions",
+                  "width": "fill_container",
+                  "justifyContent": "end",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_112",
+                      "name": "Clear filters",
+                      "height": 44,
+                      "width": 104,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "cornerRadius": "$radius-sm",
+                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_111",
+                          "content": "Clear filters",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_85",
+                  "name": "Alexey Tsukanov",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "padding": 16,
+                  "gap": 10,
+                  "fill": "$color-surface",
+                  "cornerRadius": "$radius-lg",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "cf634_79",
+                      "content": "Alexey Tsukanov",
+                      "fontSize": 16,
+                      "fontFamily": "Inter",
+                      "fontWeight": "600",
+                      "fill": "$color-text-dark"
+                    },
+                    {
+                      "type": "text",
+                      "id": "cf634_80",
+                      "content": "alexey@example.com",
+                      "fontSize": 13,
+                      "fontFamily": "Inter",
+                      "fontWeight": "normal",
+                      "fill": "$color-text-muted"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_84",
+                      "name": "Member details",
+                      "width": "fill_container",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_81",
+                          "content": "PM",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
+                        },
+                        {
+                          "type": "text",
+                          "id": "cf634_82",
+                          "content": "4 projects",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "normal",
+                          "fill": "$color-text-dark"
+                        },
+                        {
+                          "type": "text",
+                          "id": "cf634_83",
+                          "content": "Active 5 min ago",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "normal",
+                          "fill": "$color-text-dark"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -39560,6 +40095,28 @@
                                         },
                                         {
                                           "type": "frame",
+                                          "id": "cf634_116",
+                                          "name": "Clear filters",
+                                          "height": 38,
+                                          "width": 104,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "cornerRadius": "$radius-sm",
+                                          "context": "Clears table filters and keeps the date range, grouping and selected report. Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "cf634_115",
+                                              "content": "Clear filters",
+                                              "fontSize": 13,
+                                              "fontFamily": "Inter",
+                                              "fontWeight": "600",
+                                              "fill": "$color-brand"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
                                           "id": "MXdRD",
                                           "name": "exportButton",
                                           "height": 38,
@@ -40186,7 +40743,7 @@
                                           "fontFamily": "Inter",
                                           "fontSize": 12,
                                           "fontWeight": "normal",
-                                          "content": "Any"
+                                          "content": "8h+"
                                         },
                                         {
                                           "type": "icon",
@@ -41874,7 +42431,7 @@
               "y": 148,
               "name": "Admin Reports Mobile",
               "width": 390,
-              "height": 844,
+              "height": 970,
               "fill": "$color-app-bg",
               "layout": "vertical",
               "clip": true,
@@ -42536,6 +43093,99 @@
                               "fontSize": 13,
                               "fontWeight": "500",
                               "content": "Project › Member › Task"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634_128",
+                          "name": "Hours filter",
+                          "width": "fill_container",
+                          "gap": 12,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "cf634_124",
+                              "content": "Hours",
+                              "fontSize": 12,
+                              "fontFamily": "Inter",
+                              "fontWeight": "500",
+                              "fill": "$color-text-muted"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "cf634_125",
+                              "name": "8h+",
+                              "width": "fill_container",
+                              "height": 38,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-sm",
+                              "gap": 8,
+                              "padding": [
+                                8,
+                                12
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "cf634_126",
+                                  "width": "fill_container",
+                                  "height": 22,
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal",
+                                  "content": "8h+",
+                                  "textGrowth": "fixed-width-height"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "cf634_127",
+                                  "name": "chevron-down",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "chevron-down",
+                                  "fill": "$color-text-muted"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634_121",
+                          "name": "Filter actions",
+                          "width": "fill_container",
+                          "justifyContent": "end",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "cf634_123",
+                              "name": "Clear filters",
+                              "height": 44,
+                              "width": 104,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "cornerRadius": "$radius-sm",
+                              "context": "Clears table filters and keeps the date range, grouping and selected report. Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "cf634_122",
+                                  "content": "Clear filters",
+                                  "fontSize": 13,
+                                  "fontFamily": "Inter",
+                                  "fontWeight": "600",
+                                  "fill": "$color-brand"
+                                }
+                              ]
                             }
                           ]
                         },
@@ -50357,6 +51007,28 @@
                                         },
                                         {
                                           "type": "frame",
+                                          "id": "cf634_118",
+                                          "name": "Clear filters",
+                                          "height": 38,
+                                          "width": 104,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "cornerRadius": "$radius-sm",
+                                          "context": "Clears table filters and keeps the date range, grouping and selected report. Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "cf634_117",
+                                              "content": "Clear filters",
+                                              "fontSize": 13,
+                                              "fontFamily": "Inter",
+                                              "fontWeight": "600",
+                                              "fill": "$color-brand"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
                                           "id": "arlP0",
                                           "name": "exportButton",
                                           "height": 38,
@@ -50859,7 +51531,7 @@
                                           "fontFamily": "Inter",
                                           "fontSize": 12,
                                           "fontWeight": "normal",
-                                          "content": "Any"
+                                          "content": "8h+"
                                         },
                                         {
                                           "type": "icon",
@@ -59130,7 +59802,7 @@
                                           "fontFamily": "Inter",
                                           "fontSize": 13,
                                           "fontWeight": "normal",
-                                          "content": "Search invoices",
+                                          "content": "INV-2026",
                                           "textGrowth": "fixed-width-height"
                                         }
                                       ]
@@ -59300,6 +59972,38 @@
                                           "library": "lucide",
                                           "icon": "chevron-down",
                                           "fill": "$color-text-muted"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "cf634_9",
+                                  "name": "Filter actions",
+                                  "width": "fill_container",
+                                  "justifyContent": "end",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "cf634_8",
+                                      "name": "Clear filters",
+                                      "height": 38,
+                                      "width": 104,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "cornerRadius": "$radius-sm",
+                                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "cf634_7",
+                                          "content": "Clear filters",
+                                          "fontSize": 13,
+                                          "fontFamily": "Inter",
+                                          "fontWeight": "600",
+                                          "fill": "$color-brand"
                                         }
                                       ]
                                     }
@@ -68497,7 +69201,7 @@
                           "fontFamily": "Inter",
                           "fontSize": 13,
                           "fontWeight": "normal",
-                          "content": "Search invoices",
+                          "content": "INV-2026",
                           "textGrowth": "fixed-width-height"
                         }
                       ]
@@ -68714,6 +69418,38 @@
                           "library": "lucide",
                           "icon": "chevron-down",
                           "fill": "$color-text-muted"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_12",
+                  "name": "Filter actions",
+                  "width": "fill_container",
+                  "justifyContent": "end",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_11",
+                      "name": "Clear filters",
+                      "height": 44,
+                      "width": 104,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "cornerRadius": "$radius-sm",
+                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_10",
+                          "content": "Clear filters",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
                         }
                       ]
                     }
@@ -76573,7 +77309,7 @@
               "x": 1381,
               "y": 5000,
               "name": "Empty personal group",
-              "context": "Successful empty group result, separate from load error. Filters/search remain visible. For a filtered zero-result use No matching invoices and Clear filters instead of the empty-group creation message.",
+              "context": "Successful empty group. Keep search and filters mounted. Offer Create invoice and Browse all invoices. With active filters and zero matches, show No matching invoices and keep the single Clear filters action beneath the controls.",
               "width": 375,
               "stroke": "$color-divider",
               "strokeWidth": 1,
@@ -79013,6 +79749,720 @@
                           "fontSize": 14,
                           "fontWeight": "normal",
                           "content": "Delete"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "cf634_38",
+              "name": "Invoices · No matching invoices",
+              "x": 740,
+              "y": 5800,
+              "width": 980,
+              "padding": 16,
+              "gap": 16,
+              "layout": "vertical",
+              "fill": "$color-surface",
+              "cornerRadius": "$radius-lg",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "cf634_13",
+                  "name": "List header",
+                  "width": "fill_container",
+                  "height": 40,
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_14",
+                      "name": "Selected invoice group",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_15",
+                          "name": "Selected group name",
+                          "width": 74,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "Retainers",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634_16",
+                          "name": "Manage Retainers",
+                          "context": "Accessible name and desktop tooltip: Manage Retainers. Opens Rename and Delete for the selected personal group. Presets do not display this button.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "cf634_17",
+                              "name": "Manage group icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "ellipsis",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_18",
+                      "name": "Input",
+                      "width": 220,
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_19",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "INV-2026-999",
+                          "textGrowth": "fixed-width-height"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_20",
+                      "name": "Create invoice",
+                      "context": "Action: Create invoice. Accessible name and tooltip: Create invoice. Keyboard reachable; visible focus; restore focus when closing a dialog.",
+                      "width": 38,
+                      "height": 38,
+                      "stroke": "$color-brand",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-brand",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        0,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "cf634_21",
+                          "name": "plus",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "plus",
+                          "fill": "#FFFFFF"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_25",
+                  "name": "List filters",
+                  "width": "fill_container",
+                  "gap": 10,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_26",
+                      "name": "Select",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_27",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "All projects",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_28",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_29",
+                      "name": "Select",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_30",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "Date range",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_31",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_32",
+                      "name": "Select",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_33",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "All statuses",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_34",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_37",
+                  "name": "Filter actions",
+                  "width": "fill_container",
+                  "justifyContent": "end",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_36",
+                      "name": "Clear filters",
+                      "height": 38,
+                      "width": 104,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "cornerRadius": "$radius-sm",
+                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_35",
+                          "content": "Clear filters",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_24",
+                  "name": "No matching invoices",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "alignItems": "center",
+                  "gap": 12,
+                  "padding": 24,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "cf634_22",
+                      "content": "No matching invoices",
+                      "fontSize": 17,
+                      "fontFamily": "Inter",
+                      "fontWeight": "600",
+                      "fill": "$color-text-dark"
+                    },
+                    {
+                      "type": "text",
+                      "id": "cf634_23",
+                      "content": "Try another search or adjust the filters.",
+                      "fontSize": 13,
+                      "fontFamily": "Inter",
+                      "fontWeight": "normal",
+                      "fill": "$color-text-muted"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "cf634_67",
+              "name": "Invoices · Could not load this group",
+              "x": 1800,
+              "y": 5800,
+              "width": 980,
+              "padding": 16,
+              "gap": 16,
+              "layout": "vertical",
+              "fill": "$color-surface",
+              "cornerRadius": "$radius-lg",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "cf634_39",
+                  "name": "List header",
+                  "width": "fill_container",
+                  "height": 40,
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_40",
+                      "name": "Selected invoice group",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_41",
+                          "name": "Selected group name",
+                          "width": 74,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "Retainers",
+                          "textGrowth": "fixed-width"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634_42",
+                          "name": "Manage Retainers",
+                          "context": "Accessible name and desktop tooltip: Manage Retainers. Opens Rename and Delete for the selected personal group. Presets do not display this button.",
+                          "width": 32,
+                          "height": 32,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "cf634_43",
+                              "name": "Manage group icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "ellipsis",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_44",
+                      "name": "Input",
+                      "width": 220,
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_45",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "INV-2026",
+                          "textGrowth": "fixed-width-height"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_46",
+                      "name": "Create invoice",
+                      "context": "Action: Create invoice. Accessible name and tooltip: Create invoice. Keyboard reachable; visible focus; restore focus when closing a dialog.",
+                      "width": 38,
+                      "height": 38,
+                      "stroke": "$color-brand",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-brand",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        0,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "cf634_47",
+                          "name": "plus",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "plus",
+                          "fill": "#FFFFFF"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_54",
+                  "name": "List filters",
+                  "width": "fill_container",
+                  "gap": 10,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_55",
+                      "name": "Select",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_56",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "All projects",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_57",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_58",
+                      "name": "Select",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_59",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "Date range",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_60",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_61",
+                      "name": "Select",
+                      "width": "fill_container",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_62",
+                          "width": "fill_container",
+                          "height": 22,
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "normal",
+                          "content": "All statuses",
+                          "textGrowth": "fixed-width-height"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "cf634_63",
+                          "name": "chevron-down",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "chevron-down",
+                          "fill": "$color-text-muted"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_66",
+                  "name": "Filter actions",
+                  "width": "fill_container",
+                  "justifyContent": "end",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_65",
+                      "name": "Clear filters",
+                      "height": 38,
+                      "width": 104,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "cornerRadius": "$radius-sm",
+                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_64",
+                          "content": "Clear filters",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_53",
+                  "name": "Could not load this group",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "alignItems": "center",
+                  "gap": 12,
+                  "padding": 24,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "cf634_48",
+                      "content": "Could not load this group",
+                      "fontSize": 17,
+                      "fontFamily": "Inter",
+                      "fontWeight": "600",
+                      "fill": "$color-text-dark"
+                    },
+                    {
+                      "type": "text",
+                      "id": "cf634_49",
+                      "content": "Your group selection and filters are saved. Try loading its invoices again.",
+                      "fontSize": 13,
+                      "fontFamily": "Inter",
+                      "fontWeight": "normal",
+                      "fill": "$color-text-muted"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cf634_50",
+                      "name": "Retry",
+                      "context": "Action: Retry. Use the matching accessible name/tooltip for icon-only controls.",
+                      "height": 38,
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "cornerRadius": "$radius-sm",
+                      "gap": 8,
+                      "padding": [
+                        0,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "cf634_51",
+                          "name": "rotate-cw",
+                          "width": 16,
+                          "height": 16,
+                          "library": "lucide",
+                          "icon": "rotate-cw",
+                          "fill": "$color-brand"
+                        },
+                        {
+                          "type": "text",
+                          "id": "cf634_52",
+                          "fill": "$color-brand",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "content": "Retry"
                         }
                       ]
                     }
@@ -115110,7 +116560,7 @@
                                           "fontFamily": "Inter",
                                           "fontSize": 13,
                                           "fontWeight": "normal",
-                                          "content": "Date range",
+                                          "content": "Nov 18 – 23",
                                           "textGrowth": "fixed-width-height"
                                         },
                                         {
@@ -115166,6 +116616,28 @@
                                           "fontWeight": "normal",
                                           "content": "Search entries",
                                           "textGrowth": "fixed-width-height"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "cf634_3",
+                                      "name": "Clear filters",
+                                      "height": 38,
+                                      "width": 104,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "cornerRadius": "$radius-sm",
+                                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "cf634_2",
+                                          "content": "Clear filters",
+                                          "fontSize": 13,
+                                          "fontFamily": "Inter",
+                                          "fontWeight": "600",
+                                          "fill": "$color-brand"
                                         }
                                       ]
                                     },
@@ -116917,7 +118389,7 @@
                         {
                           "type": "frame",
                           "id": "uUTGv",
-                          "x": 0,
+                          "x": -404,
                           "y": 0,
                           "name": "Organization, project, member, date and search",
                           "height": 38,
@@ -117091,7 +118563,7 @@
                                   "fontFamily": "Inter",
                                   "fontSize": 13,
                                   "fontWeight": "normal",
-                                  "content": "Date range",
+                                  "content": "Nov 23",
                                   "textGrowth": "fixed-width-height"
                                 },
                                 {
@@ -117178,6 +118650,38 @@
                           "library": "lucide",
                           "icon": "plus",
                           "fill": "#FFFFFF"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "cf634_6",
+                  "name": "Filter actions",
+                  "width": "fill_container",
+                  "justifyContent": "end",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "cf634_5",
+                      "name": "Clear filters",
+                      "height": 44,
+                      "width": 104,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "cornerRadius": "$radius-sm",
+                      "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cf634_4",
+                          "content": "Clear filters",
+                          "fontSize": 13,
+                          "fontFamily": "Inter",
+                          "fontWeight": "600",
+                          "fill": "$color-brand"
                         }
                       ]
                     }
@@ -117626,7 +119130,7 @@
               "type": "frame",
               "id": "J8LkX",
               "x": 1450,
-              "y": 856,
+              "y": 916,
               "name": "Mobile filters — scrolled to search",
               "width": 375,
               "fill": "$color-app-bg",
@@ -118470,11 +119974,11 @@
                                       "type": "text",
                                       "id": "csEHq",
                                       "name": "dateMobileTxt",
-                                      "fill": "$color-text-muted",
+                                      "fill": "$color-text-dark",
                                       "fontFamily": "Inter",
                                       "fontSize": 13,
                                       "fontWeight": "normal",
-                                      "content": "Any time"
+                                      "content": "Today"
                                     },
                                     {
                                       "type": "icon",
@@ -118700,14 +120204,27 @@
                               "content": "5 of 15 activities"
                             },
                             {
-                              "type": "text",
-                              "id": "S2RswJ",
-                              "name": "clearFiltersMobile",
-                              "fill": "$color-brand",
-                              "fontFamily": "Inter",
-                              "fontSize": 13,
-                              "fontWeight": "600",
-                              "content": "Clear filters"
+                              "type": "frame",
+                              "id": "cf634_1",
+                              "name": "Clear filters",
+                              "height": 44,
+                              "width": 104,
+                              "justifyContent": "center",
+                              "alignItems": "center",
+                              "cornerRadius": "$radius-sm",
+                              "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "S2RswJ",
+                                  "name": "clearFiltersMobile",
+                                  "fill": "$color-brand",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "Clear filters"
+                                }
+                              ]
                             }
                           ]
                         }
