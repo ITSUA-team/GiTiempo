@@ -20,9 +20,9 @@
 
 ## 4. API — hashed invite tokens (#650 item 3)
 
-- [ ] 4.1 Add a Drizzle SQL migration that enables pgcrypto (or the documented Node re-hash fallback) and re-hashes every existing `invites.token` in place with SHA-256 hex; verify locally with `db:migrate` against an empty database plus one seeded invite that the column contains a digest and the seeded raw token still resolves.
-- [ ] 4.2 Update `apps/api/src/invites/services/invites.service.ts` and `apps/api/src/db/seed.ts` so creates/resends persist only digests, acceptance and resend look up by hashing the presented token, resend delivers the fresh token first and swaps the stored digest only on delivery success, and the seed stores the digest of `DEV_INVITE_TOKEN`; verify with `invites.service.spec.ts` cases for digest-only persistence, hashed lookup, fresh-token resend, and old-token invalidation after successful resend.
-- [ ] 4.3 Update invite-related e2e/negative-test suites (`api-invite-negative-tests`, e2e specs using invite tokens) to exercise tokens as raw-in-link/digest-at-rest and verify `pnpm api:e2e:docker` passes.
+- [x] 4.1 Add a Drizzle SQL migration that enables pgcrypto (or the documented Node re-hash fallback) and re-hashes every existing `invites.token` in place with SHA-256 hex; verify locally with `db:migrate` against an empty database plus one seeded invite that the column contains a digest and the seeded raw token still resolves.
+- [x] 4.2 Update `apps/api/src/invites/services/invites.service.ts` and `apps/api/src/db/seed.ts` so creates/resends persist only digests, acceptance and resend look up by hashing the presented token, resend delivers the fresh token first and swaps the stored digest only on delivery success, and the seed stores the digest of `DEV_INVITE_TOKEN`; verify with `invites.service.spec.ts` cases for digest-only persistence, hashed lookup, fresh-token resend, and old-token invalidation after successful resend.
+- [x] 4.3 Update invite-related e2e/negative-test suites (`api-invite-negative-tests`, e2e specs using invite tokens) to exercise tokens as raw-in-link/digest-at-rest and verify `pnpm api:e2e:docker` passes.
 
 ## 5. API — OAuth state signing (#650 item 4)
 

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   ConflictException,
   ForbiddenException,
@@ -32,9 +32,16 @@ import { InviteDeliveryService } from './invite-delivery.service';
 import { buildInviteAcceptUrl } from './invite-url.helper';
 
 type InviteRow = typeof invites.$inferSelect;
-type InviteWorkspaceRow = Pick<InviteRow, 'email' | 'token'> & {
+
+interface InviteDeliveryDetails {
+  email: string;
+  token: string;
   workspaceName: string;
-};
+}
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
 
 @Injectable()
 export class InvitesService {
@@ -86,14 +93,14 @@ export class InvitesService {
       .limit(1);
     if (!workspace) throw new UnauthorizedException('Unauthorized');
 
-    const token = randomBytes(32).toString('base64url');
+    const inviteToken = randomBytes(32).toString('base64url');
     const row = (
       await this.db
         .insert(invites)
         .values({
           workspaceId,
           email,
-          token,
+          token: sha256Hex(inviteToken),
           invitedBy,
           role: input.role,
           expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -104,7 +111,7 @@ export class InvitesService {
     try {
       await this.deliverInvite({
         email,
-        token: row.token,
+        token: inviteToken,
         workspaceName: workspace.name,
       });
     } catch (error) {
@@ -135,10 +142,12 @@ export class InvitesService {
       .limit(1);
     if (!workspace) throw new UnauthorizedException('Unauthorized');
 
+    const inviteToken = randomBytes(32).toString('base64url');
+
     try {
       await this.deliverInvite({
         email: invite.email,
-        token: invite.token,
+        token: inviteToken,
         workspaceName: workspace.name,
       });
     } catch (error) {
@@ -146,6 +155,17 @@ export class InvitesService {
         error instanceof Error ? error.message : 'Invite delivery failed',
       );
     }
+
+    await this.db
+      .update(invites)
+      .set({ token: sha256Hex(inviteToken) })
+      .where(
+        and(
+          eq(invites.id, invite.id),
+          eq(invites.workspaceId, workspaceId),
+          eq(invites.status, 'pending'),
+        ),
+      );
 
     return this.toResponse(invite);
   }
@@ -220,11 +240,11 @@ export class InvitesService {
     );
   }
 
-  private async findInviteByToken(token: string): Promise<InviteRow> {
+  private async findInviteByToken(presentedToken: string): Promise<InviteRow> {
     const [row] = await this.db
       .select(inviteRowSelection)
       .from(invites)
-      .where(eq(invites.token, token))
+      .where(eq(invites.token, sha256Hex(presentedToken)))
       .limit(1);
     if (!row) throw new NotFoundException('Invite not found');
     return row;
@@ -264,7 +284,7 @@ export class InvitesService {
     }
   }
 
-  private async deliverInvite(input: InviteWorkspaceRow): Promise<void> {
+  private async deliverInvite(input: InviteDeliveryDetails): Promise<void> {
     const inviteUrl = buildInviteAcceptUrl(this.config, input.token);
     await this.auth.prepareInvitationIdentity(input.email);
     const passwordSetupUrl = await this.firebase.generatePasswordSetupLink(

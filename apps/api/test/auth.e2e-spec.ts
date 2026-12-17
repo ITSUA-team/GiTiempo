@@ -27,6 +27,7 @@ import {
 import { firebaseIdentityReservations } from '../src/auth/schemas/firebase-identity-reservations.schema';
 import { firebaseSubjectBindings } from '../src/auth/schemas/firebase-subject-bindings.schema';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
+import { sha256Hex } from './helpers/invite-token';
 
 let registerTrackerCounter = 1;
 let authTrackerCounter = 1;
@@ -410,12 +411,21 @@ describe('Auth (e2e)', () => {
       const uid = `google-invite-${randomUUID()}`;
       const email = `${uid}@example.com`;
       const googleIdToken = googleToken(uid, email, 'Google Invite User');
-      const adminTokens = await login(app);
-      const invite = await request(app.getHttpServer())
-        .post('/invites')
-        .set('Authorization', bearer(adminTokens.accessToken))
-        .send({ email, role: 'member' });
-      expect(invite.status).toBe(201);
+      const { admin, workspace } = await getSeededAdminWorkspace(db);
+      const rawToken = `invite-${randomUUID()}`;
+      const [pendingInvite] = await db
+        .insert(invites)
+        .values({
+          workspaceId: workspace.id,
+          email,
+          token: sha256Hex(rawToken),
+          invitedBy: admin.id,
+          role: 'member',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        })
+        .returning();
+      if (!pendingInvite) throw new Error('Expected pending invite fixture');
+      expect(pendingInvite.status).toBe('pending');
 
       let userId: string | undefined;
       let personalWorkspaceId: string | undefined;
@@ -431,11 +441,6 @@ describe('Auth (e2e)', () => {
         userId = personalClaims.sub;
         personalWorkspaceId = personalClaims.workspaceId;
 
-        const [pendingInvite] = await db
-          .select()
-          .from(invites)
-          .where(eq(invites.id, invite.body.id));
-        expect(pendingInvite?.status).toBe('pending');
         const invitedMemberships = await db
           .select()
           .from(workspaceMembers)
@@ -446,7 +451,7 @@ describe('Auth (e2e)', () => {
         const accepted = await request(app.getHttpServer())
           .post('/invites/accept')
           .send({
-            token: pendingInvite!.token,
+            token: rawToken,
             firebaseIdToken: googleIdToken,
           });
         expect(accepted.status).toBe(204);
@@ -456,7 +461,7 @@ describe('Auth (e2e)', () => {
           .where(eq(workspaceMembers.userId, userId));
         expect(membershipsAfterAccept).toHaveLength(2);
       } finally {
-        await db.delete(invites).where(eq(invites.id, invite.body.id));
+        await db.delete(invites).where(eq(invites.id, pendingInvite.id));
         if (userId) {
           await db
             .delete(refreshTokens)
@@ -489,7 +494,7 @@ describe('Auth (e2e)', () => {
         .values({
           workspaceId: workspace.id,
           email,
-          token: randomUUID(),
+          token: sha256Hex(randomUUID()),
           invitedBy: admin.id,
           role: 'member',
           expiresAt: new Date(Date.now() + 60 * 60 * 1_000),
@@ -622,25 +627,28 @@ describe('Auth (e2e)', () => {
       const uid = `google-invite-first-${randomUUID()}`;
       const email = `${uid}@example.com`;
       const googleIdToken = googleToken(uid, email, 'Google Invite First');
-      const adminTokens = await login(app);
-      const invite = await request(app.getHttpServer())
-        .post('/invites')
-        .set('Authorization', bearer(adminTokens.accessToken))
-        .send({ email, role: 'member' });
-      expect(invite.status).toBe(201);
+      const { admin, workspace } = await getSeededAdminWorkspace(db);
+      const rawToken = `invite-${randomUUID()}`;
+      const [pendingInvite] = await db
+        .insert(invites)
+        .values({
+          workspaceId: workspace.id,
+          email,
+          token: sha256Hex(rawToken),
+          invitedBy: admin.id,
+          role: 'member',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        })
+        .returning();
+      if (!pendingInvite) throw new Error('Expected pending invite fixture');
+      expect(pendingInvite.status).toBe('pending');
 
       let userId: string | undefined;
       try {
-        const [pendingInvite] = await db
-          .select()
-          .from(invites)
-          .where(eq(invites.id, invite.body.id));
-        expect(pendingInvite?.status).toBe('pending');
-
         const accepted = await request(app.getHttpServer())
           .post('/invites/accept')
           .send({
-            token: pendingInvite!.token,
+            token: rawToken,
             firebaseIdToken: googleIdToken,
           });
         expect(accepted.status).toBe(204);
@@ -652,22 +660,22 @@ describe('Auth (e2e)', () => {
         expect(loginAfterAccept.status).toBe(200);
         const claims = tokens.verifyAccess(loginAfterAccept.body.accessToken);
         userId = claims.sub;
-        expect(claims.workspaceId).toBe(pendingInvite!.workspaceId);
+        expect(claims.workspaceId).toBe(pendingInvite.workspaceId);
 
         const memberships = await db
           .select()
           .from(workspaceMembers)
           .where(eq(workspaceMembers.userId, userId));
         expect(memberships).toEqual([
-          expect.objectContaining({ workspaceId: pendingInvite!.workspaceId }),
+          expect.objectContaining({ workspaceId: pendingInvite.workspaceId }),
         ]);
         const [acceptedInvite] = await db
           .select()
           .from(invites)
-          .where(eq(invites.id, invite.body.id));
+          .where(eq(invites.id, pendingInvite.id));
         expect(acceptedInvite?.status).toBe('accepted');
       } finally {
-        await db.delete(invites).where(eq(invites.id, invite.body.id));
+        await db.delete(invites).where(eq(invites.id, pendingInvite.id));
         if (userId) {
           await db
             .delete(refreshTokens)
@@ -687,25 +695,27 @@ describe('Auth (e2e)', () => {
       const uid = `google-invite-race-${randomUUID()}`;
       const email = `${uid}@example.com`;
       const googleIdToken = googleToken(uid, email, 'Google Invite Race');
-      const adminTokens = await login(app);
-      const invite = await request(app.getHttpServer())
-        .post('/invites')
-        .set('Authorization', bearer(adminTokens.accessToken))
-        .send({ email, role: 'member' });
-      expect(invite.status).toBe(201);
+      const { admin, workspace } = await getSeededAdminWorkspace(db);
+      const rawToken = `invite-${randomUUID()}`;
+      const [pendingInvite] = await db
+        .insert(invites)
+        .values({
+          workspaceId: workspace.id,
+          email,
+          token: sha256Hex(rawToken),
+          invitedBy: admin.id,
+          role: 'member',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        })
+        .returning();
+      if (!pendingInvite) throw new Error('Expected pending invite fixture');
 
       let userId: string | undefined;
       let personalWorkspaceId: string | undefined;
       try {
-        const [pendingInvite] = await db
-          .select()
-          .from(invites)
-          .where(eq(invites.id, invite.body.id));
-        if (!pendingInvite) throw new Error('Expected pending invite fixture');
-
         const [acceptance, socialLogin] = await Promise.all([
           request(app.getHttpServer()).post('/invites/accept').send({
-            token: pendingInvite.token,
+            token: rawToken,
             firebaseIdToken: googleIdToken,
           }),
           request(app.getHttpServer())
@@ -720,7 +730,7 @@ describe('Auth (e2e)', () => {
         const [acceptedInvite] = await db
           .select()
           .from(invites)
-          .where(eq(invites.id, invite.body.id));
+          .where(eq(invites.id, pendingInvite.id));
         expect(acceptedInvite?.status).toBe('accepted');
         const memberships = await db
           .select()
@@ -739,7 +749,7 @@ describe('Auth (e2e)', () => {
           )
           .at(0)?.workspaceId;
       } finally {
-        await db.delete(invites).where(eq(invites.id, invite.body.id));
+        await db.delete(invites).where(eq(invites.id, pendingInvite.id));
         if (userId) {
           await db
             .delete(refreshTokens)

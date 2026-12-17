@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ForbiddenException,
   GoneException,
@@ -9,11 +10,40 @@ import { describe, expect, it, vi } from 'vitest';
 import { workspaceMembers } from '../../members/schemas/workspace-members.schema';
 import { InvitesService } from './invites.service';
 
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function collectSqlText(node: unknown): string {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(collectSqlText).join('');
+  if (node === null || typeof node !== 'object') {
+    return node === null || node === undefined ? '' : String(node);
+  }
+  const candidates = node as { queryChunks?: unknown[]; value?: unknown };
+  if (Array.isArray(candidates.queryChunks)) {
+    return candidates.queryChunks
+      .map((chunk) => collectSqlText(chunk))
+      .join('');
+  }
+  if (
+    typeof candidates.value === 'string' ||
+    typeof candidates.value === 'number' ||
+    typeof candidates.value === 'boolean'
+  ) {
+    return String(candidates.value);
+  }
+  if (typeof (node as { name?: unknown }).name === 'string') {
+    return (node as { name: string }).name;
+  }
+  return '';
+}
+
 const pendingInvite = {
   id: 'invite-1',
   workspaceId: 'workspace-1',
   email: 'new.user@example.com',
-  token: 'invite-token',
+  token: sha256Hex('invite-token'),
   invitedBy: 'admin-1',
   role: 'member',
   status: 'pending',
@@ -48,22 +78,28 @@ function makeConfig() {
 
 function selectRows(rows: unknown[]) {
   const limit = vi.fn().mockResolvedValue(rows);
-  const where = vi.fn().mockReturnValue({ limit });
+  const whereArgs: unknown[] = [];
+  const where = vi.fn((condition: unknown) => {
+    whereArgs.push(condition);
+    return { limit };
+  });
   const from = vi.fn().mockReturnValue({ where });
-  return { from };
+  return { from, whereArgs };
 }
 
 function makeService(options: {
   identityEmail: string;
   googleSubject?: string;
   verificationError?: Error;
+  invite?: Partial<typeof pendingInvite>;
 }) {
+  const inviteRow = { ...pendingInvite, ...options.invite };
   const insertMembershipValues = vi.fn().mockResolvedValue(undefined);
   const updateInviteWhere = vi.fn().mockResolvedValue(undefined);
   const tx = {
     select: vi
       .fn()
-      .mockReturnValueOnce(selectRows([pendingInvite]))
+      .mockReturnValueOnce(selectRows([inviteRow]))
       .mockReturnValueOnce(selectRows([])),
     insert: vi.fn((table) => {
       if (table === workspaceMembers) return { values: insertMembershipValues };
@@ -73,8 +109,9 @@ function makeService(options: {
       set: vi.fn().mockReturnValue({ where: updateInviteWhere }),
     }),
   };
+  const dbSelect = selectRows([inviteRow]);
   const db = {
-    select: vi.fn().mockReturnValue(selectRows([pendingInvite])),
+    select: vi.fn().mockReturnValue(dbSelect),
     transaction: vi.fn((callback) => callback(tx)),
   };
   const firebase = {
@@ -116,7 +153,19 @@ function makeService(options: {
     insertMembershipValues,
     updateInviteWhere,
     auth,
+    dbSelectWhereArgs: dbSelect.whereArgs,
   };
+}
+
+function deliveredRawToken(delivery: { deliver: ReturnType<typeof vi.fn> }) {
+  const delivered = delivery.deliver.mock.calls[0]?.[0] as
+    | { inviteUrl?: string }
+    | undefined;
+  const token = delivered?.inviteUrl
+    ? new URL(delivered.inviteUrl).searchParams.get('token')
+    : null;
+  if (!token) throw new Error('Expected raw token in delivered invite URL');
+  return token;
 }
 
 describe('InvitesService', () => {
@@ -216,6 +265,24 @@ describe('InvitesService', () => {
       undefined,
     );
   });
+
+  it('resolves acceptance lookups by hashing the presented raw token', async () => {
+    const { service, dbSelectWhereArgs } = makeService({
+      identityEmail: 'new.user@example.com',
+    });
+
+    await service.acceptInvite({
+      token: 'invite-token',
+      firebaseIdToken: 'password-firebase-token',
+    });
+
+    const lookupSql = dbSelectWhereArgs
+      .map((arg) => collectSqlText(arg))
+      .join('');
+    expect(lookupSql).toContain(sha256Hex('invite-token'));
+    expect(lookupSql).toContain('token');
+    expect(lookupSql).not.toContain('invite-token');
+  });
 });
 
 describe('InvitesService createInvite', () => {
@@ -226,6 +293,23 @@ describe('InvitesService createInvite', () => {
     provisioningError?: boolean;
   }) {
     const updateSetWhere = vi.fn().mockResolvedValue(undefined);
+
+    const insertReturning = vi.fn().mockResolvedValue([
+      {
+        id: 'invite-new',
+        workspaceId: 'workspace-1',
+        email: 'user@example.com',
+        token: sha256Hex('returned-row-token'),
+        invitedBy: 'admin-1',
+        role: 'member',
+        status: 'pending',
+        expiresAt: new Date('2099-01-01T00:00:00Z'),
+        createdAt: new Date('2026-01-01T00:00:00Z'),
+      },
+    ]);
+    const insertValues = vi
+      .fn()
+      .mockReturnValue({ returning: insertReturning });
 
     const emptyLimit = vi.fn().mockResolvedValue([]);
     const emptyWhere = vi.fn().mockReturnValue({ limit: emptyLimit });
@@ -244,23 +328,7 @@ describe('InvitesService createInvite', () => {
         .fn()
         .mockReturnValueOnce(emptySelect)
         .mockReturnValueOnce(workspaceSelect),
-      insert: vi.fn().mockReturnValue({
-        values: vi.fn().mockReturnValue({
-          returning: vi.fn().mockResolvedValue([
-            {
-              id: 'invite-new',
-              workspaceId: 'workspace-1',
-              email: 'user@example.com',
-              token: 'new-token',
-              invitedBy: 'admin-1',
-              role: 'member',
-              status: 'pending',
-              expiresAt: new Date('2099-01-01T00:00:00Z'),
-              createdAt: new Date('2026-01-01T00:00:00Z'),
-            },
-          ]),
-        }),
-      }),
+      insert: vi.fn().mockReturnValue({ values: insertValues }),
       update: vi.fn().mockReturnValue({
         set: vi.fn().mockReturnValue({ where: updateSetWhere }),
       }),
@@ -307,7 +375,15 @@ describe('InvitesService createInvite', () => {
       auth as never,
     );
 
-    return { service, db, delivery, firebase, updateSetWhere, auth };
+    return {
+      service,
+      db,
+      delivery,
+      firebase,
+      updateSetWhere,
+      auth,
+      insertValues,
+    };
   }
 
   it('expires invite when delivery fails', async () => {
@@ -328,9 +404,33 @@ describe('InvitesService createInvite', () => {
     );
     expect(firebase.generatePasswordSetupLink).toHaveBeenCalledWith(
       'user@example.com',
-      'http://localhost:5173/invites/accept?token=new-token',
+      `http://localhost:5173/invites/accept?token=${deliveredRawToken(delivery)}`,
     );
     expect(updateSetWhere).toHaveBeenCalled();
+  });
+
+  it('persists only the token digest and delivers the raw token in the link', async () => {
+    const { service, delivery, firebase, insertValues } = makeCreateEnv();
+
+    const result = await service.createInvite('workspace-1', 'admin-1', {
+      email: 'user@example.com',
+      role: 'member',
+    });
+
+    const rawToken = deliveredRawToken(delivery);
+    const storedToken = (
+      insertValues.mock.calls[0]?.[0] as { token: string } | undefined
+    )?.token;
+    if (!storedToken) throw new Error('Expected inserted invite values');
+
+    expect(storedToken).toBe(sha256Hex(rawToken));
+    expect(storedToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(storedToken).not.toBe(rawToken);
+    expect(firebase.generatePasswordSetupLink).toHaveBeenCalledWith(
+      'user@example.com',
+      `http://localhost:5173/invites/accept?token=${rawToken}`,
+    );
+    expect(result).not.toHaveProperty('token');
   });
 
   it('allows retry after previous delivery failure expired the invite', async () => {
@@ -346,7 +446,7 @@ describe('InvitesService createInvite', () => {
     );
     expect(firebase.generatePasswordSetupLink).toHaveBeenCalledWith(
       'user@example.com',
-      'http://localhost:5173/invites/accept?token=new-token',
+      `http://localhost:5173/invites/accept?token=${deliveredRawToken(delivery)}`,
     );
     expect(delivery.deliver).toHaveBeenCalled();
     expect(result).toMatchObject({
@@ -371,7 +471,7 @@ describe('InvitesService createInvite', () => {
     expect(delivery.deliver).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'user@example.com',
-        inviteUrl: 'http://localhost:5173/invites/accept?token=new-token',
+        inviteUrl: `http://localhost:5173/invites/accept?token=${deliveredRawToken(delivery)}`,
         passwordSetupUrl: 'https://firebase.test/reset',
       }),
     );
@@ -431,13 +531,16 @@ describe('InvitesService resendInvite', () => {
     const workspaceFrom = vi.fn().mockReturnValue({ where: workspaceWhere });
     const workspaceSelect = { from: workspaceFrom };
 
+    const updateWhere = vi.fn().mockResolvedValue(undefined);
+    const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
+
     const db = {
       select: vi
         .fn()
         .mockReturnValueOnce(inviteSelect)
         .mockReturnValueOnce(workspaceSelect),
       transaction: vi.fn(),
-      update: vi.fn(),
+      update: vi.fn().mockReturnValue({ set: updateSet }),
     };
 
     const delivery = {
@@ -485,29 +588,38 @@ describe('InvitesService resendInvite', () => {
         auth as never,
       ),
       auth,
+      updateSet,
+      updateWhere,
     };
   }
 
-  it('resends a pending invite with the existing token and no membership creation', async () => {
-    const { service, delivery, firebase, db } = makeResendEnv();
+  it('delivers a fresh token and swaps the stored digest on success', async () => {
+    const { service, delivery, firebase, db, updateSet } = makeResendEnv();
 
     const result = await service.resendInvite('workspace-1', 'invite-1');
 
+    const freshToken = deliveredRawToken(delivery);
+    expect(freshToken).not.toBe('invite-token');
     expect(firebase.getOrCreateInvitedUserByEmail).toHaveBeenCalledWith(
       'new.user@example.com',
     );
     expect(firebase.generatePasswordSetupLink).toHaveBeenCalledWith(
       'new.user@example.com',
-      'http://localhost:5173/invites/accept?token=invite-token',
+      `http://localhost:5173/invites/accept?token=${freshToken}`,
     );
     expect(delivery.deliver).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'new.user@example.com',
-        inviteUrl: 'http://localhost:5173/invites/accept?token=invite-token',
+        inviteUrl: `http://localhost:5173/invites/accept?token=${freshToken}`,
         passwordSetupUrl: 'https://firebase.test/reset',
         workspaceName: 'Test Workspace',
       }),
     );
+    const setValues =
+      (updateSet.mock.calls[0]?.[0] as { token: string } | undefined) ?? null;
+    if (!setValues) throw new Error('Expected stored digest update');
+    expect(setValues.token).toBe(sha256Hex(freshToken));
+    expect(setValues.token).not.toBe(pendingInvite.token);
     expect(db.transaction).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       id: 'invite-1',
@@ -529,7 +641,7 @@ describe('InvitesService resendInvite', () => {
     expect(delivery.deliver).toHaveBeenCalledWith(
       expect.objectContaining({
         email: 'new.user@example.com',
-        inviteUrl: 'http://localhost:5173/invites/accept?token=invite-token',
+        inviteUrl: `http://localhost:5173/invites/accept?token=${deliveredRawToken(delivery)}`,
       }),
     );
   });
@@ -568,8 +680,9 @@ describe('InvitesService resendInvite', () => {
     );
     expect(firebase.generatePasswordSetupLink).toHaveBeenCalledWith(
       'new.user@example.com',
-      'http://localhost:5173/invites/accept?token=invite-token',
+      `http://localhost:5173/invites/accept?token=${deliveredRawToken(delivery)}`,
     );
+    expect(deliveredRawToken(delivery)).not.toBe('invite-token');
     expect(delivery.deliver).toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
     expect(db.transaction).not.toHaveBeenCalled();
