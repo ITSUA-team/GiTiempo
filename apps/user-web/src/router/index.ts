@@ -21,6 +21,7 @@ const InvitePasswordSetupView = () =>
   import("@/views/InvitePasswordSetupView.vue");
 const GithubCallbackView = () => import("@/views/GithubCallbackView.vue");
 const NotFoundView = () => import("@/views/NotFoundView.vue");
+const RegisterCompleteView = () => import("@/views/RegisterCompleteView.vue");
 const ProfileView = () => import("@/views/ProfileView.vue");
 const ProjectView = () => import("@/views/ProjectView.vue");
 const ResetPasswordView = () => import("@/views/ResetPasswordView.vue");
@@ -79,6 +80,14 @@ const publicRoutes: RouteRecordRaw[] = [
     path: "/register",
     name: routeNames.register,
     component: RegisterView,
+    meta: {
+      guestOnly: true,
+    },
+  },
+  {
+    path: "/register/complete/:token",
+    name: routeNames.registerComplete,
+    component: RegisterCompleteView,
     meta: {
       guestOnly: true,
     },
