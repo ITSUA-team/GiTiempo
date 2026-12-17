@@ -1,0 +1,436 @@
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { and, asc, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { DRIZZLE } from '../../db/db.constants';
+import type { DrizzleDB } from '../../db/db.types';
+import { users } from '../../users/schemas/users.schema';
+import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
+import {
+  registrationEmailJobs,
+  registrationEmailJobRowSelection,
+} from '../schemas/registration-email-jobs.schema';
+
+export interface RegistrationEmailWorkerSettings {
+  /** Idle interval between worker cycles while waiting for due rows. */
+  pollIntervalMs: number;
+  /** Rows leased per cycle. */
+  leaseBatchSize: number;
+  /** How long a claimed row stays `processing` before crash recovery resets it. */
+  leaseDurationMs: number;
+  /** Handler failures before a row is marked `failed`. */
+  maxAttempts: number;
+  backoffBaseMs: number;
+  /** Ceiling for the exponential retry delay. */
+  backoffMaxMs: number;
+  /** Delay between retention purge passes; 0 disables purging. */
+  purgeIntervalMs: number;
+  /** Age after which consumed/expired and terminal rows are purged. */
+  retentionDays: number;
+  tokenTtlSeconds: number;
+  resendCooldownSeconds: number;
+}
+
+export const DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS: RegistrationEmailWorkerSettings =
+  {
+    pollIntervalMs: 3_000,
+    leaseBatchSize: 10,
+    leaseDurationMs: 60_000,
+    maxAttempts: 6,
+    backoffBaseMs: 30_000,
+    backoffMaxMs: 900_000,
+    purgeIntervalMs: 21_600_000,
+    retentionDays: 30,
+    tokenTtlSeconds: 86_400,
+    resendCooldownSeconds: 60,
+  };
+
+export type RegistrationEmailJobRow = typeof registrationEmailJobs.$inferSelect;
+
+type LeasedJobUpdate =
+  | { status: 'processed'; processedAt: Date }
+  | { status: 'failed'; processedAt: Date }
+  | { status: 'pending'; availableAt: Date };
+
+type RegistrationEmailHandlingOutcome =
+  | 'issued'
+  | 'cooldown_skip'
+  | 'registered_skip';
+
+export interface RegistrationEmailRetentionPurgeSummary {
+  pendingEmailVerifications: number;
+  registrationEmailJobs: number;
+}
+
+const VERIFICATION_TOKEN_BYTES = 32;
+const DAY_MS = 86_400_000;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * In-process interval worker for the durable registration email queue
+ * (design D1). Each cycle leases due rows with
+ * `SELECT ... FOR UPDATE SKIP LOCKED`, applies the account-state policy from
+ * D5 (local users table only), the resend cooldown gate from D6, and purges
+ * terminal rows past the retention threshold.
+ *
+ * Rows left `processing` by a crashed or restarted process are reset to
+ * `pending` once their lease window lapses, so the queue always resumes.
+ * Handler failures re-queue the row with bounded exponential backoff up to
+ * `maxAttempts`, then mark it `failed`; failed rows surface only in
+ * operational logs and never change client-visible behavior.
+ */
+@Injectable()
+export class RegistrationEmailWorkerService
+  implements OnModuleInit, OnModuleDestroy
+{
+  private readonly logger = new Logger(RegistrationEmailWorkerService.name);
+  private readonly settings: RegistrationEmailWorkerSettings;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private currentRun: Promise<void> | undefined;
+  private stopped = false;
+  private nextPurgeDueAt: number | null = null;
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    settings: Partial<RegistrationEmailWorkerSettings> = {},
+  ) {
+    this.settings = {
+      ...DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS,
+      ...settings,
+    };
+  }
+
+  onModuleInit(): void {
+    this.start();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.stop();
+    const inFlight = this.currentRun;
+    if (inFlight) {
+      await inFlight.catch(() => undefined);
+    }
+  }
+
+  start(): void {
+    this.stopped = false;
+    this.scheduleNextRun(0);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+
+  /**
+   * One worker cycle: retention purge (when due), then lease and handle the
+   * due rows. Exposed for tests and for manual triggering; the module
+   * lifecycle drives the polling loop.
+   */
+  async runOnce(now: Date = new Date()): Promise<void> {
+    await this.purgeIfDue(now);
+    const leased = await this.leaseAvailableJobs(now);
+    for (const job of leased) {
+      await this.processLeasedJob(job, now);
+    }
+  }
+
+  /**
+   * Purges consumed/expired pending records and processed/failed job rows
+   * older than the retention threshold.
+   */
+  async purgeRetention(
+    now: Date = new Date(),
+  ): Promise<RegistrationEmailRetentionPurgeSummary> {
+    const cutoff = new Date(
+      now.getTime() - this.settings.retentionDays * DAY_MS,
+    );
+
+    const pendingRows = await this.db
+      .delete(pendingEmailVerifications)
+      .where(
+        or(
+          and(
+            isNotNull(pendingEmailVerifications.consumedAt),
+            lte(pendingEmailVerifications.consumedAt, cutoff),
+          ),
+          lte(pendingEmailVerifications.expiresAt, cutoff),
+        ),
+      )
+      .returning({ id: pendingEmailVerifications.id });
+
+    const jobRows = await this.db
+      .delete(registrationEmailJobs)
+      .where(
+        and(
+          inArray(registrationEmailJobs.status, ['processed', 'failed']),
+          lte(registrationEmailJobs.processedAt, cutoff),
+        ),
+      )
+      .returning({ id: registrationEmailJobs.id });
+
+    const summary = {
+      pendingEmailVerifications: pendingRows.length,
+      registrationEmailJobs: jobRows.length,
+    };
+    if (summary.pendingEmailVerifications || summary.registrationEmailJobs) {
+      this.logger.log({
+        event: 'registration_email.retention_purged',
+        ...summary,
+      });
+    }
+    return summary;
+  }
+
+  private scheduleNextRun(
+    delayMs: number = this.settings.pollIntervalMs,
+  ): void {
+    if (this.stopped || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.tick();
+    }, delayMs);
+    this.timer.unref?.();
+  }
+
+  private async tick(): Promise<void> {
+    if (this.stopped) return;
+    const run = this.runOnce().catch((error) => {
+      this.logger.error({
+        event: 'registration_email.worker_cycle_failed',
+        error: messageOf(error),
+      });
+    });
+    this.currentRun = run;
+    try {
+      await run;
+    } finally {
+      if (this.currentRun === run) this.currentRun = undefined;
+    }
+    this.scheduleNextRun();
+  }
+
+  private async purgeIfDue(now: Date): Promise<void> {
+    if (this.settings.purgeIntervalMs <= 0) return;
+    if (this.nextPurgeDueAt === null) {
+      this.nextPurgeDueAt = now.getTime() + this.settings.purgeIntervalMs;
+      return;
+    }
+    if (now.getTime() < this.nextPurgeDueAt) return;
+    this.nextPurgeDueAt = now.getTime() + this.settings.purgeIntervalMs;
+    await this.purgeRetention(now);
+  }
+
+  private async leaseAvailableJobs(
+    now: Date,
+  ): Promise<RegistrationEmailJobRow[]> {
+    return this.db.transaction(async (tx) => {
+      await tx
+        .update(registrationEmailJobs)
+        .set({ status: 'pending' })
+        .where(
+          and(
+            eq(registrationEmailJobs.status, 'processing'),
+            lte(registrationEmailJobs.availableAt, now),
+          ),
+        );
+
+      const claimable = await tx
+        .select(registrationEmailJobRowSelection)
+        .from(registrationEmailJobs)
+        .where(
+          and(
+            eq(registrationEmailJobs.status, 'pending'),
+            lte(registrationEmailJobs.availableAt, now),
+          ),
+        )
+        .orderBy(asc(registrationEmailJobs.availableAt))
+        .for('update', { skipLocked: true })
+        .limit(this.settings.leaseBatchSize);
+
+      if (claimable.length === 0) {
+        return [];
+      }
+
+      return tx
+        .update(registrationEmailJobs)
+        .set({
+          status: 'processing',
+          attempts: sql`${registrationEmailJobs.attempts} + 1`,
+          availableAt: new Date(now.getTime() + this.settings.leaseDurationMs),
+        })
+        .where(
+          inArray(
+            registrationEmailJobs.id,
+            claimable.map((row) => row.id),
+          ),
+        )
+        .returning(registrationEmailJobRowSelection);
+    });
+  }
+
+  private async processLeasedJob(
+    job: RegistrationEmailJobRow,
+    now: Date,
+  ): Promise<void> {
+    try {
+      await this.handleJob(job, now);
+      await this.leaseGuardUpdate(job, {
+        status: 'processed',
+        processedAt: now,
+      });
+    } catch (error) {
+      try {
+        await this.recordFailure(job, now, error);
+      } catch (recordError) {
+        this.logger.error({
+          event: 'registration_email.job_failure_unrecordable',
+          normalizedEmail: job.normalizedEmail,
+          error: messageOf(recordError),
+        });
+      }
+    }
+  }
+
+  /**
+   * D5: the account-state check reads the local users table only. Firebase
+   * identities without a local account are still pending senders. Registered
+   * addresses are resolved silently; every other address gets the
+   * cooldown-gated superseding issuance below (D6).
+   */
+  private async handleJob(
+    job: RegistrationEmailJobRow,
+    now: Date,
+  ): Promise<RegistrationEmailHandlingOutcome> {
+    const registeredUserId = await this.findLocalUserId(job.normalizedEmail);
+    if (registeredUserId !== null) {
+      return 'registered_skip';
+    }
+    return this.issueSupersedingVerification(job.normalizedEmail, now);
+  }
+
+  private async findLocalUserId(
+    normalizedEmail: string,
+  ): Promise<string | null> {
+    const [row] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(btrim(${users.email})) = ${normalizedEmail}`)
+      .limit(1);
+    return row?.id ?? null;
+  }
+
+  /**
+   * D6: the upsert itself is the cooldown gate. A conflicting row still
+   * inside the cooldown window keeps its state (`RETURNING` stays empty) and
+   * the send is skipped without any external effect; rows past the window are
+   * superseded in place, killing the previous token and any consumption.
+   */
+  private async issueSupersedingVerification(
+    normalizedEmail: string,
+    now: Date,
+  ): Promise<RegistrationEmailHandlingOutcome> {
+    const rawToken = randomBytes(VERIFICATION_TOKEN_BYTES).toString(
+      'base64url',
+    );
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const lastIssuedAt = now;
+    const expiresAt = new Date(
+      now.getTime() + this.settings.tokenTtlSeconds * 1_000,
+    );
+    const cooldownCutoff = new Date(
+      now.getTime() - this.settings.resendCooldownSeconds * 1_000,
+    );
+
+    const superseded = await this.db
+      .insert(pendingEmailVerifications)
+      .values({
+        normalizedEmail,
+        tokenHash,
+        lastIssuedAt,
+        expiresAt,
+        updatedAt: lastIssuedAt,
+      })
+      .onConflictDoUpdate({
+        target: pendingEmailVerifications.normalizedEmail,
+        set: {
+          tokenHash,
+          expiresAt,
+          consumedAt: null,
+          lastIssuedAt,
+          updatedAt: lastIssuedAt,
+        },
+        setWhere: lte(pendingEmailVerifications.lastIssuedAt, cooldownCutoff),
+      })
+      .returning({ id: pendingEmailVerifications.id });
+
+    return superseded.length > 0 ? 'issued' : 'cooldown_skip';
+  }
+
+  private async recordFailure(
+    job: RegistrationEmailJobRow,
+    now: Date,
+    error: unknown,
+  ): Promise<void> {
+    if (job.attempts >= this.settings.maxAttempts) {
+      this.logger.warn({
+        event: 'registration_email.job_failed',
+        normalizedEmail: job.normalizedEmail,
+        attempts: job.attempts,
+        reason: messageOf(error),
+      });
+      await this.leaseGuardUpdate(job, {
+        status: 'failed',
+        processedAt: now,
+      });
+      return;
+    }
+    this.logger.warn({
+      event: 'registration_email.job_retry_scheduled',
+      normalizedEmail: job.normalizedEmail,
+      attempts: job.attempts,
+      reason: messageOf(error),
+    });
+    await this.leaseGuardUpdate(job, {
+      status: 'pending',
+      availableAt: new Date(now.getTime() + this.backoffDelay(job.attempts)),
+    });
+  }
+
+  private backoffDelay(attempts: number): number {
+    const delay = this.settings.backoffBaseMs * 2 ** (attempts - 1);
+    return Math.min(delay, this.settings.backoffMaxMs);
+  }
+
+  /**
+   * Terminal/retry update guarded by the leased row's identity, status and
+   * attempt counter, so a lease that was reset and re-claimed elsewhere is
+   * never finalized from a stale owner.
+   */
+  private async leaseGuardUpdate(
+    job: RegistrationEmailJobRow,
+    update: LeasedJobUpdate,
+  ): Promise<void> {
+    await this.db
+      .update(registrationEmailJobs)
+      .set(update)
+      .where(
+        and(
+          eq(registrationEmailJobs.id, job.id),
+          eq(registrationEmailJobs.status, 'processing'),
+          eq(registrationEmailJobs.attempts, job.attempts),
+        ),
+      );
+  }
+}

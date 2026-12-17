@@ -15,6 +15,8 @@ import { RealFirebaseAdminService } from './services/firebase-admin.service';
 import { FakeFirebaseAdminService } from './services/firebase-admin.fake';
 import { FIREBASE_ADMIN } from './services/firebase-admin.interface';
 import { RefreshTokenRepository } from './repositories/refresh-token.repository';
+import { RegistrationEmailQueueService } from './services/registration-email-queue.service';
+import { RegistrationEmailWorkerService } from './services/registration-email-worker.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { GoogleIdTokenVerifier } from './services/google-id-token-verifier.service';
 
@@ -39,6 +41,8 @@ import { GoogleIdTokenVerifier } from './services/google-id-token-verifier.servi
     TokenService,
     RefreshTokenRepository,
     GoogleIdTokenVerifier,
+    RegistrationEmailQueueService,
+    RegistrationEmailWorkerService,
     {
       provide: FIREBASE_ADMIN,
       inject: [ConfigService],
@@ -57,6 +61,12 @@ import { GoogleIdTokenVerifier } from './services/google-id-token-verifier.servi
     AuthGithubController,
     IdentityRecoveryController,
   ],
-  exports: [TokenService, AuthService, FIREBASE_ADMIN],
+  exports: [
+    TokenService,
+    AuthService,
+    FIREBASE_ADMIN,
+    RegistrationEmailQueueService,
+    RegistrationEmailWorkerService,
+  ],
 })
 export class AuthModule {}
