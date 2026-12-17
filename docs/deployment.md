@@ -131,6 +131,8 @@ The Compose stack passes `.env` to the `api` and one-shot `migrate` services wit
 
 `GITHUB_SIGNIN_CLIENT_ID` and `GITHUB_SIGNIN_CLIENT_SECRET` configure backend GitHub sign-in. They belong to a dedicated, identity-only GitHub **OAuth App** (not the GitHub App integration) whose authorization callback is `<APP_URL>/auth/github/callback`; the `user:email` scope is requested in code. They are independent of `GITHUB_APP_*`. The frontend button is gated by `VITE_GITHUB_SIGNIN_ENABLED`; keep that flag off in any environment where these two values are not set, so the button never shows a flow that cannot complete.
 
+`OAUTH_STATE_SECRET` is required and must be at least 32 characters. It is the dedicated secret signing GitHub sign-in state tokens; it must not be shared with the JWT secrets.
+
 `GITHUB_SIGNIN_EXTENSION_REDIRECT_URL` is optional and extends that same flow to the browser extension. It holds the extension's redirect URL (`https://<extension-id>.chromiumapp.org/`), which is where the callback returns the browser — carrying either the one-time handoff code or an error indicator — instead of a web app route. Three things to know before a release:
 
 - The value is **per-environment**, because the extension id of an unpacked development build differs from a published one. There is deliberately no localhost default: a stale default would silently misroute a handoff code rather than fail.
@@ -141,7 +143,9 @@ The extension's transaction is **not** bound by the `gh_oauth_state` cookie the 
 
 Seed users are optional runtime env values consumed only by the seed command. `SEED_ADMIN_EMAIL` and `SEED_ADMIN_FIREBASE_UID` create or update the initial admin membership. `SEED_MEMBER_EMAIL` and `SEED_MEMBER_FIREBASE_UID` create or update a member and assign that user to the seeded `Demo Client` project so the user app has visible project/task data. These values must match real Firebase Auth users; seed does not create Firebase Auth accounts or passwords.
 
-Staging defaults to `NODE_ENV=development` unless the environment overrides it.
+`deploy/api/.env.example` and the API Dockerfile default to `NODE_ENV=production`; staging deployments opt into development explicitly by setting `NODE_ENV=development` in the VPS runtime `.env`.
+
+`SWAGGER_ENABLED` defaults to `false` for production safety; enable it only transiently when a development environment needs the Swagger UI.
 
 Run seed locally after migrations with:
 
@@ -221,6 +225,7 @@ GitHub Actions stores deploy credentials and environment-specific values.
 | `API_IMAGE` | VPS runtime env / workflow env | Selected GHCR image for Compose rollout and Compose interpolation |
 | `APP_URL` | VPS runtime env | Public API URL used by backend OAuth callback generation |
 | `USER_SPA_URL`, `ADMIN_SPA_URL` | VPS runtime env | Canonical SPA origins used by the API when generating app return links and cross-app redirects |
+| `OAUTH_STATE_SECRET` | VPS runtime env | Required dedicated secret (minimum 32 characters) signing GitHub sign-in state tokens; must not be shared with the JWT secrets |
 | Firebase Authorized Domains / action-code config | Firebase project settings | Must include each deployed `USER_SPA_URL` origin required by invite password setup/reset flows |
 | `INVITES_EMAIL_CONSOLE_FALLBACK_SHOW_SECRETS` | Development only | Optional debug flag for full invite/setup URLs in console fallback; rejected outside `NODE_ENV=development` |
 | Registry credentials | GitHub Actions / GHCR integration | The runner logs into GHCR to push and smoke-test images; the workflow also performs a temporary VPS GHCR login with an ephemeral Docker config only for `docker compose pull` |
@@ -252,5 +257,7 @@ Docker Compose health checks and external deployment smoke checks should use `/c
 Rollback deploys should redeploy a previously published Docker image or Cloudflare Worker version.
 
 Database migrations are not automatically reversible. Any schema rollback requires an explicit migration plan before production rollout.
+
+Migration 0039 re-hashes stored invite tokens in place as SHA-256 digests and is not reversible: plaintext tokens cannot be recovered after it runs. A rollback keeps the digests, so existing invite links must be resent.
 
 Frontend rollback is independent per app. Roll back `landing-web` by redeploying a previously published landing Cloudflare Worker version only; do not redeploy `user-web`, `admin-web`, or the API. Rolling back `user-web` must not roll back `admin-web` unless both were part of the same incident.
