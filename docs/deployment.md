@@ -84,6 +84,40 @@ The landing uses GA4 only when a valid optional `PUBLIC_GA_MEASUREMENT_ID` is pr
 
 After an authorized non-production deployment, verify a non-personal test URL in Google Tag Assistant and GA4 DebugView: confirm no tag request before consent, then confirm one sanitized `page_view` and the fixed CTA event fields after consent. Record the result with the deployment. Do not use production visitor data for this check. To disable analytics, remove `PUBLIC_GA_MEASUREMENT_ID` from the GitHub Environment and redeploy the landing; alternatively redeploy the prior landing Worker version. Neither path changes the API or authenticated applications.
 
+### SPA Security Headers
+
+Both authenticated apps ship static security response headers with every served asset response, including the SPA fallback document for unknown routes. Each app owns a committed `public/_headers` file (`apps/user-web/public/_headers`, `apps/admin-web/public/_headers`): Vite copies it into `dist/`, and Cloudflare Workers Static Assets applies it at the edge. The file itself is not served, the landing and the API are unaffected, and both apps ship the same policy — a fail-closed union of the staging and production origins, so each environment's policy also lists the other environment's first-party origins. This is acceptable because every listed origin is GiTiempo-controlled.
+
+The origins are derived from committed configuration and deployed artifacts:
+
+- App origins (where `'self'` resolves): the Wrangler routes of each app — `gitiempo.itsua.dev` (staging) and `app.gitiempo.com` (production) for `user-web`; `gitiempo-admin.itsua.dev` (staging) and `admin.gitiempo.com` (production) for `admin-web`
+- API origins: `gitiempo-api.itsua.dev` (staging) and `api.gitiempo.com` (production), from `deploy/github-environment.staging.example.env` and `deploy/github-environment.production.example.env`
+- Firebase auth domains: `gitiempo.firebaseapp.com` (staging project) and `gitiempo-main.firebaseapp.com` (production project), confirmed from the deployed app bundles because the actual `VITE_FIREBASE_AUTH_DOMAIN` values live in GitHub Environment configuration, not in the repository
+
+The settled policy, identical in both `_headers` files:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://gitiempo-api.itsua.dev https://api.gitiempo.com https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com https://*.googleapis.com https://apis.google.com; frame-src 'self' https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+X-Frame-Options: DENY
+```
+
+Notable deliberate openings: `style-src 'unsafe-inline'` is required by the PrimeVue styled mode and Tailwind runtime style injection and cannot execute script; `img-src data: https:` keeps base64 invoice logos and provider- or user-set HTTPS avatar URLs (Google and GitHub avatar hosts included) working; the Google and Firebase endpoints (`apis.google.com`, `www.gstatic.com`, `*.googleapis.com`, and both Firebase auth domains) cover Firebase Auth script loading, REST calls, and the auth iframe. `frame-ancestors 'none'` together with `X-Frame-Options: DENY` forbids embedding either SPA in third-party frames.
+
+After any SPA deploy, verify the headers with `curl -sI` on all four hostnames:
+
+```bash
+curl -sI https://gitiempo.itsua.dev | grep -iE 'content-security-policy|x-frame-options'
+curl -sI https://gitiempo-admin.itsua.dev | grep -iE 'content-security-policy|x-frame-options'
+curl -sI https://app.gitiempo.com | grep -iE 'content-security-policy|x-frame-options'
+curl -sI https://admin.gitiempo.com | grep -iE 'content-security-policy|x-frame-options'
+```
+
+Each response must show `Content-Security-Policy` containing `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Repeat each check against an unknown route path (for example `/nonexistent`): the SPA fallback document must carry the same headers as the entry document.
+
+The headers ship inside each app's static asset deployment, so there is no separate header rollback: roll back by redeploying the previously published Cloudflare Worker version for the affected app only, as described in [Rollback](#rollback). Headers and application revert together, and one SPA's rollback never touches the other SPA, the landing, or the API.
+
+Related security decision: refresh tokens remain stored in browser `localStorage` (`packages/web-shared/src/session-storage.ts`), and this enforced CSP is the XSS mitigation for that storage choice. Migrating refresh-token transport to `HttpOnly` cookies is a separate future change spanning the API, the shared frontend session storage, and both SPAs; it does not ride along with these headers.
+
 ## API Deploys
 
 `@gitiempo/api` deploys to a VPS as a Docker image. GitHub Actions owns release orchestration; the VPS only runs Docker and Docker Compose.
