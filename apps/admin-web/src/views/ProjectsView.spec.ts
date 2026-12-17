@@ -325,6 +325,7 @@ const ProjectsTableStub = {
     'edit-project',
     'new-project',
     'update:expandedRows',
+    'clear-filters',
     'update:filters',
     'update:page',
   ],
@@ -333,6 +334,7 @@ const ProjectsTableStub = {
     busyProjectId: { type: String, default: null },
     emptyDescription: { type: String, required: true },
     expandedRows: { type: Object, required: true },
+    hasActiveFilters: Boolean,
     filters: { type: Object, required: true },
     hoursFilterOptions: { type: Array, required: true },
     isMobileViewport: { type: Boolean, required: true },
@@ -870,7 +872,7 @@ describe('ProjectsView', () => {
     });
   });
 
-  it('swaps the right panel to the selected organization and keeps filters applied', async () => {
+  it('keeps filters on organization switch and resets them within that organization', async () => {
     const organizationProject = createProject({
       name: 'Project Orion',
       organization: {
@@ -879,7 +881,15 @@ describe('ProjectsView', () => {
         id: ALLOWED_ORG_ID,
       },
     });
-    scopeProjectDataByOrganization([organizationProject], [organizationProject]);
+    const matchingProjects = Array.from({ length: 21 }, (_, index) => ({
+      ...organizationProject,
+      id: `orion-${index}`,
+    }));
+    const organizationProjects = [
+      ...matchingProjects,
+      { ...organizationProject, id: 'billing', name: 'Billing' },
+    ];
+    scopeProjectDataByOrganization(organizationProjects, organizationProjects);
 
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -912,7 +922,7 @@ describe('ProjectsView', () => {
       '12',
     );
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
-      '1 rows',
+      '21 rows',
     );
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
       'search=orion',
@@ -923,6 +933,23 @@ describe('ProjectsView', () => {
     expect(testMocks.getManagementSummary).toHaveBeenLastCalledWith({
       organizationId: ALLOWED_ORG_ID,
     });
+
+    const table = wrapper.getComponent(ProjectsTableStub);
+    table.vm.$emit('update:page', 2);
+    await flushPromises();
+    expect(table.props('page')).toBe(2);
+    table.vm.$emit('clear-filters');
+    await flushPromises();
+
+    expect(table.props('page')).toBe(1);
+    expect(table.props('hasActiveFilters')).toBe(false);
+    expect(table.props('rows')).toHaveLength(22);
+    expect(table.props('title')).toBe('Acme Corp');
+    expect(
+      wrapper.get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`).attributes('aria-pressed'),
+    ).toBe('true');
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    expect(testMocks.getManagementSummary).toHaveBeenCalledTimes(2);
   });
 
   it('renders the tag bar on mobile and switches selection from it', async () => {
@@ -2074,6 +2101,17 @@ describe('ProjectsView', () => {
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
       '1 rows | page=1 of 20 | 0 member filters | loading=false | search=orion',
     );
+    const table = wrapper.getComponent(ProjectsTableStub);
+    expect(table.props('hasActiveFilters')).toBe(true);
+    table.vm.$emit('clear-filters');
+    await flushPromises();
+    expect(table.props('hasActiveFilters')).toBe(false);
+    expect(table.props('rows')).toHaveLength(2);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(table.props('hoursFilterOptions')).toContainEqual({ label: 'Tracked', value: 'tracked' });
   });
 
   it('confirms project archive, stays quiet, and refreshes projects', async () => {

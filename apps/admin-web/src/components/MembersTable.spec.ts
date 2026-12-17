@@ -140,6 +140,7 @@ function mountMembersTable(options: {
       emptyDescription: 'No members match the current filters.',
       expandedRows: options.expandedRows ?? {},
       filters: options.filters ?? defaultFilters,
+      hasActiveFilters: false,
       isMobileViewport: options.isMobileViewport ?? false,
       lastActiveFilterOptions,
       loading: options.loading ?? false,
@@ -164,6 +165,23 @@ function mountMembersTable(options: {
 describe('MembersTable', () => {
   beforeEach(() => {
     mockMatchMedia();
+  });
+
+  it.each([false, true])('emits one clear intent for active filters (mobile %s)', async (isMobileViewport) => {
+    const wrapper = mountMembersTable({ isMobileViewport, rows: [] });
+    const actions = () => wrapper.findAll('button').filter((button) => button.text() === 'Clear filters');
+    expect(actions()).toHaveLength(0);
+    await wrapper.setProps({ hasActiveFilters: true, loading: true });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ loading: false });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ memberEditingDisabled: true });
+    expect(actions()[0]!.attributes('disabled')).toBeDefined();
+    await actions()[0]!.trigger('click');
+    expect(wrapper.emitted('clear-filters')).toBeUndefined();
+    await wrapper.setProps({ memberEditingDisabled: false });
+    await actions()[0]!.trigger('click');
+    expect(wrapper.emitted('clear-filters')).toEqual([[]]);
   });
 
   it('uses member name as the edit entry point without an actions column', async () => {

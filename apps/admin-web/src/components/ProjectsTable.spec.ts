@@ -163,6 +163,7 @@ function mountProjectsTable(options: {
       expandedRows: options.expandedRows ?? {},
       filters: options.filters ?? defaultFilters,
       hoursFilterOptions,
+      hasActiveFilters: false,
       isMobileViewport: options.isMobileViewport ?? false,
       loading: options.loading ?? false,
       memberFilterOptions,
@@ -191,6 +192,18 @@ function mountProjectsTable(options: {
 describe('ProjectsTable', () => {
   beforeEach(() => {
     mockMatchMedia();
+  });
+
+  it.each([false, true])('emits one clear intent for active filters (mobile %s)', async (isMobileViewport) => {
+    const wrapper = mountProjectsTable({ isMobileViewport, rows: [] });
+    const actions = () => wrapper.findAll('button').filter((button) => button.text() === 'Clear filters');
+    expect(actions()).toHaveLength(0);
+    await wrapper.setProps({ hasActiveFilters: true, loading: true });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ loading: false });
+    expect(actions()).toHaveLength(1);
+    await actions()[0]!.trigger('click');
+    expect(wrapper.emitted('clear-filters')).toEqual([[]]);
   });
 
   it('uses project names as edit entry points without an actions column', async () => {

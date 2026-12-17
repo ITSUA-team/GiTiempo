@@ -57,6 +57,7 @@ const {
   exportReportPdf,
   grouping,
   hasRetainedRows,
+  initialLoaded,
   isInitialLoading,
   isDateRangeChangePending,
   isShowingPreviousRows,
@@ -294,6 +295,11 @@ watch(
 );
 onScopeDispose(savedReports.reset);
 
+function clearTableFilters(): void {
+  pendingIdentityCheck.value = null;
+  tableFilters.value = createDefaultReportTableFilters();
+}
+
 /**
  * Clears the loaded preset and resets grouping, scope, and column filters.
  * The date window is deliberately preserved — resetting it mid-analysis is
@@ -301,9 +307,8 @@ onScopeDispose(savedReports.reset);
  */
 function startNewReport(): void {
   savedReports.clearActive();
-  pendingIdentityCheck.value = null;
   grouping.value = [...defaultReportGrouping];
-  tableFilters.value = createDefaultReportTableFilters();
+  clearTableFilters();
 }
 
 async function handleSaveReport(): Promise<void> {
@@ -341,6 +346,7 @@ const exportDisabled = computed(
     loading.value ||
     isDateRangeChangePending.value ||
     isShowingPreviousRows.value ||
+    (loadError.value !== null && !hasRetainedRows.value) ||
     exporting.value ||
     reportDateRangeError.value !== null,
 );
@@ -501,7 +507,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
       <ManagementPageSkeleton variant="reports" />
     </template>
 
-    <template v-else-if="loadError && !loading && !hasRetainedRows">
+    <template v-else-if="loadError && !loading && !hasRetainedRows && !initialLoaded">
       <RequestErrorCard
         title="Failed to load reports"
         :message="loadError"
@@ -511,7 +517,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
 
     <template v-else>
       <Message
-        v-if="loadError && hasRetainedRows"
+        v-if="loadError && (hasRetainedRows || initialLoaded)"
         severity="error"
         class="flex items-center justify-between"
       >
@@ -574,6 +580,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           :project-options="projectOptions"
           :project-organization-by-id="projectOrganizationById"
           :member-options="memberOptions"
+          @clear-filters="clearTableFilters"
         >
           <template #actions>
             <Button

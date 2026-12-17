@@ -13,7 +13,7 @@ import { StatCard } from '@gitiempo/web-shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
-import { deriveReportSummaryView } from '@/lib/report-view-model';
+import { createDefaultReportTableFilters, deriveReportSummaryView } from '@/lib/report-view-model';
 import type {
   ReportDateRange,
   ReportGrouping,
@@ -90,7 +90,7 @@ const ReportsTableStub = defineComponent({
     projectOptions: { default: () => [], type: Array },
     rows: { default: () => [], type: Array },
   },
-  emits: ['update:filters', 'update:dateRange', 'update:grouping'],
+  emits: ['clearFilters', 'update:filters', 'update:dateRange', 'update:grouping'],
   setup(props, { emit }) {
     return {
       invalidDateRange: [
@@ -206,6 +206,15 @@ function createReportState({
 function lastDownloadedBlob(): Blob {
   const call = reportMocks.downloadReportExport.mock.calls.at(-1);
   return (call?.[0] as unknown as { blob: Blob }).blob;
+}
+
+function lastDownloadedCsv(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(lastDownloadedBlob());
+  });
 }
 
 function createPmProject(
@@ -459,6 +468,89 @@ describe('ReportsView', () => {
       rowsRead.mockRestore();
     },
   );
+
+  it('clears only table criteria and compares with the selected preset baseline', async () => {
+    const state = createReportState();
+    const projectIds = [
+      '11111111-1111-4111-8111-111111111111',
+      '33333333-3333-4333-8333-333333333333',
+    ];
+    const organizationIds = [
+      '44444444-4444-4444-8444-444444444444',
+      '55555555-5555-4555-8555-555555555555',
+    ];
+    const memberId = '22222222-2222-4222-8222-222222222222';
+    state.projectOptions = computed(() => projectIds.map((value) => ({ label: value, value })));
+    state.allProjectOptions = state.projectOptions;
+    state.organizationOptions = computed(() => organizationIds.map((value) => ({ label: value, value })));
+    state.projectOrganizationById = computed(() =>
+      new Map(projectIds.map((id, index) => [id, organizationIds[index]!])),
+    );
+    state.memberOptions = computed(() => [{ label: 'Alex Admin', value: memberId }]);
+    reportMocks.state = state;
+    const setup = {
+      dateRange: {
+        kind: 'absolute',
+        dateFrom: '2026-05-01T00:00:00.000Z',
+        dateTo: '2026-05-31T00:00:00.000Z',
+      },
+      grouping: ['project', 'user'],
+    };
+    const config = storedSavedReportConfigSchema.parse({
+      ...setup, memberId, projectIds, organizationIds,
+      filters: {
+        global: 'Orion', hours: 'gte8', billable: 'gte8', billableShare: 'gte90', activity: 'last7',
+      },
+    });
+    reportMocks.listSavedReports.mockResolvedValueOnce([
+      { id: 'filtered', name: 'Filtered', config },
+      { id: 'neutral', name: 'Neutral', config: storedSavedReportConfigSchema.parse(setup) },
+    ]);
+    const wrapper = mountReportsView();
+    await flushPromises();
+    const bar = wrapper.getComponent({ name: 'SavedReportsBar' });
+    const table = wrapper.getComponent(ReportsTableStub);
+    bar.vm.$emit('select', 'filtered');
+    await flushPromises();
+    expect(bar.props('isDirty')).toBe(false);
+    const range = state.dateRange.value;
+    const grouping = state.grouping.value;
+    const active = { ...config.filters, memberId, projectIds, organizationIds };
+    expect(table.props('filters')).toEqual(active);
+
+    table.vm.$emit('clearFilters');
+    await flushPromises();
+    expect(table.props('filters')).toEqual(createDefaultReportTableFilters());
+    expect(state.dateRange.value).toBe(range);
+    expect(state.grouping.value).toBe(grouping);
+    expect(bar.props('activeId')).toBe('filtered');
+    expect(bar.props('isDirty')).toBe(true);
+    bar.vm.$emit('select', 'filtered');
+    await flushPromises();
+    expect(table.props('filters')).toEqual(active);
+    expect(bar.props('isDirty')).toBe(false);
+
+    bar.vm.$emit('select', 'neutral');
+    await flushPromises();
+    table.vm.$emit('update:filters', active);
+    await flushPromises();
+    expect(bar.props('isDirty')).toBe(true);
+    table.vm.$emit('clearFilters');
+    await flushPromises();
+    expect(bar.props('activeId')).toBe('neutral');
+    expect(bar.props('isDirty')).toBe(false);
+    expect(reportMocks.refresh).not.toHaveBeenCalled();
+    expect(reportMocks.createSavedReport).not.toHaveBeenCalled();
+    expect(reportMocks.updateSavedReport).not.toHaveBeenCalled();
+    expect(reportMocks.listSavedReports).toHaveBeenCalledOnce();
+
+    bar.vm.$emit('new');
+    await flushPromises();
+    expect(bar.props('activeId')).toBeNull();
+    expect(state.grouping.value).toEqual(['project']);
+    expect(state.dateRange.value).toEqual(range);
+    wrapper.unmount();
+  });
 
   it('opens a normalized legacy preset cleanly and saves a supported Hours change', async () => {
     const projectId = '11111111-1111-4111-8111-111111111111';
@@ -1451,11 +1543,12 @@ describe('ReportsView', () => {
   });
 
   it('renders request errors separately with a retry action', async () => {
-    reportMocks.state = createReportState({
+    const state = createReportState({
       loadError: 'No scope',
       hasRetainedRows: false,
     });
-
+    state.initialLoaded.value = false;
+    reportMocks.state = state;
     const wrapper = mountReportsView();
 
     expect(wrapper.text()).toContain('Failed to load reports');
@@ -1464,6 +1557,32 @@ describe('ReportsView', () => {
     await wrapper.get('button').trigger('click');
 
     expect(reportMocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps reset and retry available after a filtered report request fails', async () => {
+    const state = createReportState({ rows: [], hasRetainedRows: false });
+    reportMocks.state = state;
+    const wrapper = mountReportsView();
+    await flushPromises();
+    const table = wrapper.getComponent(ReportsTableStub);
+    table.vm.$emit('update:filters', {
+      ...createDefaultReportTableFilters(),
+      projectIds: ['project-1'],
+    });
+    state.loadError.value = 'Scope unavailable';
+    await flushPromises();
+
+    expect(wrapper.getComponent(ReportsTableStub).element).toBe(table.element);
+    expect(wrapper.text()).toContain('Scope unavailable');
+    expect(wrapper.get('[data-testid="export-reports"]').attributes()).toHaveProperty('disabled');
+    const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry');
+    expect(retry).toBeDefined();
+    await retry!.trigger('click');
+    expect(reportMocks.refresh).toHaveBeenCalledOnce();
+    table.vm.$emit('clearFilters');
+    await flushPromises();
+    expect(table.props('filters')).toEqual(createDefaultReportTableFilters());
+    wrapper.unmount();
   });
 
   it('exports a CSV built from the on-screen tree without hitting the backend', async () => {
@@ -1767,12 +1886,7 @@ describe('ReportsView', () => {
       expect(cards()).toEqual(loaded);
 
       await triggerExport(wrapper, 'csv');
-      const csv = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(lastDownloadedBlob());
-      });
+      const csv = await lastDownloadedCsv();
       const lines = csv.split('\n').slice(1);
       expect(lines).toHaveLength(expectedRows.length + 1);
       [...expectedRows, { ...total, level: 0 }].forEach((row, index) => {
@@ -1788,6 +1902,28 @@ describe('ReportsView', () => {
         total,
       });
     }
+
+    await wrapper.get('button[aria-description]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('button[aria-description]').exists()).toBe(false);
+    expect(wrapper.get('tbody').text()).toContain('Short project');
+    expect(wrapper.get('[aria-label="Toggle Project Orion group"]').attributes('aria-expanded')).toBe('false');
+    expect(wrapper.get('[data-testid="report-total-row"]').text()).toContain('65%');
+    expect(cards()).toEqual(loaded);
+    expect(reportMocks.refresh).not.toHaveBeenCalled();
+    await triggerExport(wrapper, 'csv');
+    const restoredCsv = await lastDownloadedCsv();
+    expect(restoredCsv).toContain('"Short project"');
+    expect(restoredCsv).toContain('"  Alex Admin","16h 00m"');
+    expect(restoredCsv).toContain('"Total","26h 00m","17h 00m","65%"');
+    await triggerExport(wrapper, 'pdf');
+    expect(reportMocks.exportReportPdf.mock.calls.at(-1)?.[0]).toMatchObject({
+      rows: expect.arrayContaining([
+        expect.objectContaining({ label: 'Short project' }),
+        expect.objectContaining({ label: 'Alex Admin', level: 1 }),
+      ]),
+      total: { hours: '26h 00m', billable: '17h 00m', share: '65%' },
+    });
   });
 
   it('applies an aggregate table filter to the export instead of blocking it', async () => {

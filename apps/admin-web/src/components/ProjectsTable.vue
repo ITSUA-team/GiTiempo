@@ -33,6 +33,7 @@ import {
   adminTableHeaderClass,
   adminTableMinWidthClass,
 } from '@/lib/admin-table-classes';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import MobileRecordMetadataList from '@/components/MobileRecordMetadataList.vue';
 import { projectsTableColumns } from '@/lib/management-table-columns';
 import type {
@@ -67,6 +68,7 @@ const props = withDefaults(
     emptyDescription: string;
     expandedRows: ProjectsTableExpandedRows;
     filters: ProjectsTableFilters;
+    hasActiveFilters: boolean;
     hoursFilterOptions: ProjectsTableFilterOption<ProjectHoursFilter>[];
     isMobileViewport: boolean;
     loading: boolean;
@@ -92,6 +94,13 @@ const pageRows = computed(() =>
 );
 
 const projectQuerySuggestions = ref<string[]>([]);
+const projectQueryReset = ref(0);
+
+function clearFilters(): void {
+  projectQueryReset.value++;
+  projectQuerySuggestions.value = [];
+  emit('clear-filters');
+}
 
 const projectQueryOptions = computed(() =>
   [...new Set(props.rows.map((row) => row.name))].sort((a, b) => a.localeCompare(b)),
@@ -110,6 +119,7 @@ const emit = defineEmits<{
   'new-project': [];
   'unarchive-project': [project: ProjectResponse];
   'update:expandedRows': [expandedRows: ProjectsTableExpandedRows | undefined];
+  'clear-filters': [];
   'update:filters': [filters: ProjectsTableFilterUpdate];
   'update:page': [page: number];
 }>();
@@ -186,10 +196,11 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
         <slot name="badge" />
       </template>
       <template #actions>
-        <div class="flex w-full items-center gap-3 sm:w-auto">
+        <div class="flex w-full items-center gap-3 sm:w-auto sm:flex-wrap">
           <IconField class="w-full sm:w-[260px]">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
+              data-filter-search
               :model-value="filters.global"
               aria-label="Search projects"
               class="h-[38px] w-full rounded-[6px] text-[14px]"
@@ -197,6 +208,10 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
               @update:model-value="updateGlobalFilter"
             />
           </IconField>
+          <ClearFiltersButton
+            v-if="hasActiveFilters && !isMobileViewport"
+            @clear="clearFilters"
+          />
           <EntryActionButton
             data-testid="projects-table-new-project"
             :disabled="newProjectDisabled"
@@ -220,6 +235,7 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
         class="text-text-muted text-[12px] font-medium"
       >Project</label>
       <FilterAutoComplete
+        :key="projectQueryReset"
         append-to="self"
         input-id="mobile-project-name-filter"
         :model-value="filters.projectQuery"
@@ -305,6 +321,11 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
         />
       </div>
     </div>
+    <ClearFiltersButton
+      v-if="hasActiveFilters"
+      class="justify-self-end"
+      @clear="clearFilters"
+    />
   </div>
 
   <div
@@ -498,6 +519,7 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
       >
         <div class="min-w-0 flex-1 px-3">
           <FilterAutoComplete
+            :key="projectQueryReset"
             :model-value="filters.projectQuery"
             aria-label="Filter projects by name"
             placeholder="Filter project"

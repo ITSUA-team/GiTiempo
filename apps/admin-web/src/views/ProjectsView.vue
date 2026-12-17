@@ -389,6 +389,8 @@ const {
   collapseRow: collapseProjectRow,
   expandedRows: projectTableExpandedRows,
   filters: projectTableFilters,
+  hasActiveFilters,
+  clearFilters,
   hoursFilterOptions,
   memberFilterOptions,
   rows: projectTableRows,
@@ -845,6 +847,7 @@ onScopeDispose(() => {
         <SurfaceCard
           body-class="flex min-w-0 flex-col gap-3"
           class="projects-list-panel min-w-0"
+          data-filter-surface
           padding-class="p-0 sm:p-4"
         >
           <ProjectsTable
@@ -853,6 +856,7 @@ onScopeDispose(() => {
             :empty-description="projectTableEmptyDescription"
             :expanded-rows="projectTableExpandedRows"
             :filters="projectTableFilters"
+            :has-active-filters="hasActiveFilters"
             :hours-filter-options="hoursFilterOptions"
             :is-mobile-viewport="mobile"
             :loading="projectsLoading"
@@ -865,6 +869,7 @@ onScopeDispose(() => {
             :title="selectedPanelTitle"
             :visibility-filter-options="visibilityFilterOptions"
             @archive-project="handleArchive"
+            @clear-filters="clearFilters"
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
             @unarchive-project="handleUnarchive"

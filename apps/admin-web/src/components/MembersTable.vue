@@ -34,6 +34,7 @@ import {
   adminTableMinWidthClass,
 } from '@/lib/admin-table-classes';
 import MemberIdentityButton from '@/components/MemberIdentityButton.vue';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import MobileRecordMetadataList from '@/components/MobileRecordMetadataList.vue';
 import { membersTableColumns } from '@/lib/management-table-columns';
 import type {
@@ -53,6 +54,7 @@ const props = defineProps<{
   emptyDescription: string;
   expandedRows: MembersTableExpandedRows;
   filters: MembersTableFilters;
+  hasActiveFilters: boolean;
   isMobileViewport: boolean;
   lastActiveFilterOptions: MembersTableFilterOption<MemberLastActiveFilter>[];
   loading: boolean;
@@ -84,6 +86,7 @@ const emit = defineEmits<{
   'edit-member': [member: WorkspaceMemberResponse];
   'invite-member': [];
   'update:expandedRows': [expandedRows: MembersTableExpandedRows | undefined];
+  'clear-filters': [];
   'update:filters': [filters: MembersTableFilterUpdate];
 }>();
 
@@ -131,10 +134,11 @@ function getRoleClass(role: WorkspaceRole): string {
   <div class="mb-4">
     <SectionHeader title="Members Table">
       <template #actions>
-        <div class="flex w-full items-center gap-3 sm:w-auto">
+        <div class="flex w-full items-center gap-3 sm:w-auto sm:flex-wrap">
           <IconField class="w-full sm:w-[280px]">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
+              data-filter-search
               :disabled="memberEditingDisabled"
               :model-value="filters.global"
               aria-label="Search members"
@@ -143,6 +147,11 @@ function getRoleClass(role: WorkspaceRole): string {
               @update:model-value="updateGlobalFilter"
             />
           </IconField>
+          <ClearFiltersButton
+            v-if="hasActiveFilters && !isMobileViewport"
+            :disabled="memberEditingDisabled"
+            @clear="emit('clear-filters')"
+          />
           <EntryActionButton
             data-testid="members-table-invite"
             :icon="UserPlusIcon"
@@ -233,6 +242,12 @@ function getRoleClass(role: WorkspaceRole): string {
         @update:model-value="updateProjectIdsFilter"
       />
     </div>
+    <ClearFiltersButton
+      v-if="hasActiveFilters"
+      class="justify-self-end"
+      :disabled="memberEditingDisabled"
+      @clear="emit('clear-filters')"
+    />
   </div>
 
   <div
