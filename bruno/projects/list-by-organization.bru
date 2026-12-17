@@ -1,0 +1,29 @@
+meta {
+  name: List projects by organization
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/projects
+  body: none
+  auth: bearer
+}
+
+params:query {
+  organizationId: {{organizationId}}
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+docs {
+  Lists only the projects of one organization. The value must be a uuid: run
+  **Create manual organization** (organizations folder) to store
+  `organizationId`, or paste an id from **List workspace organizations**.
+
+  Each project carries an `organization` object
+  ({ id, displayName, classification }) when associated and omits it entirely
+  when unassociated.
+}

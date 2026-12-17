@@ -1,0 +1,44 @@
+meta {
+  name: Create manual organization
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/organizations
+  body: json
+  auth: bearer
+}
+
+body:json {
+  {
+    "displayName": "Manual Org from Bruno"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("organizationId", res.body.id);
+  }
+}
+
+tests {
+  test("status is 201", function() {
+    expect(res.status).to.equal(201);
+  });
+
+  test("classification is manual", function() {
+    expect(res.body.classification).to.equal("manual");
+  });
+}
+
+docs {
+  Creates a workspace organization manually - no GitHub login, OAuth, or App
+  installation required. The display name must not case-insensitively collide
+  with an existing organization login or display name (400 on duplicates).
+
+  On success this stores the created id as the `organizationId` collection
+  variable, so the rename/archive/delete examples and the organization-filtered
+  project lists target a throwaway organization. A freshly created manual org
+  is the safest target for the destructive examples.
+}

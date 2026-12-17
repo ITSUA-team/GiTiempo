@@ -26148,7 +26148,7 @@
                                       "type": "frame",
                                       "id": "CIEaZ",
                                       "name": "ITSUA-team",
-                                      "width": 115,
+                                      "width": 141,
                                       "height": 32,
                                       "stroke": "$color-divider",
                                       "strokeWidth": 1,
@@ -26162,6 +26162,29 @@
                                       ],
                                       "alignItems": "center",
                                       "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "bJ4qvN",
+                                          "name": "ITSUA-team avatar",
+                                          "width": 20,
+                                          "height": 20,
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "kT9wzM",
+                                              "name": "ITSUA-team avatar initials",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "$font-sans",
+                                              "fontSize": 10,
+                                              "fontWeight": "600",
+                                              "content": "IT"
+                                            }
+                                          ]
+                                        },
                                         {
                                           "type": "text",
                                           "id": "FSGFM",
@@ -26189,7 +26212,7 @@
                                       "id": "X14b7R",
                                       "name": "Studio North",
                                       "context": "Selected organization context.",
-                                      "width": 114,
+                                      "width": 140,
                                       "height": 32,
                                       "stroke": "$color-accent-tint",
                                       "strokeWidth": 1,
@@ -26203,6 +26226,29 @@
                                       ],
                                       "alignItems": "center",
                                       "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "dR7nQx",
+                                          "name": "Studio North avatar",
+                                          "width": 20,
+                                          "height": 20,
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 10,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "mL2sPk",
+                                              "name": "Studio North avatar initials",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "$font-sans",
+                                              "fontSize": 10,
+                                              "fontWeight": "600",
+                                              "content": "SN"
+                                            }
+                                          ]
+                                        },
                                         {
                                           "type": "text",
                                           "id": "h5gONO",
@@ -26437,7 +26483,7 @@
                                   "type": "frame",
                                   "id": "R4NanJ",
                                   "name": "Project organization context",
-                                  "context": "Selected organization name followed by its Allowed, External or Manual badge and its Manage action. Presets have no classification or Manage action.",
+                                  "context": "Selected organization name followed by its Allowed, External or Manual badge, the App installation status icon for allowed organizations (green check: verified; spinner: checking; amber warning: needs install, opens Install App; red warning: suspended or unavailable, reverify needed; no icon for external or manual organizations or locally disconnected installations), and its Manage action. Presets have no classification, status icon, or Manage action.",
                                   "gap": 8,
                                   "alignItems": "center",
                                   "children": [
@@ -28134,7 +28180,7 @@
                               "type": "frame",
                               "id": "A4Kri",
                               "name": "ITSUA-team",
-                              "width": 115,
+                              "width": 141,
                               "height": 32,
                               "stroke": "$color-divider",
                               "strokeWidth": 1,
@@ -28148,6 +28194,29 @@
                               ],
                               "alignItems": "center",
                               "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "eW5tHf",
+                                  "name": "ITSUA-team avatar",
+                                  "width": 20,
+                                  "height": 20,
+                                  "fill": "$color-accent-tint",
+                                  "cornerRadius": 10,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "qZ8cXa",
+                                      "name": "ITSUA-team avatar initials",
+                                      "fill": "$color-brand",
+                                      "fontFamily": "$font-sans",
+                                      "fontSize": 10,
+                                      "fontWeight": "600",
+                                      "content": "IT"
+                                    }
+                                  ]
+                                },
                                 {
                                   "type": "text",
                                   "id": "xzQfJ",
@@ -28175,7 +28244,7 @@
                               "id": "LY2QE",
                               "name": "Studio North",
                               "context": "Selected organization context.",
-                              "width": 114,
+                              "width": 140,
                               "height": 32,
                               "stroke": "$color-accent-tint",
                               "strokeWidth": 1,
@@ -28189,6 +28258,29 @@
                               ],
                               "alignItems": "center",
                               "children": [
+                                {
+                                  "type": "frame",
+                                  "id": "fX3gRy",
+                                  "name": "Studio North avatar",
+                                  "width": 20,
+                                  "height": 20,
+                                  "fill": "$color-accent-tint",
+                                  "cornerRadius": 10,
+                                  "justifyContent": "center",
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "nB6jWc",
+                                      "name": "Studio North avatar initials",
+                                      "fill": "$color-brand",
+                                      "fontFamily": "$font-sans",
+                                      "fontSize": 10,
+                                      "fontWeight": "600",
+                                      "content": "SN"
+                                    }
+                                  ]
+                                },
                                 {
                                   "type": "text",
                                   "id": "g3WTR",
@@ -28261,7 +28353,7 @@
                   "type": "frame",
                   "id": "Wujhr",
                   "name": "Project organization context",
-                  "context": "Selected organization name followed by its Allowed, External or Manual badge and its Manage action. Presets have no classification or Manage action.",
+                  "context": "Selected organization name followed by its Allowed, External or Manual badge, the App installation status icon for allowed organizations (green check: verified; spinner: checking; amber warning: needs install, opens Install App; red warning: suspended or unavailable, reverify needed; no icon for external or manual organizations or locally disconnected installations), and its Manage action. Presets have no classification, status icon, or Manage action.",
                   "width": "fill_container",
                   "height": 32,
                   "gap": 8,
@@ -29412,7 +29504,7 @@
                           "type": "frame",
                           "id": "BUnSZ",
                           "name": "New organization",
-                          "context": "Create a manual organization and select it after creation.",
+                          "context": "Opens a menu with Manual organization (display name only) and GitHub organization (add by login with suggestions from your connected account).",
                           "width": 32,
                           "height": 32,
                           "stroke": "$color-divider",
@@ -29540,7 +29632,7 @@
                                   "type": "frame",
                                   "id": "R7OFS",
                                   "name": "ITSUA-team",
-                                  "width": 115,
+                                  "width": 141,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29554,6 +29646,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "gL7pHc",
+                                      "name": "ITSUA-team avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "rM3wYb",
+                                          "name": "ITSUA-team avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "IT"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "u3BKuT",
@@ -29580,7 +29695,7 @@
                                   "type": "frame",
                                   "id": "xf0bI",
                                   "name": "Studio North",
-                                  "width": 114,
+                                  "width": 140,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29594,6 +29709,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "hY9qXd",
+                                      "name": "Studio North avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "sT5nWf",
+                                          "name": "Studio North avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "SN"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "NwDGX",
@@ -29682,7 +29820,7 @@
                           "type": "frame",
                           "id": "eurcq",
                           "name": "New organization",
-                          "context": "Create a manual organization and select it after creation.",
+                          "context": "Opens a menu with Manual organization (display name only) and GitHub organization (add by login with suggestions from your connected account).",
                           "width": 32,
                           "height": 32,
                           "stroke": "$color-divider",
@@ -29810,7 +29948,7 @@
                                   "type": "frame",
                                   "id": "MtUV9",
                                   "name": "ITSUA-team",
-                                  "width": 115,
+                                  "width": 141,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29824,6 +29962,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "iU2kRb",
+                                      "name": "ITSUA-team avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "vC7sYg",
+                                          "name": "ITSUA-team avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "IT"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "t8K4xi",
@@ -29850,7 +30011,7 @@
                                   "type": "frame",
                                   "id": "rUSCs",
                                   "name": "Studio North",
-                                  "width": 114,
+                                  "width": 140,
                                   "height": 32,
                                   "stroke": "$color-divider",
                                   "strokeWidth": 1,
@@ -29864,6 +30025,29 @@
                                   ],
                                   "alignItems": "center",
                                   "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "jV4mTe",
+                                      "name": "Studio North avatar",
+                                      "width": 20,
+                                      "height": 20,
+                                      "fill": "$color-accent-tint",
+                                      "cornerRadius": 10,
+                                      "justifyContent": "center",
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "wD8qZd",
+                                          "name": "Studio North avatar initials",
+                                          "fill": "$color-brand",
+                                          "fontFamily": "$font-sans",
+                                          "fontSize": 10,
+                                          "fontWeight": "600",
+                                          "content": "SN"
+                                        }
+                                      ]
+                                    },
                                     {
                                       "type": "text",
                                       "id": "jgULe",
@@ -30114,7 +30298,7 @@
                       "type": "frame",
                       "id": "BaEoD",
                       "name": "Manage Allowed · Active",
-                      "context": "Unlink removes the workspace allow-list association and opens the existing confirmation.",
+                      "context": "Unlink removes the workspace allow-list association and opens the existing confirmation. Install App appears when the organization has no verified installation and opens GitHub App installation setup; Reverify App appears when the installation is suspended or unavailable.",
                       "width": 264,
                       "stroke": "$color-divider",
                       "strokeWidth": 1,
@@ -40645,6 +40829,45 @@
                                       "children": [
                                         {
                                           "type": "frame",
+                                          "id": "cf634Scope01",
+                                          "name": "Organization multi-select",
+                                          "height": 28,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "cf634Scope02",
+                                              "name": "Organization value",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "normal",
+                                              "content": "All organizations"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "cf634Scope03",
+                                              "name": "Organization chevron",
+                                              "width": 12,
+                                              "height": 12,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ],
+                                          "context": "Searchable multi-select. Selected values show a count and can be cleared individually. Clear filters resets this selection and keeps the report setup. Show when organizations are available."
+                                        },
+                                        {
+                                          "type": "frame",
                                           "id": "o2DRfY",
                                           "name": "fProject",
                                           "height": 28,
@@ -40679,7 +40902,8 @@
                                               "icon": "chevron-down",
                                               "fill": "$color-text-muted"
                                             }
-                                          ]
+                                          ],
+                                          "context": "Searchable multi-select. Selected values show a count and can be cleared individually. Clear filters resets this selection and keeps the report setup. Organization selections narrow the available projects."
                                         },
                                         {
                                           "type": "frame",
@@ -42431,7 +42655,7 @@
               "y": 148,
               "name": "Admin Reports Mobile",
               "width": 390,
-              "height": 970,
+              "height": 1118,
               "fill": "$color-app-bg",
               "layout": "vertical",
               "clip": true,
@@ -43095,6 +43319,136 @@
                               "content": "Project › Member › Task"
                             }
                           ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634Scope07",
+                          "name": "Organizations filter",
+                          "width": "fill_container",
+                          "gap": 6,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "cf634Scope08",
+                              "content": "Organizations",
+                              "fontSize": 12,
+                              "fontFamily": "Inter",
+                              "fontWeight": "500",
+                              "fill": "$color-text-muted",
+                              "name": "Organizations label",
+                              "height": 18
+                            },
+                            {
+                              "type": "frame",
+                              "id": "cf634Scope09",
+                              "name": "Organizations multi-select",
+                              "width": "fill_container",
+                              "height": 38,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-sm",
+                              "gap": 8,
+                              "padding": [
+                                8,
+                                12
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "cf634Scope10",
+                                  "width": "fill_container",
+                                  "height": 22,
+                                  "fill": "$color-text-muted",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal",
+                                  "content": "All organizations",
+                                  "textGrowth": "fixed-width-height",
+                                  "name": "Organizations value"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "cf634Scope11",
+                                  "name": "Organizations chevron",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "chevron-down",
+                                  "fill": "$color-text-muted"
+                                }
+                              ],
+                              "context": "Searchable multi-select. Selected values show a count and can be cleared individually. Clear filters resets this selection and keeps the report setup. Show when organizations are available."
+                            }
+                          ],
+                          "layout": "vertical"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cf634Scope12",
+                          "name": "Projects filter",
+                          "width": "fill_container",
+                          "gap": 6,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "cf634Scope13",
+                              "content": "Projects",
+                              "fontSize": 12,
+                              "fontFamily": "Inter",
+                              "fontWeight": "500",
+                              "fill": "$color-text-muted",
+                              "name": "Projects label",
+                              "height": 18
+                            },
+                            {
+                              "type": "frame",
+                              "id": "cf634Scope14",
+                              "name": "Projects multi-select",
+                              "width": "fill_container",
+                              "height": 38,
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-sm",
+                              "gap": 8,
+                              "padding": [
+                                8,
+                                12
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "cf634Scope15",
+                                  "width": "fill_container",
+                                  "height": 22,
+                                  "fill": "$color-text-muted",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal",
+                                  "content": "All projects",
+                                  "textGrowth": "fixed-width-height",
+                                  "name": "Projects value"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "cf634Scope16",
+                                  "name": "Projects chevron",
+                                  "width": 16,
+                                  "height": 16,
+                                  "library": "lucide",
+                                  "icon": "chevron-down",
+                                  "fill": "$color-text-muted"
+                                }
+                              ],
+                              "context": "Searchable multi-select. Selected values show a count and can be cleared individually. Clear filters resets this selection and keeps the report setup. Organization selections narrow the available projects."
+                            }
+                          ],
+                          "layout": "vertical"
                         },
                         {
                           "type": "frame",
@@ -51433,6 +51787,45 @@
                                       "children": [
                                         {
                                           "type": "frame",
+                                          "id": "cf634Scope04",
+                                          "name": "Organization multi-select",
+                                          "height": 28,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "cf634Scope05",
+                                              "name": "Organization value",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "normal",
+                                              "content": "All organizations"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "cf634Scope06",
+                                              "name": "Organization chevron",
+                                              "width": 12,
+                                              "height": 12,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ],
+                                          "context": "Searchable multi-select. Selected values show a count and can be cleared individually. Clear filters resets this selection and keeps the report setup. Show when organizations are available."
+                                        },
+                                        {
+                                          "type": "frame",
                                           "id": "xhkok",
                                           "name": "fProject",
                                           "height": 28,
@@ -51467,7 +51860,8 @@
                                               "icon": "chevron-down",
                                               "fill": "$color-text-muted"
                                             }
-                                          ]
+                                          ],
+                                          "context": "Searchable multi-select. Selected values show a count and can be cleared individually. Clear filters resets this selection and keeps the report setup. Organization selections narrow the available projects."
                                         },
                                         {
                                           "type": "frame",
@@ -81937,1027 +82331,6 @@
                                       "fontSize": 13,
                                       "fontWeight": "500",
                                       "content": "Save invoice defaults"
-                                    }
-                                  ]
-                                }
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "IjVC2",
-                          "name": "GitHub Workspace Access Card",
-                          "width": 620,
-                          "effect": {
-                            "type": "shadow",
-                            "shadowType": "outer",
-                            "color": "#00000014",
-                            "offset": {
-                              "x": 0,
-                              "y": 1
-                            },
-                            "blur": 3
-                          },
-                          "fill": "#FFFFFF",
-                          "cornerRadius": 10,
-                          "layout": "vertical",
-                          "gap": 16,
-                          "padding": 20,
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "GSfdn",
-                              "name": "Card Header",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 6,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "PcAtt",
-                                  "name": "Card Title",
-                                  "fill": "#1A1A1A",
-                                  "fontFamily": "Inter",
-                                  "fontSize": 18,
-                                  "fontWeight": "600",
-                                  "content": "GitHub Workspace Access"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "aOkN4",
-                                  "name": "Card Description",
-                                  "width": "fill_container",
-                                  "fill": "#666666",
-                                  "fontFamily": "Inter",
-                                  "fontSize": 13,
-                                  "fontWeight": "normal",
-                                  "content": "Choose which GitHub organizations this workspace can use. Members still only see data their connected GitHub account can access.",
-                                  "textGrowth": "fixed-width"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "OIkbQ",
-                              "name": "Allowed Organizations Section",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 12,
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "QhmkM",
-                                  "name": "Allowed Header",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "gap": 4,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "z00fRH",
-                                      "name": "Allowed Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 16,
-                                      "fontWeight": "600",
-                                      "content": "Allowed organizations"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "M3B2Ea",
-                                      "name": "Allowed Description",
-                                      "width": "fill_container",
-                                      "fill": "#666666",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Workspace members can use only the GitHub organizations listed here when working inside this workspace.",
-                                      "textGrowth": "fixed-width"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "G6ujxx",
-                                  "name": "Allowed Row ITSUA-team",
-                                  "width": "fill_container",
-                                  "stroke": "#EEEEEE",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "#F4F4F5",
-                                  "cornerRadius": 8,
-                                  "gap": 16,
-                                  "padding": 14,
-                                  "justifyContent": "space_between",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "f1YdMJ",
-                                      "name": "Row Text",
-                                      "width": "fill_container",
-                                      "layout": "vertical",
-                                      "gap": 2,
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "mzZkB",
-                                          "name": "Organization Login",
-                                          "fill": "#1A1A1A",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 14,
-                                          "fontWeight": "600",
-                                          "content": "ITSUA-team"
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "hGTAy",
-                                          "name": "Organization Helper",
-                                          "fill": "#666666",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal",
-                                          "content": "Allowed for this workspace"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "SvfGM",
-                                      "name": "Remove Button",
-                                      "stroke": "#EEEEEE",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "fill": "#FFFFFF",
-                                      "cornerRadius": 6,
-                                      "padding": [
-                                        8,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "xnxoR",
-                                          "name": "Remove Label",
-                                          "fill": "#1A1A1A",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 14,
-                                          "fontWeight": "500",
-                                          "content": "Remove"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "a7wLr",
-                                  "name": "Allowed Row Client-Delivery",
-                                  "width": "fill_container",
-                                  "stroke": "#EEEEEE",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "#F4F4F5",
-                                  "cornerRadius": 8,
-                                  "gap": 16,
-                                  "padding": 14,
-                                  "justifyContent": "space_between",
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "OtAtI",
-                                      "name": "Row Text",
-                                      "width": "fill_container",
-                                      "layout": "vertical",
-                                      "gap": 2,
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "b791a6",
-                                          "name": "Organization Login",
-                                          "fill": "#1A1A1A",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 14,
-                                          "fontWeight": "600",
-                                          "content": "Client-Delivery"
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "eqPGV",
-                                          "name": "Organization Helper",
-                                          "fill": "#666666",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal",
-                                          "content": "Allowed for this workspace"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "WIRAG",
-                                      "name": "Remove Button",
-                                      "stroke": "#EEEEEE",
-                                      "strokeWidth": 1,
-                                      "strokeAlignment": "inner",
-                                      "fill": "#FFFFFF",
-                                      "cornerRadius": 6,
-                                      "padding": [
-                                        8,
-                                        14
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "ywVTx",
-                                          "name": "Remove Label",
-                                          "fill": "#1A1A1A",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 14,
-                                          "fontWeight": "500",
-                                          "content": "Remove"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "UYDuc",
-                              "name": "GitHub App Access Section",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 12,
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "Nuywm",
-                                  "name": "Recovery Header",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "gap": 4,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "GrTDf",
-                                      "name": "Recovery Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 16,
-                                      "fontWeight": "600",
-                                      "content": "GitHub App access"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "SKM3o",
-                                      "name": "Recovery Description",
-                                      "width": "fill_container",
-                                      "fill": "#666666",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Complete these steps when GiTiempo cannot validate the organization yet because GitHub access, app approval, or the current connection still needs attention.",
-                                      "textGrowth": "fixed-width"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "SwN4G",
-                                  "name": "Install GitHub App for organization",
-                                  "width": "fill_container",
-                                  "stroke": "#EEEEEE",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "#F4F4F5",
-                                  "cornerRadius": 8,
-                                  "layout": "vertical",
-                                  "gap": 12,
-                                  "padding": 12,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "KvN3A",
-                                      "name": "Step Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 14,
-                                      "fontWeight": "600",
-                                      "content": "Install GitHub App for organization"
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "Bt1lK",
-                                      "name": "Step Body",
-                                      "width": "fill_container",
-                                      "gap": 16,
-                                      "justifyContent": "space_between",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "mpXfH",
-                                          "name": "Step Description",
-                                          "width": 360,
-                                          "fill": "#666666",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal",
-                                          "content": "GiTiempo is already installed for this organization. Continue to the organization access review step.",
-                                          "textGrowth": "fixed-width"
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "eyKpm",
-                                          "name": "Step Action",
-                                          "stroke": "#EEEEEE",
-                                          "strokeWidth": 1,
-                                          "strokeAlignment": "inner",
-                                          "fill": "#FFFFFF",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            10,
-                                            16
-                                          ],
-                                          "justifyContent": "center",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "k8Ait8",
-                                              "name": "Step Action Label",
-                                              "fill": "#1A1A1A",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Open install"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "QIpJl",
-                                  "name": "Approve or unblock organization access",
-                                  "width": "fill_container",
-                                  "stroke": "#EEEEEE",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "#F4F4F5",
-                                  "cornerRadius": 8,
-                                  "layout": "vertical",
-                                  "gap": 12,
-                                  "padding": 12,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "S1iRN",
-                                      "name": "Step Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 14,
-                                      "fontWeight": "600",
-                                      "content": "Approve or unblock organization access"
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "wsos7",
-                                      "name": "Step Body",
-                                      "width": "fill_container",
-                                      "gap": 16,
-                                      "justifyContent": "space_between",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "f1Ir6",
-                                          "name": "Step Description",
-                                          "width": 360,
-                                          "fill": "#666666",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal",
-                                          "content": "Open organization settings and unblock or approve the installed GiTiempo app before retrying.",
-                                          "textGrowth": "fixed-width"
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "nAqxL",
-                                          "name": "Step Action",
-                                          "stroke": "#EEEEEE",
-                                          "strokeWidth": 1,
-                                          "strokeAlignment": "inner",
-                                          "fill": "#FFFFFF",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            10,
-                                            16
-                                          ],
-                                          "justifyContent": "center",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "z8nDW",
-                                              "name": "Step Action Label",
-                                              "fill": "#1A1A1A",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Review GitHub"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "H4YNS",
-                                  "name": "Reconnect your GitHub account",
-                                  "width": "fill_container",
-                                  "stroke": "#EEEEEE",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "#F4F4F5",
-                                  "cornerRadius": 8,
-                                  "layout": "vertical",
-                                  "gap": 12,
-                                  "padding": 12,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "xMYPp",
-                                      "name": "Step Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 14,
-                                      "fontWeight": "600",
-                                      "content": "Reconnect your GitHub account"
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "k6Pwn",
-                                      "name": "Step Body",
-                                      "width": "fill_container",
-                                      "gap": 16,
-                                      "justifyContent": "space_between",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "IXxN1",
-                                          "name": "Step Description",
-                                          "width": 360,
-                                          "fill": "#666666",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal",
-                                          "content": "Reconnect after GitHub-side approval so GiTiempo gets a fresh authorization.",
-                                          "textGrowth": "fixed-width"
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "Ml0nD",
-                                          "name": "Step Action",
-                                          "stroke": "#EEEEEE",
-                                          "strokeWidth": 1,
-                                          "strokeAlignment": "inner",
-                                          "fill": "#FFFFFF",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            10,
-                                            16
-                                          ],
-                                          "justifyContent": "center",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "K3JCiv",
-                                              "name": "Step Action Label",
-                                              "fill": "#1A1A1A",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Reconnect"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "kZ6k3",
-                                  "name": "Retry workspace allow-list check",
-                                  "width": "fill_container",
-                                  "stroke": "#EEEEEE",
-                                  "strokeWidth": 1,
-                                  "strokeAlignment": "inner",
-                                  "fill": "#F4F4F5",
-                                  "cornerRadius": 8,
-                                  "layout": "vertical",
-                                  "gap": 12,
-                                  "padding": 12,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "RaGHK",
-                                      "name": "Step Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 14,
-                                      "fontWeight": "600",
-                                      "content": "Retry workspace allow-list check"
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "t37Aw",
-                                      "name": "Step Body",
-                                      "width": "fill_container",
-                                      "gap": 16,
-                                      "justifyContent": "space_between",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "u3DsOf",
-                                          "name": "Step Description",
-                                          "width": 360,
-                                          "fill": "#666666",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal",
-                                          "content": "Return to this Settings card and retry the same organization login after you finish the earlier steps.",
-                                          "textGrowth": "fixed-width"
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "b2phQl",
-                                          "name": "Step Action",
-                                          "fill": "#5D2B85",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            10,
-                                            16
-                                          ],
-                                          "justifyContent": "center",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "pYB2D",
-                                              "name": "Step Action Label",
-                                              "fill": "#FFFFFF",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Retry check"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "L1WYci",
-                              "name": "Add Organization Section",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 10,
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "xFt8H",
-                                  "name": "Add Header",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "gap": 4,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "H3cpX",
-                                      "name": "Add Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 16,
-                                      "fontWeight": "600",
-                                      "content": "Add organization"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "gnRMG",
-                                      "name": "Add Description",
-                                      "width": "fill_container",
-                                      "fill": "#666666",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Add another GitHub organization to the workspace allow-list.",
-                                      "textGrowth": "fixed-width"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "yVFf7",
-                                      "name": "Add Hint",
-                                      "width": "fill_container",
-                                      "fill": "#666666",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 12,
-                                      "fontWeight": "normal",
-                                      "content": "Use the GitHub organization login, for example octo-org.",
-                                      "textGrowth": "fixed-width"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "a1yqB",
-                                  "name": "Add Form Row",
-                                  "width": "fill_container",
-                                  "gap": 12,
-                                  "alignItems": "end",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "inirU",
-                                      "name": "Organization Login Field",
-                                      "width": "fill_container",
-                                      "layout": "vertical",
-                                      "gap": 6,
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "X3XRR",
-                                          "name": "Field Label",
-                                          "fill": "#1A1A1A",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "500",
-                                          "content": "Organization login"
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "D1wkQ",
-                                          "name": "Field Input",
-                                          "width": "fill_container",
-                                          "height": 38,
-                                          "stroke": "#D32F2F",
-                                          "strokeWidth": 1,
-                                          "strokeAlignment": "inner",
-                                          "fill": "#FFFFFF",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            0,
-                                            12
-                                          ],
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "oeebf",
-                                              "name": "Field Value",
-                                              "fill": "#1A1A1A",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 14,
-                                              "fontWeight": "500",
-                                              "content": "My-test-org-for-clock"
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "LJoFk",
-                                          "name": "Field Error",
-                                          "width": "fill_container",
-                                          "fill": "#D32F2F",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal",
-                                          "content": "GitHub organization blocks this GitHub App",
-                                          "textGrowth": "fixed-width"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "yW9D2",
-                                      "name": "Add Button",
-                                      "fill": "#5D2B85",
-                                      "cornerRadius": 6,
-                                      "padding": [
-                                        10,
-                                        16
-                                      ],
-                                      "justifyContent": "center",
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "D7zqN",
-                                          "name": "Add Button Label",
-                                          "fill": "#FFFFFF",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 14,
-                                          "fontWeight": "600",
-                                          "content": "Add organization"
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "WBgw0",
-                              "name": "Additional Approved States",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 10,
-                              "children": [
-                                {
-                                  "type": "frame",
-                                  "id": "uZVta",
-                                  "name": "Add Header",
-                                  "width": "fill_container",
-                                  "layout": "vertical",
-                                  "gap": 4,
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "Usx49",
-                                      "name": "Add Title",
-                                      "fill": "#1A1A1A",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 16,
-                                      "fontWeight": "600",
-                                      "content": "Additional approved states"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "OkJCA",
-                                      "name": "Add Description",
-                                      "width": "fill_container",
-                                      "fill": "#666666",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Reference these states when implementing or reviewing GitHub Workspace Access.",
-                                      "textGrowth": "fixed-width"
-                                    },
-                                    {
-                                      "type": "text",
-                                      "id": "diKw9",
-                                      "name": "Add Hint",
-                                      "width": "fill_container",
-                                      "fill": "#666666",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 12,
-                                      "fontWeight": "normal",
-                                      "content": "These compact annotations cover the loading, empty, and request-error variants without duplicating the entire page.",
-                                      "textGrowth": "fixed-width"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "FixRf",
-                                  "name": "State Reference Cards",
-                                  "width": 580,
-                                  "layout": "vertical",
-                                  "gap": "$spacing-md",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "bqKz3",
-                                      "name": "Loading State Card",
-                                      "width": "fill_container",
-                                      "stroke": "$color-divider",
-                                      "strokeWidth": 1,
-                                      "fill": "$color-surface",
-                                      "cornerRadius": "$radius-md",
-                                      "layout": "vertical",
-                                      "gap": "$spacing-xs",
-                                      "padding": 12,
-                                      "children": [
-                                        {
-                                          "type": "frame",
-                                          "id": "EtAEq",
-                                          "name": "Loading State Card Header",
-                                          "width": "fill_container",
-                                          "justifyContent": "space_between",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "RrFql",
-                                              "name": "Loading State Card Title",
-                                              "fill": "$color-text-dark",
-                                              "fontFamily": "$font-sans",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Initial load"
-                                            },
-                                            {
-                                              "type": "frame",
-                                              "id": "qkIAJ",
-                                              "name": "Loading State Card Badge",
-                                              "fill": "$color-accent-tint",
-                                              "cornerRadius": "$radius-sm",
-                                              "padding": [
-                                                4,
-                                                8
-                                              ],
-                                              "children": [
-                                                {
-                                                  "type": "text",
-                                                  "id": "P45RW",
-                                                  "name": "Loading State Card Badge Text",
-                                                  "fill": "$color-brand",
-                                                  "fontFamily": "$font-sans",
-                                                  "fontSize": 12,
-                                                  "fontWeight": "500",
-                                                  "content": "Skeleton"
-                                                }
-                                              ]
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "J2tI6I",
-                                          "name": "Loading State Card Description",
-                                          "width": "fill_container",
-                                          "fill": "$color-text-muted",
-                                          "fontFamily": "$font-sans",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal",
-                                          "lineHeight": 1.4,
-                                          "content": "Show structured skeleton rows that mirror the card header, organization rows, and action row before data resolves.",
-                                          "textGrowth": "fixed-width"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "v56PH",
-                                      "name": "Empty State Card",
-                                      "width": "fill_container",
-                                      "stroke": "$color-divider",
-                                      "strokeWidth": 1,
-                                      "fill": "$color-surface",
-                                      "cornerRadius": "$radius-md",
-                                      "layout": "vertical",
-                                      "gap": "$spacing-xs",
-                                      "padding": 12,
-                                      "children": [
-                                        {
-                                          "type": "frame",
-                                          "id": "yw8CG",
-                                          "name": "Empty State Card Header",
-                                          "width": "fill_container",
-                                          "justifyContent": "space_between",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "rGmZf",
-                                              "name": "Empty State Card Title",
-                                              "fill": "$color-text-dark",
-                                              "fontFamily": "$font-sans",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Empty policy"
-                                            },
-                                            {
-                                              "type": "frame",
-                                              "id": "C4cYu2",
-                                              "name": "Empty State Card Badge",
-                                              "fill": "$color-status-warn-bg",
-                                              "cornerRadius": "$radius-sm",
-                                              "padding": [
-                                                4,
-                                                8
-                                              ],
-                                              "children": [
-                                                {
-                                                  "type": "text",
-                                                  "id": "aFFGh",
-                                                  "name": "Empty State Card Badge Text",
-                                                  "fill": "$color-status-warn-text",
-                                                  "fontFamily": "$font-sans",
-                                                  "fontSize": 12,
-                                                  "fontWeight": "500",
-                                                  "content": "Empty"
-                                                }
-                                              ]
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "a4FDM0",
-                                          "name": "Empty State Card Description",
-                                          "width": "fill_container",
-                                          "fill": "$color-text-muted",
-                                          "fontFamily": "$font-sans",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal",
-                                          "lineHeight": 1.4,
-                                          "content": "Render the allowed-organizations area as an explicit empty state with the Add organization section still available underneath.",
-                                          "textGrowth": "fixed-width"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "Tu35D",
-                                      "name": "Request Error State Card",
-                                      "width": "fill_container",
-                                      "stroke": "$color-divider",
-                                      "strokeWidth": 1,
-                                      "fill": "$color-surface",
-                                      "cornerRadius": "$radius-md",
-                                      "layout": "vertical",
-                                      "gap": "$spacing-xs",
-                                      "padding": 12,
-                                      "children": [
-                                        {
-                                          "type": "frame",
-                                          "id": "OGePO",
-                                          "name": "Request Error State Card Header",
-                                          "width": "fill_container",
-                                          "justifyContent": "space_between",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "GKDVn",
-                                              "name": "Request Error State Card Title",
-                                              "fill": "$color-text-dark",
-                                              "fontFamily": "$font-sans",
-                                              "fontSize": 14,
-                                              "fontWeight": "600",
-                                              "content": "Request error"
-                                            },
-                                            {
-                                              "type": "frame",
-                                              "id": "RDKAz",
-                                              "name": "Request Error State Card Badge",
-                                              "fill": "$color-status-error-bg",
-                                              "cornerRadius": "$radius-sm",
-                                              "padding": [
-                                                4,
-                                                8
-                                              ],
-                                              "children": [
-                                                {
-                                                  "type": "text",
-                                                  "id": "Bj3kd",
-                                                  "name": "Request Error State Card Badge Text",
-                                                  "fill": "$color-status-error-text",
-                                                  "fontFamily": "$font-sans",
-                                                  "fontSize": 12,
-                                                  "fontWeight": "500",
-                                                  "content": "Retry"
-                                                }
-                                              ]
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "text",
-                                          "id": "B8Hi9",
-                                          "name": "Request Error State Card Description",
-                                          "width": "fill_container",
-                                          "fill": "$color-text-muted",
-                                          "fontFamily": "$font-sans",
-                                          "fontSize": 12,
-                                          "fontWeight": "normal",
-                                          "lineHeight": 1.4,
-                                          "content": "Keep the card in place and show a retryable request-error surface instead of defaulting to an empty allow-list after a failed load.",
-                                          "textGrowth": "fixed-width"
-                                        }
-                                      ]
                                     }
                                   ]
                                 }

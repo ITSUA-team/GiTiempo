@@ -43,10 +43,15 @@ export const timeReportSortBySchema = z.enum([
 ]);
 export const timeReportSortOrderSchema = z.enum(["asc", "desc"]);
 
+// API cap on how many entity IDs a single report filter may carry. Shared so
+// the client filters that build report requests enforce the same bound.
+export const MAX_FILTER_IDS = 100;
+
 const timeReportFilterShape = {
   dateFrom: dateTimeSchema.optional(),
   dateTo: dateTimeSchema.optional(),
-  projectId: z.uuid().optional(),
+  projectIds: z.array(z.uuid()).max(MAX_FILTER_IDS).optional(),
+  organizationIds: z.array(z.uuid()).max(MAX_FILTER_IDS).optional(),
   userId: z.uuid().optional(),
   groupBy: timeReportGroupByPathSchema.default(["project"]),
   search: optionalSearchSchema,

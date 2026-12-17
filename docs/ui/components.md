@@ -71,7 +71,7 @@ When the same PrimeVue-based UI block is used by both `apps/user-web` and `apps/
 
 Each independent list with an effective search or filter shows exactly one `Clear filters` action before its results. Hide it at defaults, including whitespace-only searches. Preserve single-field clear controls. Keep the action in the filter area through refresh, zero matches and errors when the controls remain mounted. Keep Retry separate. Do not repeat the reset in the results or show a reset toast.
 
-Use the admin-local `ClearFiltersButton`, a PrimeVue text button with a 13px semibold brand label, accent-tint hover, rounded-sm corners and a visible brand focus outline. Use a 38px desktop height and at least a 44px mobile target. Wrap beside search or the trailing filters on desktop. Right-align below stacked mobile filters, outside horizontal table scrolling. Keyboard activation returns focus to the surface search field or the first enabled filter. Respect existing permissions and editing locks.
+Use the admin-local `ClearFiltersButton`, a PrimeVue text button with a 13px semibold brand label, accent-tint hover, rounded-sm corners and a visible brand focus outline. Use a minimum width of 104px, a 38px desktop height and a minimum 44px mobile height. Wrap beside search or the trailing filters on desktop. Right-align below stacked mobile filters, outside horizontal table scrolling. Keyboard activation returns focus to the surface search field or the first enabled filter. Respect existing permissions and editing locks.
 
 ### Buttons
 

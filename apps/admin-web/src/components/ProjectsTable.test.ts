@@ -34,7 +34,9 @@ describe('ProjectsTable', () => {
         loading: false,
         memberFilterOptions: [],
         rows: [],
+        rowsPerPage: 20,
         sourceFilterOptions: [],
+        title: 'Projects Table',
         visibilityFilterOptions: [],
       },
       global: {

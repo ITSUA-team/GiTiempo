@@ -6,6 +6,7 @@ import {
   adminDashboardKeys,
   adminInvoicesKeys,
   adminMutationInvalidationKeys,
+  adminOrganizationsKeys,
   adminProjectsKeys,
   adminSettingsKeys,
   normalizeEligibleEntriesQuery,
@@ -29,8 +30,9 @@ describe('admin-web query keys', () => {
         dateTo: '2026-05-08T00:00:00.000Z',
         groupBy: ['project'],
         limit: 100,
+        organizationIds: ['org-1'],
         page: 2,
-        projectId: 'project-1',
+        projectIds: ['project-1'],
         search: 'reports',
         sortBy: 'lastStartedAt',
         sortOrder: 'desc',
@@ -41,13 +43,36 @@ describe('admin-web query keys', () => {
       dateTo: '2026-05-08T00:00:00.000Z',
       groupBy: ['project'],
       limit: 100,
+      organizationIds: ['org-1'],
       page: 2,
-      projectId: 'project-1',
+      projectIds: ['project-1'],
       search: 'reports',
       sortBy: 'lastStartedAt',
       sortOrder: 'desc',
       userId: 'member-1',
     });
+  });
+
+  it('normalizes report projectIds order-insensitively', () => {
+    expect(
+      normalizeTimeReportQuery({ projectIds: ['project-b', 'project-a'] }),
+    ).toEqual(normalizeTimeReportQuery({ projectIds: ['project-a', 'project-b'] }));
+  });
+
+  it('normalizes report organizationIds order-insensitively', () => {
+    expect(
+      normalizeTimeReportQuery({ organizationIds: ['org-b', 'org-a'] }),
+    ).toEqual(normalizeTimeReportQuery({ organizationIds: ['org-a', 'org-b'] }));
+  });
+
+  it('normalizes an empty report project selection to null', () => {
+    expect(normalizeTimeReportQuery({ projectIds: [] }).projectIds).toBeNull();
+  });
+
+  it('normalizes an empty report organization selection to null', () => {
+    expect(
+      normalizeTimeReportQuery({ organizationIds: [] }).organizationIds,
+    ).toBeNull();
   });
 
   it('includes role/user/workspace scope and report filters in keys', () => {
@@ -57,14 +82,16 @@ describe('admin-web query keys', () => {
       'reports',
       'visibility',
       [],
+      [],
       'time',
       {
         dateFrom: null,
         dateTo: null,
         groupBy: ['project'],
         limit: null,
+        organizationIds: null,
         page: 1,
-        projectId: null,
+        projectIds: null,
         search: null,
         sortBy: null,
         sortOrder: null,
@@ -82,6 +109,39 @@ describe('admin-web query keys', () => {
     expect(reportsKeys.time(scope, query, ['project-b', 'project-a'])).toEqual(
       reportsKeys.time(scope, query, ['project-a', 'project-b']),
     );
+  });
+
+  it('encodes the organization scope in the visibility key', () => {
+    expect(reportsKeys.visibility(scope, ['project-1'], ['org-1'])).toEqual([
+      'admin-web',
+      { role: 'admin', userId: 'user-1', workspaceId: 'workspace-1' },
+      'reports',
+      'visibility',
+      ['project-1'],
+      ['org-1'],
+    ]);
+
+    // An organization-only change must still split the retained-row scope, so
+    // cached rows from one organization scope never survive into another.
+    expect(
+      reportsKeys.visibility(scope, ['project-1'], ['org-1']),
+    ).not.toEqual(reportsKeys.visibility(scope, ['project-1'], ['org-2']));
+    expect(
+      reportsKeys.visibility(scope, ['project-1'], ['org-2', 'org-1']),
+    ).toEqual(reportsKeys.visibility(scope, ['project-1'], ['org-1', 'org-2']));
+  });
+
+  it('passes the organization scope through the time key visibility prefix', () => {
+    const query = { groupBy: ['project'] as 'project'[], page: 1 };
+
+    expect(reportsKeys.time(scope, query, ['project-1'], ['org-1'])).toEqual([
+      ...reportsKeys.visibility(scope, ['project-1'], ['org-1']),
+      'time',
+      normalizeTimeReportQuery(query),
+    ]);
+    expect(
+      reportsKeys.time(scope, query, ['project-1'], ['org-1']),
+    ).not.toEqual(reportsKeys.time(scope, query, ['project-1'], ['org-2']));
   });
 
   it('provides dashboard and settings keys', () => {
@@ -229,6 +289,42 @@ describe('admin-web query keys', () => {
     expect(adminMutationInvalidationKeys.afterInvoiceMutation(scope)).toEqual([
       adminInvoicesKeys.all(scope),
     ]);
+  });
+
+  it('provides organization keys scoped by workspace', () => {
+    expect(adminOrganizationsKeys.all(scope)).toEqual([
+      'admin-web',
+      { role: 'admin', userId: 'user-1', workspaceId: 'workspace-1' },
+      'organizations',
+    ]);
+    expect(adminOrganizationsKeys.list(scope)).toEqual([
+      ...adminOrganizationsKeys.all(scope),
+      'list',
+    ]);
+  });
+
+  it('invalidates organization and project caches after organization mutations', async () => {
+    const client = createTestQueryClient();
+    const changed = [
+      adminOrganizationsKeys.all(scope),
+      adminProjectsKeys.list(scope),
+      adminProjectsKeys.summary(scope),
+    ];
+    const unchanged = [
+      adminOrganizationsKeys.all({ ...scope, workspaceId: 'other-workspace' }),
+      adminSettingsKeys.workspace(scope),
+    ];
+    for (const key of [...changed, ...unchanged]) client.setQueryData(key, {});
+    await invalidateQueryKeys(
+      client,
+      adminMutationInvalidationKeys.afterOrganizationMutation(scope),
+    );
+    for (const key of changed) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+    for (const key of unchanged) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    }
   });
 });
 

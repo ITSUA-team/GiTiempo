@@ -30,6 +30,7 @@ export interface ProjectsTableRow {
   hoursLabel: string;
   id: string;
   isActive: boolean;
+  memberLabels: string[];
   name: string;
   nameClass: string;
   project: ProjectResponse;

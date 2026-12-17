@@ -22,19 +22,19 @@ Dashboard Recent Activity, Time Entries, Invoices, Members, Projects and Reports
 - **GIVEN** desktop or mobile controls with an active filter
 - **WHEN** the action is displayed
 - **THEN** its brand-colored semibold text, visible keyboard focus and position before results remain usable without clipping or horizontal scrolling to the action
-- **AND** its mobile touch target measures at least 44 by 44 pixels
+- **AND** its width is at least 104 pixels and its mobile touch target is at least 44 pixels tall
 - **WHEN** a keyboard user activates the action
 - **THEN** the button disappears and focus returns to an available control in the same filter area
 
 ### Requirement: Reports table reset preserves report setup
-Reports SHALL clear only search, project, member, Hours, Billable, Billable % and Last activity. Clearing MUST preserve the current date range, grouping, collapsed groups and saved-report selection without fetching report rows or writing a preset.
+Reports SHALL clear search, selected organizations and projects, member, Hours, Billable, Billable % and Last activity. Clearing MUST preserve the current date range, grouping, collapsed groups and saved-report selection without writing a preset. Clearing organization or project selections SHALL restore the full authorized scope through the normal report query and cache. Other table criteria SHALL clear locally.
 
 #### Scenario: Clear a saved report's table criteria
 - **GIVEN** a preset with active table criteria, a custom date range and a collapsed group
 - **WHEN** the user clears filters
-- **THEN** search is blank, project and member are unrestricted within authorized scope, and all four aggregate filters return to their neutral choices
+- **THEN** search is blank, organization, project and member are unrestricted within authorized scope, and all four aggregate filters return to their neutral choices
 - **AND** the preset stays selected and Unsaved reflects comparison with the stored baseline
-- **AND** summary cards stay unchanged while the hierarchy, weighted total and both CSV and PDF exports reflect the restored scope
+- **AND** the hierarchy, weighted total and both CSV and PDF exports reflect the restored scope, and summary cards reflect the committed report scope
 
 #### Scenario: Report setup alone does not activate reset
 - **GIVEN** default table filters

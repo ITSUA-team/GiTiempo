@@ -20,6 +20,7 @@ import {
   getAdminSettingsClient,
   type AdminSettingsClient,
 } from '@/services/admin-settings-client';
+import { navigateToExternalHref } from '@/services/external-navigation';
 
 type WorkspaceGitHubInstallationsClient = Pick<
   AdminSettingsClient,
@@ -57,7 +58,7 @@ export function useAdminWorkspaceGitHubInstallations({
   canConfigure,
   client = getAdminSettingsClient(),
   enabled,
-  navigate = (url) => window.location.assign(url),
+  navigate = navigateToExternalHref,
   onError,
   organizations,
   scope,
@@ -173,7 +174,7 @@ export function useAdminWorkspaceGitHubInstallations({
     const parsed = githubInstallationCompleteRequestSchema.safeParse({ installationId, state });
     if (!parsed.success) {
       onError?.(
-        'GitHub returned an invalid installation setup result. Reload Settings to try again.',
+        'GitHub returned an invalid installation setup result. Reload the page to try again.',
         parsed.error,
         'complete-workspace-github-installation',
       );
@@ -299,5 +300,6 @@ export function useAdminWorkspaceGitHubInstallations({
     loading: query.isFetching,
     requestError,
     retryLoad,
+    reverifyInstallation,
   };
 }

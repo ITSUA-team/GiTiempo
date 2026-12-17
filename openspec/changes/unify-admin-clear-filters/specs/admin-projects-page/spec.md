@@ -9,7 +9,8 @@ Projects SHALL provide the common admin reset near desktop search and below mobi
 - **GIVEN** global search, project text, source, assigned members, Hours or visibility restrictions
 - **WHEN** the user clears filters
 - **THEN** both text fields clear, source and visibility become unrestricted, assigned members clear and Hours returns to Any
-- **AND** authorized loaded projects return without a list request or changes to project assignments
+- **AND** page one of the authorized loaded projects returns without a list request or changes to project assignments
+- **AND** the selected organization, All projects, or Ungrouped context and its stats stay selected
 
 #### Scenario: Projects continues to support Tracked
 - **GIVEN** Tracked is the only active criterion

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ChevronDownIcon, FolderPlusIcon } from '@heroicons/vue/24/outline';
+import { ArchiveBoxIcon, ArchiveBoxXMarkIcon, ChevronDownIcon, FolderPlusIcon, PencilIcon } from '@heroicons/vue/24/outline';
 import type { ProjectResponse } from '@gitiempo/shared';
 import { giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
 import {
   EmptyStateBlock,
   EntryActionButton,
   FilterAutoComplete,
+  ListPagination,
   ManagementTableShell,
+  ManagementTableRowAction,
   MobileRecordCard,
   SectionHeader,
   filterAutocompleteStrings,
@@ -43,25 +45,62 @@ import type {
   ProjectsTableRow,
 } from '@/lib/projects-table';
 
+const externalTagPt = {
+  root: 'inline-flex shrink-0 items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
+  label: 'text-text-muted',
+} as const;
+
+const archivedTagPt = {
+  root: 'inline-flex shrink-0 items-center rounded-[6px] bg-app-bg px-2 py-1 text-[12px] font-semibold leading-none',
+  label: 'text-text-muted',
+} as const;
+
+const NEW_PROJECT_BLOCKED_TOOLTIP = 'Cannot create projects in an archived organization.';
+
 interface AutoCompleteCompleteEvent {
   query: string;
 }
 
-const props = defineProps<{
-  emptyDescription: string;
-  expandedRows: ProjectsTableExpandedRows;
-  filters: ProjectsTableFilters;
-  hasActiveFilters: boolean;
-  hoursFilterOptions: ProjectsTableFilterOption<ProjectHoursFilter>[];
-  isMobileViewport: boolean;
-  loading: boolean;
-  memberFilterOptions: ProjectsTableFilterOption[];
-  rows: ProjectsTableRow[];
-  sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
-  visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    archivedOrganizationIds?: Set<string> | null;
+    busyProjectId?: string | null;
+    emptyDescription: string;
+    expandedRows: ProjectsTableExpandedRows;
+    filters: ProjectsTableFilters;
+    hasActiveFilters: boolean;
+    hoursFilterOptions: ProjectsTableFilterOption<ProjectHoursFilter>[];
+    isMobileViewport: boolean;
+    loading: boolean;
+    memberFilterOptions: ProjectsTableFilterOption[];
+    newProjectDisabled?: boolean;
+    page?: number;
+    rows: ProjectsTableRow[];
+    rowsPerPage: number;
+    sourceFilterOptions: ProjectsTableFilterOption<ProjectResponse['source']>[];
+    title: string;
+    visibilityFilterOptions: ProjectsTableFilterOption<ProjectResponse['visibility']>[];
+  }>(),
+  { archivedOrganizationIds: null, busyProjectId: null, newProjectDisabled: false, page: 1 },
+);
+
+// The full filtered list stays on `rows` (it also drives the name-filter
+// suggestions); both layout branches render only the active page's slice.
+const pageRows = computed(() =>
+  props.rows.slice(
+    (props.page - 1) * props.rowsPerPage,
+    props.page * props.rowsPerPage,
+  ),
+);
 
 const projectQuerySuggestions = ref<string[]>([]);
+const projectQueryReset = ref(0);
+
+function clearFilters(): void {
+  projectQueryReset.value++;
+  projectQuerySuggestions.value = [];
+  emit('clear-filters');
+}
 
 const projectQueryOptions = computed(() =>
   [...new Set(props.rows.map((row) => row.name))].sort((a, b) => a.localeCompare(b)),
@@ -75,12 +114,19 @@ function handleProjectQueryComplete(event: AutoCompleteCompleteEvent): void {
 }
 
 const emit = defineEmits<{
+  'archive-project': [project: ProjectResponse];
   'edit-project': [project: ProjectResponse];
   'new-project': [];
+  'unarchive-project': [project: ProjectResponse];
   'update:expandedRows': [expandedRows: ProjectsTableExpandedRows | undefined];
   'clear-filters': [];
   'update:filters': [filters: ProjectsTableFilterUpdate];
+  'update:page': [page: number];
 }>();
+
+function updatePage(page: number): void {
+  emit('update:page', page);
+}
 
 function updateFilters(filters: ProjectsTableFilterUpdate): void {
   emit('update:filters', filters);
@@ -120,11 +166,35 @@ function updateExpandedRows(value: ProjectsTableExpandedRows | undefined): void 
 
 const columns = Object.values(projectsTableColumns);
 
+function isRowBusy(projectId: string): boolean {
+  return props.busyProjectId === projectId;
+}
+
+function isUnarchiveBlocked(row: ProjectsTableRow): boolean {
+  return (
+    props.archivedOrganizationIds?.has(row.project.organization?.id ?? '') ??
+    false
+  );
+}
+
+function getUnarchiveActionLabel(row: ProjectsTableRow): string {
+  return isUnarchiveBlocked(row)
+    ? 'Cannot unarchive: organization is archived.'
+    : `Unarchive project ${row.name}`;
+}
+
+function getProjectEditLabel(row: ProjectsTableRow): string {
+  return `Edit project ${row.name}${row.isExternal ? ' (External)' : ''}${row.isActive ? '' : ' (Archived)'}`;
+}
+
 </script>
 
 <template>
   <div class="mb-4">
-    <SectionHeader title="Projects Table">
+    <SectionHeader :title="title">
+      <template #badge>
+        <slot name="badge" />
+      </template>
       <template #actions>
         <div class="flex w-full items-center gap-3 sm:w-auto sm:flex-wrap">
           <IconField class="w-full sm:w-[260px]">
@@ -140,12 +210,14 @@ const columns = Object.values(projectsTableColumns);
           </IconField>
           <ClearFiltersButton
             v-if="hasActiveFilters && !isMobileViewport"
-            @clear="emit('clear-filters')"
+            @clear="clearFilters"
           />
           <EntryActionButton
             data-testid="projects-table-new-project"
+            :disabled="newProjectDisabled"
             :icon="FolderPlusIcon"
-            label="New project"
+            :label="newProjectDisabled ? NEW_PROJECT_BLOCKED_TOOLTIP : 'New project'"
+            :title="newProjectDisabled ? NEW_PROJECT_BLOCKED_TOOLTIP : undefined"
             @click="emit('new-project')"
           />
         </div>
@@ -163,6 +235,7 @@ const columns = Object.values(projectsTableColumns);
         class="text-text-muted text-[12px] font-medium"
       >Project</label>
       <FilterAutoComplete
+        :key="projectQueryReset"
         append-to="self"
         input-id="mobile-project-name-filter"
         :model-value="filters.projectQuery"
@@ -251,13 +324,13 @@ const columns = Object.values(projectsTableColumns);
     <ClearFiltersButton
       v-if="hasActiveFilters"
       class="justify-self-end"
-      @clear="emit('clear-filters')"
+      @clear="clearFilters"
     />
   </div>
 
   <div
     v-if="isMobileViewport"
-    class="flex flex-col gap-3"
+    class="grid min-w-0 gap-3"
   >
     <template v-if="loading && rows.length === 0">
       <MobileRecordCard
@@ -308,85 +381,73 @@ const columns = Object.values(projectsTableColumns);
 
     <template v-else-if="rows.length > 0">
       <MobileRecordCard
-        v-for="row in rows"
+        v-for="row in pageRows"
         :key="row.id"
         data-testid="project-mobile-card"
       >
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <h3>
-              <Button
-                type="button"
-                variant="link"
-                :aria-expanded="Boolean(expandedRows[row.id])"
-                :aria-label="`Edit project ${row.name}`"
-                :data-testid="`project-mobile-name-${row.id}`"
-                :pt="{
-                  root: {
-                    class: [
-                      'group flex w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[15px] font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                      row.nameClass,
-                    ],
-                  },
-                }"
-                @click="emit('edit-project', row.project)"
+        <div class="flex min-w-0 flex-col gap-2">
+          <h3 class="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="link"
+              :aria-expanded="Boolean(expandedRows[row.id])"
+              :aria-label="getProjectEditLabel(row)"
+              :data-testid="`project-mobile-name-${row.id}`"
+              :disabled="isRowBusy(row.id)"
+              :pt="{
+                root: {
+                  class: [
+                    'group flex min-w-0 flex-1 items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[15px] font-medium shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                    row.nameClass,
+                  ],
+                },
+              }"
+              @click="emit('edit-project', row.project)"
+            >
+              <span class="truncate">{{ row.name }}</span>
+              <span
+                aria-hidden="true"
+                class="flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-200"
+                :class="expandedRows[row.id] ? 'bg-accent-tint' : 'bg-app-bg group-hover:bg-accent-tint'"
               >
-                <span class="truncate">{{ row.name }}</span>
-                <span
-                  aria-hidden="true"
-                  class="flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-200"
-                  :class="expandedRows[row.id] ? 'bg-accent-tint' : 'bg-app-bg group-hover:bg-accent-tint'"
-                >
-                  <ChevronDownIcon
-                    class="size-[11px] stroke-[2.5] transition-all duration-200"
-                    :class="expandedRows[row.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
-                  />
-                </span>
-              </Button>
-            </h3>
-            <p class="text-text-muted text-[13px]">
-              {{ row.sourceLabel }}
-            </p>
+                <ChevronDownIcon
+                  class="size-[11px] stroke-[2.5] transition-all duration-200"
+                  :class="expandedRows[row.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
+                />
+              </span>
+            </Button>
             <Tag
               v-if="row.isExternal"
               value="External"
+              :pt="externalTagPt"
+            />
+            <Tag
+              v-if="!row.isActive"
+              value="Archived"
+              :pt="archivedTagPt"
+            />
+          </h3>
+          <div
+            v-if="row.memberLabels.length > 0"
+            class="flex flex-wrap gap-1"
+          >
+            <Tag
+              v-for="(memberLabel, index) in row.memberLabels"
+              :key="`${memberLabel}-${index}`"
+              :value="memberLabel"
               :pt="{
-                root: 'mt-1 inline-flex items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
-                label: 'text-text-muted',
+                root: 'inline-flex max-w-full items-center rounded-[6px] bg-app-bg px-2 py-1 text-[12px] font-medium leading-none',
+                label: 'text-text-dark break-words',
               }"
             />
           </div>
-
-          <template v-if="row.isActive">
-            <Tag
-              v-if="row.visibility === 'public'"
-              value="Public"
-              :pt="{
-                root: 'inline-flex shrink-0 items-center rounded-[6px] bg-accent-tint px-2 py-1 text-[12px] font-semibold leading-none text-brand',
-              }"
-            />
-            <Tag
-              v-else
-              value="Private"
-              :pt="{
-                root: 'inline-flex shrink-0 items-center rounded-[6px] bg-status-warn-bg px-2 py-1 text-[12px] font-semibold leading-none text-status-warn-text',
-              }"
-            />
-          </template>
-          <Tag
-            v-else
-            :value="row.visibilityLabel"
-            :pt="{
-              root: 'inline-flex shrink-0 items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
-              label: 'text-text-muted',
-            }"
-          />
         </div>
 
         <MobileRecordMetadataList
           :items="[
-            { label: 'Assigned members', value: row.assignedMembersLabel },
             { label: 'Hours', value: row.hoursLabel },
+            { label: 'Source', value: row.sourceLabel },
+            { label: 'Visibility', value: row.visibilityLabel },
           ]"
         />
 
@@ -394,6 +455,38 @@ const columns = Object.values(projectsTableColumns);
           name="row-expansion"
           :row="row"
         />
+
+        <template #actions>
+          <ManagementTableRowAction
+            :data-testid="`project-mobile-edit-${row.id}`"
+            :disabled="isRowBusy(row.id)"
+            :icon="PencilIcon"
+            :label="`Edit project ${row.name}`"
+            size="sm"
+            tone="brand"
+            @click="emit('edit-project', row.project)"
+          />
+          <ManagementTableRowAction
+            v-if="row.isActive"
+            :data-testid="`project-mobile-archive-${row.id}`"
+            :disabled="isRowBusy(row.id)"
+            :icon="ArchiveBoxIcon"
+            :label="`Archive project ${row.name}`"
+            size="sm"
+            tone="destructive"
+            @click="emit('archive-project', row.project)"
+          />
+          <ManagementTableRowAction
+            v-else
+            :data-testid="`project-mobile-unarchive-${row.id}`"
+            :disabled="isRowBusy(row.id) || isUnarchiveBlocked(row)"
+            :icon="ArchiveBoxXMarkIcon"
+            :label="getUnarchiveActionLabel(row)"
+            size="sm"
+            tone="brand"
+            @click="emit('unarchive-project', row.project)"
+          />
+        </template>
       </MobileRecordCard>
     </template>
 
@@ -408,7 +501,7 @@ const columns = Object.values(projectsTableColumns);
     v-else
     :expanded-rows="expandedRows"
     :columns="columns"
-    :value="rows"
+    :value="pageRows"
     :loading="loading"
     :body-row-class="adminTableBodyRowClass"
     data-key="id"
@@ -426,6 +519,7 @@ const columns = Object.values(projectsTableColumns);
       >
         <div class="min-w-0 flex-1 px-3">
           <FilterAutoComplete
+            :key="projectQueryReset"
             :model-value="filters.projectQuery"
             aria-label="Filter projects by name"
             placeholder="Filter project"
@@ -511,8 +605,9 @@ const columns = Object.values(projectsTableColumns);
           type="button"
           variant="link"
           :aria-expanded="Boolean(expandedRows[data.id])"
-          :aria-label="`Edit project ${data.name}`"
+          :aria-label="getProjectEditLabel(data)"
           :data-testid="`project-name-${data.id}`"
+          :disabled="isRowBusy(data.id)"
           :pt="{
             root: {
               class: [
@@ -534,6 +629,16 @@ const columns = Object.values(projectsTableColumns);
               :class="expandedRows[data.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
             />
           </span>
+          <Tag
+            v-if="data.isExternal"
+            value="External"
+            :pt="externalTagPt"
+          />
+          <Tag
+            v-if="!data.isActive"
+            value="Archived"
+            :pt="archivedTagPt"
+          />
         </Button>
       </template>
     </Column>
@@ -543,19 +648,9 @@ const columns = Object.values(projectsTableColumns);
       :pt="adminTableColumnPt"
     >
       <template #body="{ data }">
-        <div class="flex items-center gap-2">
-          <span class="text-text-muted text-[13px] font-normal">{{
-            data.sourceLabel
-          }}</span>
-          <Tag
-            v-if="data.isExternal"
-            value="External"
-            :pt="{
-              root: 'inline-flex items-center rounded-[6px] bg-divider px-2 py-1 text-[12px] font-semibold leading-none',
-              label: 'text-text-muted',
-            }"
-          />
-        </div>
+        <span class="text-text-muted text-[13px] font-normal">{{
+          data.sourceLabel
+        }}</span>
       </template>
     </Column>
 
@@ -623,4 +718,14 @@ const columns = Object.values(projectsTableColumns);
       />
     </template>
   </ManagementTableShell>
+
+  <ListPagination
+    v-if="rows.length > 0"
+    :always-show="!isMobileViewport"
+    :current-page="page"
+    data-testid="projects-table-pagination"
+    :rows-per-page="rowsPerPage"
+    :total-records="rows.length"
+    @update:page="updatePage"
+  />
 </template>

@@ -12,6 +12,7 @@ import {
 import { getTableColumns, sql } from 'drizzle-orm';
 import type { ProjectVisibility } from '@gitiempo/shared';
 import { workspaces } from '../../workspaces/schemas/workspaces.schema';
+import { workspaceOrganizations } from '../../organizations/schemas/workspace-organizations.schema';
 
 export const projectTrackingModes = ['managed', 'external-reference'] as const;
 export type ProjectTrackingMode = (typeof projectTrackingModes)[number];
@@ -23,6 +24,10 @@ export const projects = pgTable(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id, { onDelete: 'restrict' }),
+    organizationId: uuid('organization_id').references(
+      () => workspaceOrganizations.id,
+      { onDelete: 'restrict' },
+    ),
     name: varchar('name', { length: 255 }).notNull(),
     description: text('description'),
     color: varchar('color', { length: 7 }),
@@ -57,6 +62,7 @@ export const projects = pgTable(
       table.isActive,
       table.visibility,
     ),
+    index('projects_organization_id_idx').on(table.organizationId),
     check(
       'projects_visibility_check',
       sql`${table.visibility} IN ('public', 'private')`,

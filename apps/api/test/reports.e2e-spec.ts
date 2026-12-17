@@ -1,18 +1,30 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, gte, lt } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DRIZZLE } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
-import { projects, tasks, timeEntries, users } from '../src/db/schema';
+import {
+  projects,
+  tasks,
+  timeEntries,
+  users,
+  workspaceOrganizations,
+} from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
 
 const DATE_FROM = '2027-03-01T00:00:00.000Z';
 const DATE_TO = '2027-04-01T00:00:00.000Z';
 const PROBE_PROJECT_NAME = 'Reports Probe Project';
+// Organization-filter fixtures live in a dedicated April window so the
+// March-window totals asserted by the other tests stay untouched.
+const ORG_DATE_FROM = '2027-04-01T00:00:00.000Z';
+const ORG_DATE_TO = '2027-05-01T00:00:00.000Z';
+const ORG_ALPHA_PROJECT_NAME = 'Reports Org Alpha Project';
+const ORG_BETA_PROJECT_NAME = 'Reports Org Beta Project';
 
 interface SeededEntry {
   taskId: string;
@@ -32,6 +44,10 @@ describe('Reports (e2e)', () => {
   let platformProjectId: string;
   let clientProjectId: string;
   let probeProjectId: string;
+  let orgAlphaId: string;
+  let orgBetaId: string;
+  let orgAlphaProjectId: string;
+  let orgBetaProjectId: string;
   let platformApiTaskId: string;
   let platformReviewTaskId: string;
   let clientTaskId: string;
@@ -157,6 +173,83 @@ describe('Reports (e2e)', () => {
       isBillable: true,
     });
 
+    // Organization-filter fixtures: two workspace orgs with one project each.
+    // Alpha is public (PM-visible); beta is private and unassigned, so it sits
+    // outside PM scope exactly like the probe project above.
+    const [orgAlpha] = await db
+      .insert(workspaceOrganizations)
+      .values({ workspaceId, classification: 'manual' })
+      .returning({ id: workspaceOrganizations.id });
+    const [orgBeta] = await db
+      .insert(workspaceOrganizations)
+      .values({ workspaceId, classification: 'manual' })
+      .returning({ id: workspaceOrganizations.id });
+    orgAlphaId = orgAlpha!.id;
+    orgBetaId = orgBeta!.id;
+
+    const [orgAlphaProject] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        organizationId: orgAlphaId,
+        name: ORG_ALPHA_PROJECT_NAME,
+        visibility: 'public',
+        isActive: true,
+      })
+      .returning({ id: projects.id });
+    orgAlphaProjectId = orgAlphaProject!.id;
+    const [orgBetaProject] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        organizationId: orgBetaId,
+        name: ORG_BETA_PROJECT_NAME,
+        visibility: 'private',
+        isActive: true,
+      })
+      .returning({ id: projects.id });
+    orgBetaProjectId = orgBetaProject!.id;
+
+    const [orgAlphaTask] = await db
+      .insert(tasks)
+      .values({
+        workspaceId,
+        projectId: orgAlphaProjectId,
+        title: 'Reports org alpha task',
+      })
+      .returning({ id: tasks.id });
+    const [orgBetaTask] = await db
+      .insert(tasks)
+      .values({
+        workspaceId,
+        projectId: orgBetaProjectId,
+        title: 'Reports org beta task',
+      })
+      .returning({ id: tasks.id });
+
+    await db.insert(timeEntries).values([
+      {
+        workspaceId,
+        taskId: orgAlphaTask!.id,
+        userId: bobUserId,
+        source: 'manual' as const,
+        startedAt: new Date('2027-04-02T10:00:00.000Z'),
+        endedAt: new Date('2027-04-02T11:00:00.000Z'),
+        durationSeconds: 3600,
+        isBillable: true,
+      },
+      {
+        workspaceId,
+        taskId: orgBetaTask!.id,
+        userId: bobUserId,
+        source: 'manual' as const,
+        startedAt: new Date('2027-04-03T10:00:00.000Z'),
+        endedAt: new Date('2027-04-03T12:00:00.000Z'),
+        durationSeconds: 7200,
+        isBillable: false,
+      },
+    ]);
+
     adminToken = (await login(app)).accessToken;
     pmToken = (await login(app, 'test:seed-user-1:alice@gitiempo.dev:Alice'))
       .accessToken;
@@ -169,8 +262,9 @@ describe('Reports (e2e)', () => {
     await app.close();
   });
 
-  // Fixtures live in a dedicated 2027-03 window so seeded demo entries stay
-  // untouched; cleanup removes exactly that window plus the probe project.
+  // Fixtures live in dedicated 2027-03 and 2027-04 windows so seeded demo
+  // entries stay untouched; cleanup removes exactly those windows plus the
+  // probe and organization projects.
   async function cleanupFixtures(): Promise<void> {
     await db
       .delete(timeEntries)
@@ -181,19 +275,37 @@ describe('Reports (e2e)', () => {
           lt(timeEntries.startedAt, new Date(DATE_TO)),
         ),
       );
+    await db
+      .delete(timeEntries)
+      .where(
+        and(
+          eq(timeEntries.workspaceId, workspaceId),
+          gte(timeEntries.startedAt, new Date(ORG_DATE_FROM)),
+          lt(timeEntries.startedAt, new Date(ORG_DATE_TO)),
+        ),
+      );
     const probe = await db
       .select({ id: projects.id })
       .from(projects)
       .where(
         and(
           eq(projects.workspaceId, workspaceId),
-          eq(projects.name, PROBE_PROJECT_NAME),
+          or(
+            eq(projects.name, PROBE_PROJECT_NAME),
+            eq(projects.name, ORG_ALPHA_PROJECT_NAME),
+            eq(projects.name, ORG_BETA_PROJECT_NAME),
+          ),
         ),
       );
     for (const project of probe) {
       await db.delete(tasks).where(eq(tasks.projectId, project.id));
       await db.delete(projects).where(eq(projects.id, project.id));
     }
+    // Org rows go last: projects reference them with ON DELETE restrict. Only
+    // the fixture organizations are removed so seeded workspace orgs survive.
+    await db
+      .delete(workspaceOrganizations)
+      .where(inArray(workspaceOrganizations.id, [orgAlphaId, orgBetaId]));
   }
 
   async function findProjectId(name: string): Promise<string> {
@@ -233,6 +345,14 @@ describe('Reports (e2e)', () => {
       .post('/reports/time')
       .set('Authorization', bearer(token))
       .send({ dateFrom: DATE_FROM, dateTo: DATE_TO, ...body });
+  }
+
+  function getOrgReport(token: string, body: Record<string, unknown>) {
+    return getReport(token, {
+      dateFrom: ORG_DATE_FROM,
+      dateTo: ORG_DATE_TO,
+      ...body,
+    });
   }
 
   it('keeps single-level project grouping behavior', async () => {
@@ -325,6 +445,220 @@ describe('Reports (e2e)', () => {
     expect(projectIds.has(probeProjectId)).toBe(false);
     expect(res.body.meta.total).toBe(2);
     expect(res.body.summary.totalSeconds).toBe(18000);
+  });
+
+  it('aggregates rows and summary totals across multiple project ids', async () => {
+    const res = await getReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: [platformProjectId, clientProjectId],
+    });
+
+    expect(res.status).toBe(200);
+    const rows = res.body.items.map(
+      (item: { project: { id: string }; totalSeconds: number }) => ({
+        id: item.project.id,
+        totalSeconds: item.totalSeconds,
+      }),
+    );
+    expect(rows).toContainEqual({
+      id: platformProjectId,
+      totalSeconds: 12600,
+    });
+    expect(rows).toContainEqual({ id: clientProjectId, totalSeconds: 5400 });
+    expect(rows).toHaveLength(2);
+    expect(res.body.meta).toMatchObject({ total: 2 });
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 18000,
+      billableSeconds: 16200,
+      nonBillableSeconds: 1800,
+      entryCount: 4,
+    });
+  });
+
+  it('accepts an empty projectIds array like omitting the filter', async () => {
+    const res = await getReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: [],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        platformProjectId,
+        clientProjectId,
+        probeProjectId,
+      ]),
+    );
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 18900,
+      billableSeconds: 17100,
+      nonBillableSeconds: 1800,
+      entryCount: 5,
+    });
+  });
+
+  it('silently drops out-of-scope project ids for pm reports', async () => {
+    const res = await getReport(pmToken, {
+      groupBy: ['project'],
+      projectIds: [platformProjectId, probeProjectId],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    expect(ids).toEqual([platformProjectId]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 12600,
+      billableSeconds: 10800,
+      nonBillableSeconds: 1800,
+      entryCount: 3,
+    });
+  });
+
+  it('returns an empty report when a pm asks for only out-of-scope project ids', async () => {
+    const res = await getReport(pmToken, {
+      groupBy: ['project'],
+      projectIds: [probeProjectId],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toEqual([]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 0,
+      billableSeconds: 0,
+      nonBillableSeconds: 0,
+      entryCount: 0,
+    });
+  });
+
+  it('rejects a non-uuid value in projectIds', async () => {
+    const res = await getReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: ['not-a-uuid'],
+    });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('filters entries to projects in the requested organization', async () => {
+    const res = await getOrgReport(adminToken, {
+      groupBy: ['project'],
+      organizationIds: [orgAlphaId],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    expect(ids).toEqual([orgAlphaProjectId]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 3600,
+      billableSeconds: 3600,
+      nonBillableSeconds: 0,
+      entryCount: 1,
+    });
+  });
+
+  it('aggregates rows across projects in any of the requested organizations', async () => {
+    const res = await getOrgReport(adminToken, {
+      groupBy: ['project'],
+      organizationIds: [orgAlphaId, orgBetaId],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    expect(ids).toHaveLength(2);
+    expect(ids).toEqual(
+      expect.arrayContaining([orgAlphaProjectId, orgBetaProjectId]),
+    );
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 10800,
+      billableSeconds: 3600,
+      nonBillableSeconds: 7200,
+      entryCount: 2,
+    });
+  });
+
+  it('combines project and organization filters as AND conditions', async () => {
+    const combined = await getOrgReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: [orgAlphaProjectId],
+      organizationIds: [orgAlphaId, orgBetaId],
+    });
+
+    expect(combined.status).toBe(200);
+    const combinedIds = combined.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    // Both filters must hold: the beta org project is narrowed away by the
+    // project list, so only the alpha project survives.
+    expect(combinedIds).toEqual([orgAlphaProjectId]);
+    expect(combined.body.summary).toMatchObject({
+      totalSeconds: 3600,
+      entryCount: 1,
+    });
+
+    // A project without an organization never matches an organization filter.
+    const disjoint = await getOrgReport(adminToken, {
+      groupBy: ['project'],
+      projectIds: [platformProjectId],
+      organizationIds: [orgAlphaId],
+    });
+
+    expect(disjoint.status).toBe(200);
+    expect(disjoint.body.items).toEqual([]);
+    expect(disjoint.body.summary).toMatchObject({
+      totalSeconds: 0,
+      entryCount: 0,
+    });
+  });
+
+  it('silently drops out-of-scope organization projects for pm reports', async () => {
+    const res = await getOrgReport(pmToken, {
+      groupBy: ['project'],
+      organizationIds: [orgAlphaId, orgBetaId],
+    });
+
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map(
+      (item: { project: { id: string } }) => item.project.id,
+    );
+    // Beta's project is private and the PM is not assigned to it, so the
+    // organization filter alone cannot widen the PM scope back to it.
+    expect(ids).toEqual([orgAlphaProjectId]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 3600,
+      entryCount: 1,
+    });
+  });
+
+  it('returns an empty report when a pm asks for only out-of-scope organization ids', async () => {
+    const res = await getOrgReport(pmToken, {
+      groupBy: ['project'],
+      organizationIds: [orgBetaId],
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toEqual([]);
+    expect(res.body.summary).toMatchObject({
+      totalSeconds: 0,
+      entryCount: 0,
+    });
+  });
+
+  it('rejects a non-uuid value in organizationIds', async () => {
+    const res = await getOrgReport(adminToken, {
+      groupBy: ['project'],
+      organizationIds: ['not-a-uuid'],
+    });
+
+    expect(res.status).toBe(400);
   });
 
   it('rejects invalid grouping paths', async () => {

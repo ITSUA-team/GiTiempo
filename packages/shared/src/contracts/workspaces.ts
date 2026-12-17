@@ -74,7 +74,11 @@ const githubOrganizationLoginSchema = z
   .string()
   .trim()
   .min(1, 'Organization login is required')
-  .max(255);
+  .max(39)
+  .regex(
+    /^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$/,
+    'GitHub organization login may only contain alphanumeric characters and hyphens',
+  );
 
 export const workspaceGitHubOrganizationRecoveryReasonValues = [
   'workspace_github_organization_connection_required',

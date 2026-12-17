@@ -7,6 +7,8 @@ import type {
   GitHubConnectionStatusResponse,
   GitHubOwnerListResponse,
   ManagementProjectSummaryResponse,
+  OrganizationsListQuery,
+  OrganizationsListResponse,
   ProjectListResponse,
   TimeReportRequest,
   TimeReportResponse,
@@ -26,6 +28,7 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import {
   adminMembersKeys,
   adminMutationInvalidationKeys,
+  adminOrganizationsKeys,
   adminProjectsKeys,
   adminSettingsKeys,
   reportsKeys,
@@ -33,6 +36,12 @@ import {
 } from '@/lib/query-keys';
 
 type QueryKey = readonly unknown[];
+
+interface AdminOrganizationsClient {
+  listOrganizations(
+    query?: Partial<OrganizationsListQuery>,
+  ): Promise<OrganizationsListResponse>;
+}
 
 interface AdminProjectsClient {
   getManagementSummary(): Promise<ManagementProjectSummaryResponse>;
@@ -107,6 +116,10 @@ interface AdminScopedQueryOptions {
 
 interface AdminScopedMutationOptions {
   scope: MaybeRefOrGetter<AdminServerStateScope>;
+}
+
+interface UseAdminOrganizationsQueryOptions extends AdminScopedQueryOptions {
+  client: Pick<AdminOrganizationsClient, 'listOrganizations'>;
 }
 
 interface UseAdminProjectsQueryOptions extends AdminScopedQueryOptions {
@@ -195,6 +208,17 @@ export async function invalidateQueryKeys(
 function isQueryEnabled(options: AdminScopedQueryOptions): boolean {
   return Boolean(toValue(options.enabled));
 }
+
+// Archived organizations are included: their projects can still carry
+// reportable time, so the report filter offers them alongside active ones.
+export const useAdminOrganizationsQuery = (
+  options: UseAdminOrganizationsQueryOptions,
+) =>
+  useQuery({
+    queryKey: computed(() => adminOrganizationsKeys.list(toValue(options.scope))),
+    enabled: computed(() => isQueryEnabled(options)),
+    queryFn: () => options.client.listOrganizations({ includeArchived: true }),
+  });
 
 export const useAdminProjectsQuery = (options: UseAdminProjectsQueryOptions) =>
   useQuery({

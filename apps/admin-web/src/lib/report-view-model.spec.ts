@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { TimeReportResponse } from '@gitiempo/shared';
+import {
+  MAX_FILTER_IDS,
+  type ProjectListResponse,
+  type TimeReportResponse,
+} from '@gitiempo/shared';
 import {
   nextLocalDayStartIso,
   startOfLocalDayIso,
@@ -7,10 +11,14 @@ import {
 
 import {
   buildReportTree,
+  clampFilterIds,
   createDefaultReportTableFilters,
+  deriveOrganizationOptionsFromProjects,
+  deriveProjectOptions,
   filterReportRows,
   filterReportTreeGroups,
   flattenReportTree,
+  reconcileProjectSelection,
   sumReportRows,
   formatReportPercent,
   sumReportTreeTotals,
@@ -22,6 +30,8 @@ import {
 
 const projectId = '11111111-1111-4111-8111-111111111111';
 const otherProjectId = '11111111-1111-4111-8111-111111111112';
+const organizationId = '22222222-2222-4222-8222-222222222222';
+const otherOrganizationId = '22222222-2222-4222-8222-222222222223';
 const userId = '33333333-3333-4333-8333-333333333333';
 const otherUserId = '33333333-3333-4333-8333-333333333334';
 
@@ -42,6 +52,36 @@ function makeLeafRow(overrides: Partial<ReportTableRow>): ReportTableRow {
     taskName: null,
     totalSeconds: 3600,
     ...overrides,
+  };
+}
+
+type ProjectResponse = ProjectListResponse[number];
+
+function makeProject(
+  id: string,
+  name: string,
+  organization: ProjectResponse['organization'] = null,
+): ProjectResponse {
+  return {
+    accessScope: 'project',
+    capabilities: { canManageTasks: true },
+    color: null,
+    createdAt: '2026-05-01T10:00:00.000Z',
+    description: null,
+    id,
+    isActive: true,
+    members: [],
+    name,
+    organization,
+    source: 'manual',
+    referenceProvenance: null,
+    timeRoundingStepMinutes: null,
+    trackingMode: 'managed',
+    totalSeconds: 0,
+    updatedAt: '2026-05-01T10:00:00.000Z',
+    visibility: 'public',
+    workspaceId: 'workspace-1',
+    defaultBillableForTasks: true,
   };
 }
 
@@ -88,7 +128,8 @@ describe('report-view-model', () => {
         dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
         groupBy: ['project', 'user'],
         memberId: userId,
-        projectId,
+        organizationIds: null,
+        projectIds: [projectId],
       },
       1,
       100,
@@ -98,11 +139,109 @@ describe('report-view-model', () => {
       groupBy: ['project', 'user'],
       limit: 100,
       page: 1,
-      projectId,
+      projectIds: [projectId],
       sortBy: 'totalSeconds',
       sortOrder: 'desc',
       userId,
     });
+  });
+
+  it('omits the project filter when the selection is null or empty', () => {
+    const filters = {
+      dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)] as [Date, Date],
+      groupBy: ['project'] as ['project'],
+      memberId: null,
+      organizationIds: null,
+      projectIds: null,
+    };
+
+    expect(toTimeReportQuery(filters, 1, 100).projectIds).toBeUndefined();
+    expect(
+      toTimeReportQuery({ ...filters, projectIds: [] }, 1, 100).projectIds,
+    ).toBeUndefined();
+  });
+
+  it('omits the organization filter when the selection is null or empty', () => {
+    const filters = {
+      dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)] as [Date, Date],
+      groupBy: ['project'] as ['project'],
+      memberId: null,
+      organizationIds: null,
+      projectIds: null,
+    };
+
+    expect(toTimeReportQuery(filters, 1, 100).organizationIds).toBeUndefined();
+    expect(
+      toTimeReportQuery({ ...filters, organizationIds: [] }, 1, 100)
+        .organizationIds,
+    ).toBeUndefined();
+  });
+
+  it('carries selected organizations and projects into the query together', () => {
+    const query = toTimeReportQuery(
+      {
+        dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
+        groupBy: ['project'],
+        memberId: null,
+        organizationIds: [organizationId],
+        projectIds: [projectId],
+      },
+      1,
+      100,
+    );
+
+    expect(query.organizationIds).toEqual([organizationId]);
+    expect(query.projectIds).toEqual([projectId]);
+  });
+
+  it('truncates project filter ids beyond the API maximum instead of throwing', () => {
+    const projectIds = Array.from(
+      { length: MAX_FILTER_IDS + 1 },
+      (_, index) => `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${9000 + index}`,
+    );
+
+    const query = toTimeReportQuery(
+      {
+        dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
+        groupBy: ['project'],
+        memberId: null,
+        organizationIds: null,
+        projectIds,
+      },
+      1,
+      100,
+    );
+
+    expect(query.projectIds).toHaveLength(MAX_FILTER_IDS);
+    expect(query.projectIds).toEqual(projectIds.slice(0, MAX_FILTER_IDS));
+  });
+
+  it('keeps project filters at the API maximum intact', () => {
+    const projectIds = Array.from(
+      { length: MAX_FILTER_IDS },
+      (_, index) => `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${9000 + index}`,
+    );
+
+    const query = toTimeReportQuery(
+      {
+        dateRange: [new Date(2026, 4, 1), new Date(2026, 4, 2)],
+        groupBy: ['project'],
+        memberId: null,
+        organizationIds: null,
+        projectIds,
+      },
+      1,
+      100,
+    );
+
+    expect(query.projectIds).toEqual(projectIds);
+  });
+
+  it('normalizes empty report id selections to null and keeps the capped ids', () => {
+    expect(clampFilterIds(null)).toBeNull();
+    expect(clampFilterIds(undefined)).toBeNull();
+    expect(clampFilterIds([])).toBeNull();
+    expect(clampFilterIds([projectId])).toEqual([projectId]);
   });
 
   it('keeps report query and export date boundaries aligned', () => {
@@ -113,7 +252,8 @@ describe('report-view-model', () => {
       ],
       groupBy: ['project'] as ['project'],
       memberId: null,
-      projectId,
+      organizationIds: null,
+      projectIds: [projectId],
     };
     const expectedDateWindow = {
       dateFrom: startOfLocalDayIso(filters.dateRange[0]),
@@ -124,7 +264,7 @@ describe('report-view-model', () => {
       ...expectedDateWindow,
       limit: 50,
       page: 2,
-      projectId,
+      projectIds: [projectId],
     });
   });
 
@@ -135,7 +275,8 @@ describe('report-view-model', () => {
           dateRange: [new Date(2026, 4, 3), new Date(2026, 4, 2)],
           groupBy: ['project'],
           memberId: null,
-          projectId: null,
+          organizationIds: null,
+          projectIds: null,
         },
         1,
         100,
@@ -150,7 +291,8 @@ describe('report-view-model', () => {
           dateRange: [new Date(Number.NaN), new Date(2026, 4, 2)],
           groupBy: ['project'],
           memberId: null,
-          projectId: null,
+          organizationIds: null,
+          projectIds: null,
         },
         1,
         100,
@@ -163,7 +305,7 @@ describe('report-view-model', () => {
       memberOptions: [],
       projectOptions: [{ label: 'Project Orion', value: projectId }],
       selectedMemberId: null,
-      selectedProjectId: projectId,
+      selectedProjectIds: [projectId],
     });
 
     expect(rows).toEqual([
@@ -181,6 +323,44 @@ describe('report-view-model', () => {
     ]);
   });
 
+  it('names no project when several projects are selected but the row carries none', () => {
+    const rows = toReportTableRows(response, {
+      memberOptions: [],
+      projectOptions: [
+        { label: 'Project Orion', value: projectId },
+        { label: 'Project Hydra', value: otherProjectId },
+      ],
+      selectedMemberId: null,
+      selectedProjectIds: [projectId, otherProjectId],
+    });
+
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: `all-projects:no-task:${userId}`,
+        memberName: 'Alex Admin',
+        projectIds: [projectId, otherProjectId],
+        projectName: null,
+      }),
+    ]);
+  });
+
+  it('maps an unscoped request without attributing a project', () => {
+    const rows = toReportTableRows(response, {
+      memberOptions: [],
+      projectOptions: [{ label: 'Project Orion', value: projectId }],
+      selectedMemberId: null,
+      selectedProjectIds: null,
+    });
+
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: `all-projects:no-task:${userId}`,
+        projectIds: [],
+        projectName: null,
+      }),
+    ]);
+  });
+
   it('validates table filters before local row filtering', () => {
     const row = makeLeafRow({});
     const invalidFilters = {
@@ -189,6 +369,188 @@ describe('report-view-model', () => {
     } as unknown as ReportTableFilters;
 
     expect(() => filterReportRows([row], invalidFilters)).toThrow();
+  });
+
+  it('filters rows across multiple selected projects', () => {
+    const thirdProjectId = '11111111-1111-4111-8111-111111111113';
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${otherProjectId}:no-task:${userId}`,
+        projectIds: [otherProjectId],
+        projectName: 'Project B',
+      }),
+      makeLeafRow({
+        id: `${thirdProjectId}:no-task:${userId}`,
+        projectIds: [thirdProjectId],
+        projectName: 'Project C',
+      }),
+    ];
+    const filters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      projectIds: [projectId, otherProjectId],
+    };
+
+    const visible = filterReportRows(rows, filters);
+
+    expect(visible.map((row) => row.projectName)).toEqual([
+      'Project A',
+      'Project B',
+    ]);
+  });
+
+  it('hides rows from other organizations before the scoped refetch lands', () => {
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${otherProjectId}:no-task:${userId}`,
+        projectIds: [otherProjectId],
+        projectName: 'Project B',
+      }),
+    ];
+    const filters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      organizationIds: [organizationId],
+    };
+    // A project without an organization cannot belong to a selected
+    // organization either.
+    const projectOrganizationById = new Map([
+      [projectId, organizationId],
+      [otherProjectId, otherOrganizationId],
+    ]);
+
+    const visible = filterReportRows(rows, filters, projectOrganizationById);
+
+    expect(visible.map((row) => row.projectName)).toEqual(['Project A']);
+  });
+
+  it('hides rows whose project has no organization while organizations are selected', () => {
+    const unassignedProjectId = '11111111-1111-4111-8111-111111111114';
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${unassignedProjectId}:no-task:${userId}`,
+        projectIds: [unassignedProjectId],
+        projectName: 'Unassigned C',
+      }),
+    ];
+    const filters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      organizationIds: [organizationId],
+    };
+    const projectOrganizationById = new Map([
+      [projectId, organizationId],
+      [unassignedProjectId, null],
+    ]);
+
+    const visible = filterReportRows(rows, filters, projectOrganizationById);
+
+    expect(visible.map((row) => row.projectName)).toEqual(['Project A']);
+  });
+
+  it('keeps rows for projects missing from the mapping while organizations are selected', () => {
+    const archivedProjectId = '11111111-1111-4111-8111-111111111115';
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${archivedProjectId}:no-task:${userId}`,
+        projectIds: [archivedProjectId],
+        projectName: 'Archived B',
+      }),
+    ];
+    const filters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      organizationIds: [organizationId],
+    };
+    // Archived projects are absent from the active-projects map, but the
+    // server response already applied the organization scope, so it wins.
+    const projectOrganizationById = new Map([[projectId, organizationId]]);
+
+    const visible = filterReportRows(rows, filters, projectOrganizationById);
+
+    expect(visible.map((row) => row.projectName)).toEqual([
+      'Project A',
+      'Archived B',
+    ]);
+  });
+
+  it('combines the project and organization row filters', () => {
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${otherProjectId}:no-task:${userId}`,
+        projectIds: [otherProjectId],
+        projectName: 'Project B',
+      }),
+    ];
+    const projectOrganizationById = new Map([
+      [projectId, organizationId],
+      [otherProjectId, otherOrganizationId],
+    ]);
+    const conflictingFilters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      organizationIds: [otherOrganizationId],
+      projectIds: [projectId],
+    };
+
+    expect(
+      filterReportRows(rows, conflictingFilters, projectOrganizationById),
+    ).toEqual([]);
+
+    const alignedFilters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      organizationIds: [organizationId],
+      projectIds: [projectId, otherProjectId],
+    };
+
+    expect(
+      filterReportRows(rows, alignedFilters, projectOrganizationById).map(
+        (row) => row.projectName,
+      ),
+    ).toEqual(['Project A']);
+  });
+
+  it('keeps rows when no project-organization mapping is supplied', () => {
+    const rows = [
+      makeLeafRow({
+        id: `${projectId}:no-task:${userId}`,
+        projectIds: [projectId],
+        projectName: 'Project A',
+      }),
+      makeLeafRow({
+        id: `${otherProjectId}:no-task:${userId}`,
+        projectIds: [otherProjectId],
+        projectName: 'Project B',
+      }),
+    ];
+    const filters: ReportTableFilters = {
+      ...createDefaultReportTableFilters(),
+      organizationIds: [organizationId],
+    };
+
+    expect(
+      filterReportRows(rows, filters).map((row) => row.projectName),
+    ).toEqual(['Project A', 'Project B']);
   });
 
   it('filters groups below the billable-hours threshold, keeping subtrees', () => {
@@ -302,15 +664,18 @@ describe('report-view-model', () => {
   it.each([8, 40] as const)('includes exactly %ih in Hours', (hours) => {
     const filters = createDefaultReportTableFilters();
     filters.hours = hours === 8 ? 'gte8' : 'gte40';
-    const tree = buildReportTree([
-      makeLeafRow({ totalSeconds: hours * 3600 }),
-      makeLeafRow({
-        id: otherProjectId,
-        projectIds: [otherProjectId],
-        projectName: 'Short',
-        totalSeconds: hours * 3600 - 1,
-      }),
-    ], ['project']);
+    const tree = buildReportTree(
+      [
+        makeLeafRow({ totalSeconds: hours * 3600 }),
+        makeLeafRow({
+          id: otherProjectId,
+          projectIds: [otherProjectId],
+          projectName: 'Short',
+          totalSeconds: hours * 3600 - 1,
+        }),
+      ],
+      ['project'],
+    );
     const visible = filterReportTreeGroups(tree, filters);
     expect(visible.map((node) => node.label)).toEqual(['Project Orion']);
   });
@@ -439,11 +804,22 @@ describe('report-view-model', () => {
       nonBillableSeconds: 1800,
       totalSeconds: 5400,
     });
-    expect(formatReportPercent(sumReportTreeTotals(tree).billableShare)).toBe('67%');
-    const zero = buildReportTree([
-      makeLeafRow({ totalSeconds: 0, billableSeconds: 0, nonBillableSeconds: 0 }),
-    ], ['project']);
-    expect(formatReportPercent(sumReportTreeTotals(zero).billableShare)).toBe('0%');
+    expect(formatReportPercent(sumReportTreeTotals(tree).billableShare)).toBe(
+      '67%',
+    );
+    const zero = buildReportTree(
+      [
+        makeLeafRow({
+          totalSeconds: 0,
+          billableSeconds: 0,
+          nonBillableSeconds: 0,
+        }),
+      ],
+      ['project'],
+    );
+    expect(formatReportPercent(sumReportTreeTotals(zero).billableShare)).toBe(
+      '0%',
+    );
     expect(sumReportTreeTotals([])).toMatchObject({
       totalSeconds: 0,
       billableShare: null,
@@ -463,6 +839,207 @@ describe('report-view-model', () => {
     ];
 
     expect(filterReportRows(rows, filters)).toEqual([rows[0]]);
+  });
+});
+
+describe('deriveProjectOptions', () => {
+  const unassignedProjectId = '11111111-1111-4111-8111-111111111115';
+  const projects: ProjectListResponse = [
+    makeProject(projectId, 'Project A', {
+      classification: 'manual',
+      displayName: 'Orion Group',
+      id: organizationId,
+    }),
+    makeProject(otherProjectId, 'Project B', {
+      classification: 'manual',
+      displayName: 'Other Group',
+      id: otherOrganizationId,
+    }),
+    makeProject(unassignedProjectId, 'Unassigned C'),
+  ];
+
+  it('offers every workspace project when no organization is selected', () => {
+    const allOptions = [
+      { label: 'Project A', value: projectId },
+      { label: 'Project B', value: otherProjectId },
+      { label: 'Unassigned C', value: unassignedProjectId },
+    ];
+
+    expect(deriveProjectOptions(projects)).toEqual(allOptions);
+    expect(deriveProjectOptions(projects, null)).toEqual(allOptions);
+    expect(deriveProjectOptions(projects, [])).toEqual(allOptions);
+  });
+
+  it('offers only the selected organizations projects and drops unassigned projects', () => {
+    expect(deriveProjectOptions(projects, [organizationId])).toEqual([
+      { label: 'Project A', value: projectId },
+    ]);
+    expect(
+      deriveProjectOptions(projects, [organizationId, otherOrganizationId]),
+    ).toEqual([
+      { label: 'Project A', value: projectId },
+      { label: 'Project B', value: otherProjectId },
+    ]);
+  });
+});
+
+describe('deriveOrganizationOptionsFromProjects', () => {
+  const thirdProjectId = '11111111-1111-4111-8111-111111111113';
+
+  it('derives one option per unique organization', () => {
+    const projects: ProjectListResponse = [
+      makeProject(projectId, 'Project A', {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationId,
+      }),
+      makeProject(otherProjectId, 'Project B', {
+        classification: 'manual',
+        displayName: 'Other Group',
+        id: otherOrganizationId,
+      }),
+      makeProject(thirdProjectId, 'Project C', {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationId,
+      }),
+    ];
+
+    expect(deriveOrganizationOptionsFromProjects(projects)).toEqual([
+      { label: 'Orion Group', value: organizationId },
+      { label: 'Other Group', value: otherOrganizationId },
+    ]);
+  });
+
+  it('sorts options by label regardless of project order', () => {
+    const projects: ProjectListResponse = [
+      makeProject(projectId, 'Project A', {
+        classification: 'manual',
+        displayName: 'Zeta Group',
+        id: otherOrganizationId,
+      }),
+      makeProject(otherProjectId, 'Project B', {
+        classification: 'manual',
+        displayName: 'Alpha Group',
+        id: organizationId,
+      }),
+    ];
+
+    expect(deriveOrganizationOptionsFromProjects(projects)).toEqual([
+      { label: 'Alpha Group', value: organizationId },
+      { label: 'Zeta Group', value: otherOrganizationId },
+    ]);
+  });
+
+  it('skips projects without an organization', () => {
+    const projects: ProjectListResponse = [
+      makeProject(projectId, 'Unassigned A'),
+      { ...makeProject(otherProjectId, 'Unassigned B'), organization: undefined },
+      makeProject(thirdProjectId, 'Project C', {
+        classification: 'manual',
+        displayName: 'Orion Group',
+        id: organizationId,
+      }),
+    ];
+
+    expect(deriveOrganizationOptionsFromProjects(projects)).toEqual([
+      { label: 'Orion Group', value: organizationId },
+    ]);
+  });
+
+  it('returns an empty list without org-bearing projects', () => {
+    expect(deriveOrganizationOptionsFromProjects([])).toEqual([]);
+    expect(
+      deriveOrganizationOptionsFromProjects([
+        makeProject(projectId, 'Project A'),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('reconcileProjectSelection', () => {
+  const unassignedProjectId = '11111111-1111-4111-8111-111111111114';
+  const unmappedProjectId = '11111111-1111-4111-8111-111111111115';
+  const projectOrganizationById = new Map([
+    [projectId, organizationId],
+    [otherProjectId, otherOrganizationId],
+    [unassignedProjectId, null],
+  ]);
+
+  it('keeps a selection whose projects all belong to the selected organizations', () => {
+    expect(
+      reconcileProjectSelection(
+        [projectId, otherProjectId],
+        projectOrganizationById,
+        [organizationId, otherOrganizationId],
+      ),
+    ).toEqual([projectId, otherProjectId]);
+  });
+
+  it('drops projects from other organizations and resolves an emptied selection to null', () => {
+    expect(
+      reconcileProjectSelection(
+        [projectId, otherProjectId],
+        projectOrganizationById,
+        [organizationId],
+      ),
+    ).toEqual([projectId]);
+    expect(
+      reconcileProjectSelection([otherProjectId], projectOrganizationById, [
+        organizationId,
+      ]),
+    ).toBeNull();
+  });
+
+  it('drops projects without an organization when organizations are selected', () => {
+    expect(
+      reconcileProjectSelection(
+        [unassignedProjectId, projectId],
+        projectOrganizationById,
+        [organizationId],
+      ),
+    ).toEqual([projectId]);
+    expect(
+      reconcileProjectSelection(
+        [unassignedProjectId],
+        projectOrganizationById,
+        [organizationId],
+      ),
+    ).toBeNull();
+  });
+
+  it('drops projects that are missing from the mapping entirely', () => {
+    expect(
+      reconcileProjectSelection(
+        [unmappedProjectId, projectId],
+        projectOrganizationById,
+        [organizationId],
+      ),
+    ).toEqual([projectId]);
+    expect(
+      reconcileProjectSelection([unmappedProjectId], projectOrganizationById, [
+        organizationId,
+      ]),
+    ).toBeNull();
+  });
+
+  it('keeps the selection when organizations are unselected or no mapping exists', () => {
+    const selection = [otherProjectId];
+
+    expect(
+      reconcileProjectSelection(selection, projectOrganizationById, null),
+    ).toBe(selection);
+    expect(
+      reconcileProjectSelection(selection, undefined, [organizationId]),
+    ).toBe(selection);
+  });
+
+  it('passes a null selection through', () => {
+    expect(
+      reconcileProjectSelection(null, projectOrganizationById, [
+        organizationId,
+      ]),
+    ).toBeNull();
   });
 });
 

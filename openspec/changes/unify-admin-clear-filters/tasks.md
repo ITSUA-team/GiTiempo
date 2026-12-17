@@ -25,11 +25,11 @@
 
 - [x] 4.1 Add active detection and reset to useMembersTableState and useProjectsTableState using existing defaults. Extend their specs for each field, trimmed text, arrays, combined criteria, expansion pruning and no refetch.
 - [x] 4.2 Wire MembersTable and MembersView through the editor guard. Test desktop and mobile reset intents, pending edits, assignments and invitations in both suites.
-- [x] 4.3 Wire ProjectsTable and ProjectsView. Test both branches, permissions, unchanged project assignments and the retained Tracked option in both suites.
+- [x] 4.3 Wire ProjectsTable and ProjectsView. Test both branches, permissions, unchanged project assignments and the retained Tracked option. Verify reset returns to page one within the selected organization without a request.
 
 ## 5. Admin web Reports
 
-- [x] 5.1 Wire ReportsTable and ReportsView to reset only table criteria. Extend their specs for both viewports, search, project and member selections, aggregate filters, date-only and grouping-only cases, and no report requests.
+- [x] 5.1 Wire ReportsTable and ReportsView to reset only table criteria. Extend their specs for both viewports, search, project and member selections, aggregate filters, date-only and grouping-only cases, both organization and project multi-selects, and one query promotion for a changed scope. Verify local-only criteria do not request report rows.
 - [x] 5.2 Verify clean and dirty presets, reverting to a default baseline, no automatic writes, preserved grouping, collapse and date range, and separate New report behavior in ReportsView and useSavedReports suites.
 - [x] 5.3 Run #472 regressions for exact Hours options, legacy gt0 fallback, strict rejection on writes, full Below 50% label, weighted filtered totals, summary cards, expanded export descendants and CSV/PDF parity. Include existing shared saved-report contract tests.
 

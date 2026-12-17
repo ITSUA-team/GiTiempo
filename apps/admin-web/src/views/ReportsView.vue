@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import type { TimeReportExportFormat } from '@gitiempo/shared';
 import { StatCard, SurfaceCard } from '@gitiempo/web-shared';
 import { formatPaddedHoursMinutesDuration } from '@gitiempo/web-shared/time';
@@ -17,8 +17,12 @@ import { useSavedReports } from '@/composables/reports/useSavedReports';
 import {
   buildConfigFromState,
   describeSavedReportConfig,
+  reconcileIdentityFilters,
+  type ApplyConfigOptions,
+  type SavedReportFallback,
 } from '@/lib/saved-report-config';
 import { downloadReportExport } from '@/lib/report-download';
+import type { ReportTableFilters } from '@/validation/report-view-model';
 import {
   buildReportTree,
   createDefaultReportTableFilters,
@@ -43,19 +47,29 @@ const canAccessReports = computed(() =>
   Boolean(authStore.accessToken && scope.value.workspaceId && scope.value.userId) &&
   (scope.value.role === 'admin' || scope.value.role === 'pm'),
 );
+const isAdminScope = computed(() => scope.value.role === 'admin');
 
+// Must precede useReportsData: the selectedProjectIds getter is read during its setup.
+const tableFilters = ref(createDefaultReportTableFilters());
 const {
+  allProjectOptions,
   dateRange,
   exportReportPdf,
   grouping,
   hasRetainedRows,
+  initialLoaded,
   isInitialLoading,
   isDateRangeChangePending,
   isShowingPreviousRows,
   loadError,
   loading,
   memberOptions,
+  membersLoaded,
+  organizationOptions,
+  organizationsLoaded,
   projectOptions,
+  projectOrganizationById,
+  projectsLoaded,
   refresh,
   rows,
   summary,
@@ -68,9 +82,10 @@ const {
     });
   },
   scope,
+  selectedOrganizationIds: () => tableFilters.value.organizationIds,
+  selectedProjectIds: () => tableFilters.value.projectIds,
 });
 
-const tableFilters = ref(createDefaultReportTableFilters());
 const exporting = ref(false);
 
 const currentSavedReportConfig = computed(() =>
@@ -85,6 +100,107 @@ const savedReportSummary = computed(() =>
   describeSavedReportConfig(currentSavedReportConfig.value),
 );
 
+// A preset applied while identity option lists are still pending cannot run
+// their availability checks; this remembers that gap so the watch below can
+// reconcile the applied identities once the lists arrive.
+// `organizationsDeferred` marks an organization check owed on top of the
+// project wave that carries the organization mapping; `memberDeferred` marks
+// one owed on the member option list.
+const pendingIdentityCheck = shallowRef<{
+  memberDeferred: boolean;
+  organizationsDeferred: boolean;
+} | null>(null);
+
+// The organization availability each viewer can reconcile against: admins use
+// the loaded workspace-wide list; PMs reconcile against `organizationOptions`
+// — PM scopes never load the admin-only organization list, so those options
+// derive from the organizations their visible projects belong to instead.
+// null means the list is not known yet and the check is skipped — the server
+// scopes the user's report rows regardless.
+function resolveAvailableOrganizationIds(): readonly string[] | null {
+  if (isAdminScope.value) {
+    return organizationsLoaded.value
+      ? organizationOptions.value.map((option) => option.value)
+      : null;
+  }
+
+  if (!projectsLoaded.value) {
+    return null;
+  }
+
+  // The PM options derive from the loaded projects, so the list is
+  // authoritative even when empty: a PM with no visible projects can reach no
+  // organizations, so the check resolves instead of skipping.
+  return organizationOptions.value.map((option) => option.value);
+}
+
+// The member availability each viewer can reconcile against: `membersLoaded`
+// tracks the wave that actually carries the member options — the workspace
+// member list for admins, the visible projects for PMs. null means the list
+// is not known yet and the check is skipped — the server scopes the user's
+// report rows regardless.
+function resolveAvailableMemberIds(): readonly string[] | null {
+  return membersLoaded.value
+    ? memberOptions.value.map((option) => option.value)
+    : null;
+}
+
+function resolveApplyOptions(): ApplyConfigOptions {
+  return {
+    availableMemberIds: resolveAvailableMemberIds(),
+    availableOrganizationIds: resolveAvailableOrganizationIds(),
+    // Availability is the workspace-wide project list: a preset project from
+    // another organization is still visible here and is handled by the
+    // project↔organization consistency check below.
+    availableProjectIds: projectsLoaded.value
+      ? allProjectOptions.value.map((option) => option.value)
+      : null,
+    // An empty map before the projects load would drop every preset project,
+    // so undefined skips the cross-check instead.
+    projectOrganizationById:
+      projectOrganizationById.value.size > 0
+        ? projectOrganizationById.value
+        : undefined,
+  };
+}
+
+function buildFallbackMessages(
+  fallbacks: readonly SavedReportFallback[],
+  filters: Pick<ReportTableFilters, 'organizationIds' | 'projectIds'>,
+): string {
+  const messages: string[] = [];
+
+  if (fallbacks.includes('organization')) {
+    messages.push(
+      filters.organizationIds === null
+        ? 'This report referenced organizations you can no longer see. Showing all instead.'
+        : 'Some organizations in this report are no longer available and were removed from the filter.',
+    );
+  }
+
+  if (fallbacks.includes('project')) {
+    messages.push(
+      filters.projectIds === null
+        ? 'This report referenced projects you can no longer see. Showing all instead.'
+        : 'Some projects in this report are no longer available and were removed from the filter.',
+    );
+  }
+
+  if (fallbacks.includes('project-org-mismatch')) {
+    messages.push(
+      'Some projects in this report don\'t belong to the selected organizations and were removed from the filter.',
+    );
+  }
+
+  if (fallbacks.includes('member')) {
+    messages.push(
+      'This report referenced a member you can no longer see. Showing all instead.',
+    );
+  }
+
+  return messages.join(' ');
+}
+
 const savedReports = useSavedReports({
   currentConfig: currentSavedReportConfig,
   onApply({ fallbacks, state }) {
@@ -93,16 +209,68 @@ const savedReports = useSavedReports({
     tableFilters.value = state.filters;
 
     if (fallbacks.length > 0) {
-      errorToast(
-        `This report referenced a ${fallbacks.join(' and ')} you can no longer see. Showing all instead.`,
-      );
+      errorToast(buildFallbackMessages(fallbacks, state.filters));
     }
+
+    // Identity checks that could not run this visit — option lists still
+    // pending — are owed to the applied preset: the watch below re-runs them
+    // once the lists arrive. Presets without identity filters owe nothing.
+    const options = resolveApplyOptions();
+    const hasIdentityFilters =
+      state.filters.memberId !== null ||
+      state.filters.organizationIds !== null ||
+      state.filters.projectIds !== null;
+    pendingIdentityCheck.value =
+      hasIdentityFilters &&
+      (options.availableMemberIds === null ||
+        options.availableProjectIds === null ||
+        options.availableOrganizationIds === null ||
+        options.projectOrganizationById === undefined)
+        ? {
+            memberDeferred: options.availableMemberIds === null,
+            organizationsDeferred: options.availableOrganizationIds === null,
+          }
+        : null;
   },
-  resolveOptions: () => ({
-    availableMemberIds: memberOptions.value.map((option) => option.value),
-    availableProjectIds: projectOptions.value.map((option) => option.value),
-  }),
+  resolveOptions: resolveApplyOptions,
 });
+
+// Reconciliation for presets applied before identity option lists finished
+// loading: unavailable identities drop with a fallback toast once the lists
+// arrive. One-shot — a preset applied with every list already authoritative
+// owes nothing and skips this entirely.
+watch(
+  () => {
+    const owed = pendingIdentityCheck.value;
+    if (owed === null) return false;
+
+    const options = resolveApplyOptions();
+    return (
+      options.availableProjectIds !== null &&
+      (!owed.organizationsDeferred ||
+        options.availableOrganizationIds !== null) &&
+      (!owed.memberDeferred || options.availableMemberIds !== null)
+    );
+  },
+  (resolved) => {
+    if (!resolved) return;
+    pendingIdentityCheck.value = null;
+
+    const { fallbacks, memberId, organizationIds, projectIds } =
+      reconcileIdentityFilters(tableFilters.value, resolveApplyOptions());
+    if (fallbacks.length === 0) return;
+
+    tableFilters.value = {
+      ...tableFilters.value,
+      memberId,
+      organizationIds,
+      projectIds,
+    };
+    errorToast(
+      buildFallbackMessages(fallbacks, { organizationIds, projectIds }),
+    );
+  },
+);
 
 const presetVisit = ref(0);
 watch(
@@ -115,7 +283,9 @@ watch(
   () => {
     presetVisit.value += 1;
     savedReports.reset();
-    tableFilters.value.projectId = null;
+    pendingIdentityCheck.value = null;
+    tableFilters.value.organizationIds = null;
+    tableFilters.value.projectIds = null;
     tableFilters.value.memberId = null;
     if (canAccessReports.value) {
       void savedReports.refresh();
@@ -126,6 +296,7 @@ watch(
 onScopeDispose(savedReports.reset);
 
 function clearTableFilters(): void {
+  pendingIdentityCheck.value = null;
   tableFilters.value = createDefaultReportTableFilters();
 }
 
@@ -160,7 +331,9 @@ async function handleDeleteReport(id: string): Promise<void> {
   await savedReports.remove(id);
 }
 const tableRows = computed(() =>
-  filterReportRows(rows.value, tableFilters.value),
+  // The organization scope is also applied before the server responds, hiding
+  // stale rows from organizations that are no longer selected.
+  filterReportRows(rows.value, tableFilters.value, projectOrganizationById.value),
 );
 const reportDateRangeError = computed(() =>
   getReportDateRangeError(dateRange.value),
@@ -173,16 +346,40 @@ const exportDisabled = computed(
     loading.value ||
     isDateRangeChangePending.value ||
     isShowingPreviousRows.value ||
+    (loadError.value !== null && !hasRetainedRows.value) ||
     exporting.value ||
     reportDateRangeError.value !== null,
 );
 
-const selectedProjectLabel = computed(
-  () =>
-    projectOptions.value.find(
-      (option) => option.value === tableFilters.value.projectId,
-    )?.label ?? null,
-);
+const selectedProjectLabel = computed(() => {
+  const selectedIds = tableFilters.value.projectIds;
+
+  if (!selectedIds || selectedIds.length === 0) {
+    return null;
+  }
+
+  return projectOptions.value
+    .filter((option) => selectedIds.includes(option.value))
+    .map((option) => option.label)
+    .join(', ');
+});
+const selectedOrganizationLabel = computed(() => {
+  const selectedIds = tableFilters.value.organizationIds;
+
+  if (!selectedIds || selectedIds.length === 0) {
+    return null;
+  }
+
+  // PM organization options derive from visible projects (they never load the
+  // admin-only list), so only organizations outside the viewer's project
+  // scope are missing from the joined label.
+  return (
+    organizationOptions.value
+      .filter((option) => selectedIds.includes(option.value))
+      .map((option) => option.label)
+      .join(', ') || null
+  );
+});
 const selectedMemberLabel = computed(
   () =>
     memberOptions.value.find(
@@ -274,6 +471,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           grouping: grouping.value,
           memberLabel: selectedMemberLabel.value,
           now: new Date(),
+          organizationLabel: selectedOrganizationLabel.value,
           projectLabel: selectedProjectLabel.value,
           rows: displayRows,
           totals,
@@ -309,7 +507,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
       <ManagementPageSkeleton variant="reports" />
     </template>
 
-    <template v-else-if="loadError && !loading && !hasRetainedRows">
+    <template v-else-if="loadError && !loading && !hasRetainedRows && !initialLoaded">
       <RequestErrorCard
         title="Failed to load reports"
         :message="loadError"
@@ -319,7 +517,7 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
 
     <template v-else>
       <Message
-        v-if="loadError && hasRetainedRows"
+        v-if="loadError && (hasRetainedRows || initialLoaded)"
         severity="error"
         class="flex items-center justify-between"
       >
@@ -378,7 +576,9 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           v-model:grouping="grouping"
           :rows="tableRows"
           :loading="loading || isDateRangeChangePending"
+          :organization-options="organizationOptions"
           :project-options="projectOptions"
+          :project-organization-by-id="projectOrganizationById"
           :member-options="memberOptions"
           @clear-filters="clearTableFilters"
         >

@@ -7,12 +7,20 @@ import {
   storedSavedReportConfigSchema,
   updateSavedReportSchema,
 } from './saved-reports.js';
+import { MAX_FILTER_IDS } from './reports.js';
 
 const dateRange = {
   dateFrom: '2026-05-01T00:00:00.000Z',
   dateTo: '2026-06-01T00:00:00.000Z',
   kind: 'absolute' as const,
 };
+
+const buildScopedIds = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, index) =>
+      `018f08cc-7f7f-7f7f-8f8f-9f9f9f9f${String(index + 1).padStart(4, '0')}`,
+  );
 
 describe('savedReportDateRangeSchema', () => {
   it('accepts an absolute window', () => {
@@ -53,7 +61,8 @@ describe('savedReportConfigSchema', () => {
       },
       grouping: ['project'],
       memberId: null,
-      projectId: null,
+      projectIds: null,
+      organizationIds: null,
     });
     expect(() => savedReportConfigSchema.parse({})).toThrow();
   });
@@ -63,15 +72,25 @@ describe('savedReportConfigSchema', () => {
     expect(parsed.filters.hours).toBe(hours);
   });
 
-  it('preserves grouping order and strips unknown keys', () => {
+  it('preserves grouping order and rejects unknown keys', () => {
     const parsed = savedReportConfigSchema.parse({
+      dateRange,
+      grouping: ['user', 'task', 'project'],
+    });
+
+    expect(parsed.grouping).toEqual(['user', 'task', 'project']);
+
+    // Strict transport: an unrecognized key is a validation error, never a
+    // silent strip — otherwise a legacy writer's stale field would vanish and
+    // save as an unscoped/neutral preset instead of failing the write.
+    const unknownKey = savedReportConfigSchema.safeParse({
       dateRange,
       grouping: ['user', 'task', 'project'],
       retiredFilter: true,
     });
 
-    expect(parsed.grouping).toEqual(['user', 'task', 'project']);
-    expect(parsed).not.toHaveProperty('retiredFilter');
+    expect(unknownKey.success).toBe(false);
+    expect(unknownKey.error?.issues[0]?.code).toBe('unrecognized_keys');
   });
 
   it('rejects an invalid grouping and a retired filter value (strict transport)', () => {
@@ -119,8 +138,11 @@ describe('storedSavedReportConfigSchema', () => {
       },
     };
 
+    const { projectId, ...configWithoutProjectId } = config;
     expect(storedSavedReportConfigSchema.parse(config)).toEqual({
-      ...config,
+      ...configWithoutProjectId,
+      projectIds: [projectId],
+      organizationIds: null,
       filters: { ...config.filters, hours: 'any' },
     });
     expect(createSavedReportSchema.safeParse({ config, name: 'Legacy' }).success).toBe(false);
@@ -135,6 +157,52 @@ describe('storedSavedReportConfigSchema', () => {
       storedSavedReportConfigSchema.parse({ dateRange, grouping: ['client'] }),
     ).toThrow();
   });
+
+  it('migrates a legacy single projectId to projectIds array on read', () => {
+    const legacyId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001';
+    const parsed = storedSavedReportConfigSchema.parse({
+      dateRange,
+      projectId: legacyId,
+    });
+
+    expect(parsed.projectIds).toEqual([legacyId]);
+    expect(parsed).not.toHaveProperty('projectId');
+  });
+
+  it('keeps projectIds null when neither projectId nor projectIds is present', () => {
+    const parsed = storedSavedReportConfigSchema.parse({ dateRange });
+
+    expect(parsed.projectIds).toBeNull();
+  });
+
+  it('keeps organizationIds null by default', () => {
+    const parsed = storedSavedReportConfigSchema.parse({ dateRange });
+
+    expect(parsed.organizationIds).toBeNull();
+  });
+
+  it('accepts a stored organizationIds array without dropping it', () => {
+    const organizationId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003';
+    const parsed = storedSavedReportConfigSchema.parse({
+      dateRange,
+      organizationIds: [organizationId],
+    });
+
+    expect(parsed.organizationIds).toEqual([organizationId]);
+  });
+
+  it('prefers projectIds over legacy projectId when both are present', () => {
+    const legacyId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001';
+    const newId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002';
+    const parsed = storedSavedReportConfigSchema.parse({
+      dateRange,
+      projectIds: [newId],
+      projectId: legacyId,
+    });
+
+    expect(parsed.projectIds).toEqual([newId]);
+    expect(parsed).not.toHaveProperty('projectId');
+  });
 });
 
 describe('savedReportSchema', () => {
@@ -145,17 +213,67 @@ describe('savedReportSchema', () => {
     createdAt: '2026-07-01T10:00:00.000Z',
     updatedAt: '2026-07-01T10:00:00.000Z',
   };
+  // Shape of a stored config after the read migration (storedSavedReportConfig-
+  // Schema's transform output): every normalization-filled field is present.
+  const normalizedConfig = {
+    dateRange,
+    filters: {
+      activity: 'any',
+      billable: 'any',
+      billableShare: 'any',
+      global: '',
+      hours: 'gte8',
+    },
+    grouping: ['project'],
+    memberId: null,
+    projectIds: null,
+    organizationIds: null,
+  };
 
   it('accepts a preset with a valid config', () => {
-    const parsed = savedReportSchema.parse({ ...base, config: { dateRange } });
+    const parsed = savedReportSchema.parse({ ...base, config: normalizedConfig });
 
-    expect(parsed.config?.dateRange).toEqual(dateRange);
+    expect(parsed.config).toEqual(normalizedConfig);
   });
 
   it('accepts a preset whose stored config could not be loaded (null)', () => {
     const parsed = savedReportSchema.parse({ ...base, config: null });
 
     expect(parsed.config).toBeNull();
+  });
+
+  it('accepts scoped projectIds and organizationIds in the response config', () => {
+    const parsed = savedReportSchema.parse({
+      ...base,
+      config: {
+        ...normalizedConfig,
+        projectIds: ['018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002'],
+        organizationIds: ['018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003'],
+      },
+    });
+
+    expect(parsed.config?.projectIds).toEqual([
+      '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002',
+    ]);
+    expect(parsed.config?.organizationIds).toEqual([
+      '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003',
+    ]);
+  });
+
+  it('does not expose a legacy projectId in the response config', () => {
+    // Regression: the response schema mirrors the normalized stored output, so
+    // the OpenAPI contract — and response parsing — never re-advertises the
+    // legacy single-project key that the read migration consumes and drops.
+    const parsed = savedReportSchema.parse({
+      ...base,
+      config: {
+        ...normalizedConfig,
+        projectId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+      },
+    });
+
+    expect(parsed.config).not.toHaveProperty('projectId');
+    expect(parsed.config?.projectIds).toBeNull();
   });
 });
 
@@ -167,6 +285,113 @@ describe('saved report payloads', () => {
     expect(updateSavedReportSchema.parse({ config: { dateRange } })).toMatchObject({
       config: { dateRange },
     });
+  });
+
+  it('rejects a create or update config carrying a legacy projectId', () => {
+    // Regression: the transport config is strict, so a legacy single-project
+    // writer fails validation instead of silently saving an unscoped preset
+    // (projectId used to be stripped to a null projectIds). The read-side
+    // migration stays tolerant — the stored schema tests below cover it.
+    const legacyProjectId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001';
+    const create = createSavedReportSchema.safeParse({
+      config: { dateRange, projectId: legacyProjectId },
+      name: 'Legacy scope',
+    });
+    const update = updateSavedReportSchema.safeParse({
+      config: { dateRange, projectId: legacyProjectId },
+    });
+
+    expect(create.success).toBe(false);
+    expect(create.error?.issues[0]?.code).toBe('unrecognized_keys');
+    expect(create.error?.issues[0]?.message).toContain('projectId');
+    expect(update.success).toBe(false);
+    expect(update.error?.issues[0]?.code).toBe('unrecognized_keys');
+    expect(update.error?.issues[0]?.message).toContain('projectId');
+  });
+
+  it('accepts create and update configs scoped with projectIds', () => {
+    const projectIds = ['018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002'];
+
+    expect(
+      createSavedReportSchema.parse({
+        config: { dateRange, projectIds },
+        name: 'Scoped',
+      }),
+    ).toMatchObject({ config: { projectIds } });
+    expect(
+      updateSavedReportSchema.parse({ config: { dateRange, projectIds } }),
+    ).toMatchObject({ config: { projectIds, organizationIds: null } });
+  });
+
+  it('rejects a create or update config with more project IDs than the filter cap', () => {
+    // Regression: the transport .max(MAX_FILTER_IDS) cap must fail the write
+    // instead of silently saving an oversized filter payload.
+    expect(
+      createSavedReportSchema.safeParse({
+        config: { dateRange, projectIds: buildScopedIds(MAX_FILTER_IDS) },
+        name: 'Fully scoped',
+      }).success,
+    ).toBe(true);
+
+    const tooManyIds = buildScopedIds(MAX_FILTER_IDS + 1);
+    const create = createSavedReportSchema.safeParse({
+      config: { dateRange, projectIds: tooManyIds },
+      name: 'Too many projects',
+    });
+    const update = updateSavedReportSchema.safeParse({
+      config: { dateRange, projectIds: tooManyIds },
+    });
+
+    expect(create.success).toBe(false);
+    expect(update.success).toBe(false);
+    expect(
+      create.error?.issues.some(
+        (issue) => issue.code === 'too_big' && issue.path.includes('projectIds'),
+      ),
+    ).toBe(true);
+    expect(
+      update.error?.issues.some(
+        (issue) => issue.code === 'too_big' && issue.path.includes('projectIds'),
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects a create or update config with more organization IDs than the filter cap', () => {
+    // Regression: organizationIds carries the same transport cap and must fail
+    // the write instead of silently saving an oversized filter payload.
+    expect(
+      createSavedReportSchema.safeParse({
+        config: {
+          dateRange,
+          organizationIds: buildScopedIds(MAX_FILTER_IDS),
+        },
+        name: 'Fully scoped',
+      }).success,
+    ).toBe(true);
+
+    const tooManyIds = buildScopedIds(MAX_FILTER_IDS + 1);
+    const create = createSavedReportSchema.safeParse({
+      config: { dateRange, organizationIds: tooManyIds },
+      name: 'Too many organizations',
+    });
+    const update = updateSavedReportSchema.safeParse({
+      config: { dateRange, organizationIds: tooManyIds },
+    });
+
+    expect(create.success).toBe(false);
+    expect(update.success).toBe(false);
+    expect(
+      create.error?.issues.some(
+        (issue) =>
+          issue.code === 'too_big' && issue.path.includes('organizationIds'),
+      ),
+    ).toBe(true);
+    expect(
+      update.error?.issues.some(
+        (issue) =>
+          issue.code === 'too_big' && issue.path.includes('organizationIds'),
+      ),
+    ).toBe(true);
   });
 
   it('rejects empty names, missing date ranges, and empty updates', () => {

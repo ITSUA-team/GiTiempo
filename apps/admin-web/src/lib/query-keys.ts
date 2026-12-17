@@ -43,8 +43,11 @@ export function normalizeTimeReportQuery(query: Partial<TimeReportRequest> = {})
     dateTo: query.dateTo ?? null,
     groupBy: query.groupBy ?? null,
     limit: query.limit ?? null,
+    organizationIds: query.organizationIds?.length
+      ? [...query.organizationIds].sort()
+      : null,
     page: query.page ?? null,
-    projectId: query.projectId ?? null,
+    projectIds: query.projectIds?.length ? [...query.projectIds].sort() : null,
     search: query.search ?? null,
     sortBy: query.sortBy ?? null,
     sortOrder: query.sortOrder ?? null,
@@ -93,15 +96,25 @@ export const adminDashboardKeys = {
 export const reportsKeys = {
   all: (scope?: AdminServerStateScope) =>
     ['admin-web', normalizeScope(scope), 'reports'] as const,
-  visibility: (scope: AdminServerStateScope, allowedProjectIds: readonly string[] = []) =>
-    [...reportsKeys.all(scope), 'visibility', [...allowedProjectIds].sort()] as const,
+  visibility: (
+    scope: AdminServerStateScope,
+    allowedProjectIds: readonly string[] = [],
+    organizationIds: readonly string[] = [],
+  ) =>
+    [
+      ...reportsKeys.all(scope),
+      'visibility',
+      [...allowedProjectIds].sort(),
+      [...organizationIds].sort(),
+    ] as const,
   time: (
     scope: AdminServerStateScope,
     query?: Partial<TimeReportRequest>,
     allowedProjectIds: readonly string[] = [],
+    organizationIds: readonly string[] = [],
   ) =>
     [
-      ...reportsKeys.visibility(scope, allowedProjectIds),
+      ...reportsKeys.visibility(scope, allowedProjectIds, organizationIds),
       'time',
       normalizeTimeReportQuery(query),
     ] as const,
@@ -131,6 +144,13 @@ export const adminProjectsKeys = {
     [...adminProjectsKeys.all(scope), 'list'] as const,
   summary: (scope: AdminServerStateScope) =>
     [...adminProjectsKeys.all(scope), 'summary'] as const,
+};
+
+export const adminOrganizationsKeys = {
+  all: (scope?: AdminServerStateScope) =>
+    ['admin-web', normalizeScope(scope), 'organizations'] as const,
+  list: (scope: AdminServerStateScope) =>
+    [...adminOrganizationsKeys.all(scope), 'list'] as const,
 };
 
 export const adminMembersKeys = {
@@ -180,6 +200,12 @@ export const adminMutationInvalidationKeys = {
   },
   afterInvoiceMutation(scope: AdminServerStateScope): QueryKey[] {
     return [adminInvoicesKeys.all(scope)];
+  },
+  afterOrganizationMutation(scope: AdminServerStateScope): QueryKey[] {
+    return [
+      adminOrganizationsKeys.all(scope),
+      adminProjectsKeys.all(scope),
+    ];
   },
   afterProjectMutation(scope: AdminServerStateScope): QueryKey[] {
     return [

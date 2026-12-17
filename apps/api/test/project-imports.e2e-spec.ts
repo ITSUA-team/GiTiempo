@@ -15,9 +15,11 @@ import {
   projects,
   users,
   workspaceGitHubOrganizations,
+  workspaceOrganizations,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 const ORGANIZATION = 'gitiempo-import-test';
 const UNVERIFIABLE_OWNER = 'not-approved-org';
@@ -56,6 +58,7 @@ describe('Project imports (e2e)', () => {
   let adminToken: string;
   let workspaceId: string;
   let adminUser: AuthUser;
+  let organizationEntityId: string;
 
   function board(
     overrides: {
@@ -95,6 +98,7 @@ describe('Project imports (e2e)', () => {
       .select({
         defaultBillableForTasks: projects.defaultBillableForTasks,
         name: projects.name,
+        organizationId: projects.organizationId,
         visibility: projects.visibility,
       })
       .from(projects)
@@ -137,12 +141,22 @@ describe('Project imports (e2e)', () => {
     await db
       .delete(workspaceGitHubOrganizations)
       .where(eq(workspaceGitHubOrganizations.normalizedLogin, ORGANIZATION));
-    await db.insert(workspaceGitHubOrganizations).values({
+    // Drop any entity left by a previous fixture pass before re-seeding.
+    await db
+      .delete(workspaceOrganizations)
+      .where(
+        and(
+          eq(workspaceOrganizations.workspaceId, workspaceId),
+          sql`lower(${workspaceOrganizations.normalizedLogin}) = ${ORGANIZATION}`,
+        ),
+      );
+    const seeded = await seedAllowedGitHubOrganization(db, {
       workspaceId,
       organizationLogin: ORGANIZATION,
       normalizedLogin: ORGANIZATION,
       createdByUserId: admin.id,
     });
+    organizationEntityId = seeded.entity.id;
 
     adminToken = (await login(app)).accessToken;
   });
@@ -201,6 +215,7 @@ describe('Project imports (e2e)', () => {
     const stored = await readProject(response.body.results[0].projectId);
 
     expect(stored?.name).toBe(`${ORGANIZATION}/Krvn`);
+    expect(stored?.organizationId).toBe(organizationEntityId);
   });
 
   it('refuses a visibility the projects table cannot store', async () => {

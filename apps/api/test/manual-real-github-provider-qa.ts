@@ -17,9 +17,11 @@ import {
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
   workspaceMembers,
+  workspaceOrganizations,
   workspaces,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
+import { seedAllowedGitHubOrganization } from './helpers/allowed-github-organization';
 
 const organization = {
   appId: '5074370',
@@ -70,7 +72,7 @@ async function run(): Promise<void> {
     await database
       .insert(workspaceMembers)
       .values({ workspaceId, userId, role: 'member' });
-    await database.insert(workspaceGitHubOrganizations).values({
+    await seedAllowedGitHubOrganization(database, {
       workspaceId,
       organizationLogin: organization.login,
       normalizedLogin: organization.normalizedLogin,
@@ -154,6 +156,13 @@ async function run(): Promise<void> {
         .where(eq(timeEntries.workspaceId, workspaceId));
       await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
       await db.delete(projects).where(eq(projects.workspaceId, workspaceId));
+      // Entity rows restrict the workspace delete; release the policy link first.
+      await db
+        .delete(workspaceGitHubOrganizations)
+        .where(eq(workspaceGitHubOrganizations.workspaceId, workspaceId));
+      await db
+        .delete(workspaceOrganizations)
+        .where(eq(workspaceOrganizations.workspaceId, workspaceId));
       await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     }
     if (db && userId) {

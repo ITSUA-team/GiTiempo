@@ -214,6 +214,19 @@ describe('workspaceGitHubOrganizationResponseSchema', () => {
 
     expect(result.organizationLogin).toBe('Octo-Org');
   });
+
+  it('rejects organization logins outside the GitHub login charset', () => {
+    const result = workspaceGitHubOrganizationResponseSchema.safeParse({
+      id: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9010',
+      workspaceId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002',
+      organizationLogin: 'octo_org',
+      createdByUserId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9011',
+      createdAt: '2026-06-18T00:00:00.000Z',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(['organizationLogin']);
+  });
 });
 
 describe('workspaceGitHubOrganizationListResponseSchema', () => {
@@ -233,6 +246,41 @@ describe('addWorkspaceGitHubOrganizationSchema', () => {
     });
 
     expect(result.organizationLogin).toBe('octo-org');
+  });
+
+  it('accepts GitHub logins at the one and 39-character boundaries', () => {
+    const result = addWorkspaceGitHubOrganizationSchema.parse({
+      organizationLogin: ' o ',
+    });
+
+    const longest = 'o'.repeat(39);
+    const longestResult = addWorkspaceGitHubOrganizationSchema.parse({
+      organizationLogin: longest,
+    });
+
+    expect(result.organizationLogin).toBe('o');
+    expect(longestResult.organizationLogin).toBe(longest);
+  });
+
+  it('rejects logins outside the GitHub login charset or 39-character limit', () => {
+    const invalidLogins = [
+      'octo_org',
+      'octo.org',
+      'octo org',
+      '-octo-org',
+      'octo-org-',
+      '-',
+      'o'.repeat(40),
+    ];
+
+    for (const invalidLogin of invalidLogins) {
+      const result = addWorkspaceGitHubOrganizationSchema.safeParse({
+        organizationLogin: invalidLogin,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.path).toEqual(['organizationLogin']);
+    }
   });
 
   it('rejects empty organization logins', () => {
