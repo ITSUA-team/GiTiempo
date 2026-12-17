@@ -1,0 +1,12 @@
+# Applied by Cloudflare Workers Static Assets to every served asset response,
+# including the SPA fallback; this file itself is not served.
+#
+# Committed as the fail-closed union of the staging and production origins
+# (openspec/changes/add-spa-csp-headers/design.md D1-D3):
+# - app origins: gitiempo.itsua.dev / app.gitiempo.com ('self' resolves to them)
+# - API origins: gitiempo-api.itsua.dev / api.gitiempo.com
+# - Firebase auth domains (confirmed from the deployed app bundles):
+#   gitiempo.firebaseapp.com (staging) and gitiempo-main.firebaseapp.com (production)
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://gitiempo-api.itsua.dev https://api.gitiempo.com https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com https://*.googleapis.com https://apis.google.com; frame-src 'self' https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Frame-Options: DENY
