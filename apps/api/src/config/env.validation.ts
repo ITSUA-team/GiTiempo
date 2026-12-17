@@ -15,6 +15,16 @@ const optionalUrl = z.preprocess(
   (val) => (val === '' ? undefined : val),
   z.string().url().optional(),
 );
+const secretPlaceholderFragments = ['replace-with-', 'change-me'] as const;
+const productionPlaceholderGuardedEnvKeys = [
+  'DATABASE_URL',
+  'JWT_ACCESS_SECRET',
+  'JWT_REFRESH_SECRET',
+  'OAUTH_STATE_SECRET',
+  'GITHUB_APP_CLIENT_SECRET',
+  'GITHUB_SIGNIN_CLIENT_SECRET',
+  'ENCRYPTION_KEY',
+] as const;
 
 export const envSchema = z
   .object({
@@ -57,9 +67,11 @@ export const envSchema = z
       .transform((val) => val === 'true'),
 
     // --- Swagger ---
+    // Disabled by default so a template-only environment never exposes docs;
+    // environments opt in explicitly via SWAGGER_ENABLED=true.
     SWAGGER_ENABLED: z
       .string()
-      .default('true')
+      .default('false')
       .transform((val) => val === 'true'),
     SWAGGER_PATH: z.string().default('docs'),
 
@@ -74,6 +86,12 @@ export const envSchema = z
     JWT_REFRESH_SECRET: z
       .string()
       .min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+    // Dedicated signing secret for GitHub sign-in state tokens, required in
+    // every environment so state verification never falls back to another
+    // secret, which would defeat its separation from the JWT secrets.
+    OAUTH_STATE_SECRET: z
+      .string()
+      .min(32, 'OAUTH_STATE_SECRET must be at least 32 characters'),
     JWT_ACCESS_TTL: z.string().min(1).default('15m'),
     JWT_REFRESH_TTL: z.string().min(1).default('7d'),
     JWT_ISSUER: z.string().min(1).default('gitiempo-api'),
@@ -224,6 +242,33 @@ export const envSchema = z
             message: `${key} is required when NODE_ENV=production`,
           });
         }
+      }
+
+      // Values copied verbatim from `.env.example` templates must never reach
+      // production, so any guarded value containing a template placeholder
+      // fragment fails startup.
+      for (const key of productionPlaceholderGuardedEnvKeys) {
+        const value = env[key];
+        if (!value) continue;
+        const matched = secretPlaceholderFragments.some((fragment) =>
+          value.includes(fragment),
+        );
+        if (matched) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `${key} still carries its template placeholder value`,
+          });
+        }
+      }
+
+      if (env.FIREBASE_AUTH_EMULATOR_HOST) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['FIREBASE_AUTH_EMULATOR_HOST'],
+          message:
+            'FIREBASE_AUTH_EMULATOR_HOST must be unset when NODE_ENV=production',
+        });
       }
 
       if (

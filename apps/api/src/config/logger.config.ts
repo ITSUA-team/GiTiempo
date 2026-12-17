@@ -2,9 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  req as pinoReqSerializer,
+  res as pinoResSerializer,
+} from 'pino-std-serializers';
 import type { Env } from './env.validation';
 
 const REQUEST_ID_HEADER = 'x-request-id';
+const SENSITIVE_QUERY_PARAM_NAMES = new Set(['code', 'state', 'token']);
+const REDACTED_QUERY_VALUE = '[REDACTED]';
+
 export const SENSITIVE_LOG_REDACT_PATHS: string[] = [
   'req.headers.authorization',
   'req.headers.cookie',
@@ -16,11 +23,40 @@ export const SENSITIVE_LOG_REDACT_PATHS: string[] = [
   'res.body.refreshToken',
 ];
 
-function compactReqSerializer(req: IncomingMessage & { id?: string }) {
+// OAuth callback and invite-link URLs carry one-time credentials in their
+// query string, so logged URLs keep the parameter names but drop the values.
+export function sanitizeLoggedUrl(url: string | undefined): string | undefined {
+  if (!url) return url;
+  const queryStart = url.indexOf('?');
+  if (queryStart === -1) return url;
+  const pathname = url.slice(0, queryStart);
+  const sanitizedQuery = url
+    .slice(queryStart + 1)
+    .split('&')
+    .map((pair) => {
+      const valueStart = pair.indexOf('=');
+      if (valueStart === -1) return pair;
+      const name = pair.slice(0, valueStart);
+      return SENSITIVE_QUERY_PARAM_NAMES.has(name)
+        ? `${name}=${REDACTED_QUERY_VALUE}`
+        : pair;
+    })
+    .join('&');
+  return `${pathname}?${sanitizedQuery}`;
+}
+
+export function compactReqSerializer(req: IncomingMessage & { id?: string }) {
   return {
     method: req.method,
-    url: req.url,
+    url: sanitizeLoggedUrl(req.url),
     ...(req.id ? { id: req.id } : {}),
+  };
+}
+
+function extendedReqSerializer(req: IncomingMessage) {
+  return {
+    ...pinoReqSerializer(req),
+    url: sanitizeLoggedUrl(req.url),
   };
 }
 
@@ -51,14 +87,9 @@ export const LoggerModuleConfig = LoggerModule.forRootAsync({
         customProps: (req) => ({
           requestId: (req as { id?: string }).id,
         }),
-        ...(extended
-          ? {}
-          : {
-              serializers: {
-                req: compactReqSerializer,
-                res: compactResSerializer,
-              } as const,
-            }),
+        serializers: extended
+          ? { req: extendedReqSerializer, res: pinoResSerializer }
+          : { req: compactReqSerializer, res: compactResSerializer },
         ...(isDev
           ? {
               transport: {

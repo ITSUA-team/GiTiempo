@@ -8,6 +8,7 @@ function makeBaseEnv(
     DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/gitiempo',
     JWT_ACCESS_SECRET: 'a'.repeat(32),
     JWT_REFRESH_SECRET: 'b'.repeat(32),
+    OAUTH_STATE_SECRET: 'c'.repeat(32),
     FIREBASE_PROJECT_ID: 'project-id',
     FIREBASE_CLIENT_EMAIL: 'firebase@example.com',
     FIREBASE_PRIVATE_KEY:
@@ -26,6 +27,98 @@ function makeBaseEnv(
 }
 
 describe('validate', () => {
+  it('defaults SWAGGER_ENABLED to disabled', () => {
+    expect(validate(makeBaseEnv()).SWAGGER_ENABLED).toBe(false);
+  });
+
+  it('keeps SWAGGER_ENABLED opt-in when set explicitly', () => {
+    expect(
+      validate(makeBaseEnv({ SWAGGER_ENABLED: 'true' })).SWAGGER_ENABLED,
+    ).toBe(true);
+  });
+
+  it('requires OAUTH_STATE_SECRET in every environment', () => {
+    expect(() =>
+      validate(makeBaseEnv({ OAUTH_STATE_SECRET: undefined })),
+    ).toThrow(/OAUTH_STATE_SECRET/);
+  });
+
+  it('rejects an OAUTH_STATE_SECRET shorter than 32 characters', () => {
+    expect(() =>
+      validate(makeBaseEnv({ OAUTH_STATE_SECRET: 'c'.repeat(31) })),
+    ).toThrow(/OAUTH_STATE_SECRET/);
+  });
+
+  it('rejects production secrets left at their template placeholders', () => {
+    const placeholderValues: Record<string, string> = {
+      DATABASE_URL: 'postgresql://gitiempo:change-me@postgres:5432/gitiempo',
+      JWT_ACCESS_SECRET: 'replace-with-at-least-32-characters',
+      JWT_REFRESH_SECRET: 'replace-with-at-least-32-characters',
+      OAUTH_STATE_SECRET: 'replace-with-at-least-32-characters',
+      GITHUB_APP_CLIENT_SECRET: 'change-me',
+      GITHUB_SIGNIN_CLIENT_SECRET: 'change-me',
+      ENCRYPTION_KEY: 'change-me',
+    };
+    for (const [key, value] of Object.entries(placeholderValues)) {
+      expect(
+        () => validate(makeBaseEnv({ NODE_ENV: 'production', [key]: value })),
+        `${key} should be rejected in production`,
+      ).toThrow(new RegExp(key));
+    }
+  });
+
+  it('accepts placeholder-shaped secrets outside production', () => {
+    const validated = validate(
+      makeBaseEnv({
+        NODE_ENV: 'development',
+        JWT_ACCESS_SECRET: 'replace-with-at-least-32-characters',
+        DATABASE_URL: 'postgresql://gitiempo:change-me@postgres:5432/gitiempo',
+      }),
+    );
+    expect(validated.JWT_ACCESS_SECRET).toBe(
+      'replace-with-at-least-32-characters',
+    );
+  });
+
+  it('rejects FIREBASE_AUTH_EMULATOR_HOST in production', () => {
+    expect(() =>
+      validate(
+        makeBaseEnv({
+          NODE_ENV: 'production',
+          FIREBASE_AUTH_EMULATOR_HOST: 'localhost:9099',
+        }),
+      ),
+    ).toThrow(/FIREBASE_AUTH_EMULATOR_HOST/);
+  });
+
+  it('allows FIREBASE_AUTH_EMULATOR_HOST outside production', () => {
+    expect(
+      validate(
+        makeBaseEnv({
+          NODE_ENV: 'development',
+          FIREBASE_AUTH_EMULATOR_HOST: 'localhost:9099',
+        }),
+      ).FIREBASE_AUTH_EMULATOR_HOST,
+    ).toBe('localhost:9099');
+  });
+
+  it('accepts a safe production combination including the OAuth state secret', () => {
+    const validated = validate(
+      makeBaseEnv({
+        NODE_ENV: 'production',
+        GITHUB_APP_SLUG: 'gitiempo-app',
+        GITHUB_APP_PRIVATE_KEY:
+          '-----BEGIN PRIVATE KEY-----\\nkey\\n-----END PRIVATE KEY-----',
+        GITHUB_APP_WEBHOOK_SECRET: 'webhook-secret',
+        GITHUB_SIGNIN_CLIENT_ID: 'signin-client-id',
+        GITHUB_SIGNIN_CLIENT_SECRET: 'signin-client-secret',
+      }),
+    );
+    expect(validated.NODE_ENV).toBe('production');
+    expect(validated.SWAGGER_ENABLED).toBe(false);
+    expect(validated.OAUTH_STATE_SECRET).toBe('c'.repeat(32));
+  });
+
   it('requires SMTP_HOST in production even if console fallback is enabled', () => {
     expect(() =>
       validate(
