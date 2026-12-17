@@ -181,6 +181,8 @@ Seed users are optional runtime env values consumed only by the seed command. `S
 
 `SWAGGER_ENABLED` defaults to `false` for production safety; enable it only transiently when a development environment needs the Swagger UI.
 
+The email-verified registration flow adds its own delivery keys next to the invite email settings: `REGISTRATION_VERIFICATION_TOKEN_TTL` (default `24h`; any duration string such as `24h`, `3600s`, or bare seconds) sets how long the single-use completion link stays valid, `REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS` (default `60`) is the per-address resend cooldown enforced by the delivery worker with no client-visible difference, and `REGISTRATION_VERIFICATION_RETENTION_DAYS` (default `30`) sets how long processed and failed registration email jobs and consumed or expired verification records survive before the worker's retention purge removes them. These keys complement the existing `SMTP_*` and `EMAIL_FROM` keys: registration verification email is sent through the same transport and sender configuration. `REGISTRATION_EMAIL_CONSOLE_FALLBACK` (default `false`) logs the token-redacted completion link to console instead of SMTP and, like `INVITES_EMAIL_CONSOLE_FALLBACK`, never wins over `NODE_ENV=production`.
+
 Run seed locally after migrations with:
 
 ```bash
@@ -267,6 +269,10 @@ GitHub Actions stores deploy credentials and environment-specific values.
 | API runtime env | VPS secret store or Compose `.env` on server | Not committed to git |
 | `DATABASE_URL` and `POSTGRES_*` | VPS secret store or Compose `.env` on server | `POSTGRES_*` initializes the database container on first start; `DATABASE_URL` connects API/migrations to that database |
 | `SEED_ADMIN_*`, `SEED_MEMBER_*` | VPS runtime env | Optional DB seed users matched to existing Firebase Auth UIDs |
+| `REGISTRATION_VERIFICATION_TOKEN_TTL` | VPS runtime env | Duration string (default `24h`) bounding the validity of single-use registration completion links |
+| `REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS` | VPS runtime env | Per-address resend cooldown in seconds (default `60`), enforced by the registration email worker with no client-visible difference |
+| `REGISTRATION_VERIFICATION_RETENTION_DAYS` | VPS runtime env | Days processed/failed registration email jobs and consumed/expired verification records survive the worker retention purge (default `30`) |
+| `REGISTRATION_EMAIL_CONSOLE_FALLBACK` | VPS runtime env | Default `false`; non-production console fallback that logs the token-redacted registration completion link instead of SMTP; complements `SMTP_*`/`EMAIL_FROM` |
 
 Repository `.env.example` files document names and safe placeholders only. They must not contain real credentials. The VPS runtime example lives in `deploy/api/.env.example`; the shared staging GitHub Environment example lives in `deploy/github-environment.staging.example.env`.
 
