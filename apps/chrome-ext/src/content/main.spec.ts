@@ -404,6 +404,27 @@ describe("injected issue control", () => {
     );
   });
 
+  it("escapes hostile issue numbers in the injected heading markup", async () => {
+    const mounted = mountInjectedIssueControl(
+      document,
+      {
+        ...supportedContext(),
+        issueNumber: '184"><svg onload=alert(1)>' as unknown as number,
+      },
+      createRuntimeClient(),
+    )!;
+
+    await mounted.load();
+
+    const root = injectedRoot();
+    const repoHeading = root.querySelector<HTMLParagraphElement>(
+      'p[class="m-0 text-xs font-medium text-text-muted"]',
+    );
+
+    expect(repoHeading?.textContent).toBe('octo/repo · #184"><svg onload=alert(1)>');
+    expect(root.querySelector("svg")).toBeNull();
+  });
+
   it("renders inverse token snippet text on GitHub dark pages", async () => {
     document.documentElement.setAttribute("data-color-mode", "dark");
 
