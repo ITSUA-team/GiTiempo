@@ -13,6 +13,7 @@ import {
   getRegistrationValidationCode,
   REGISTRATION_ERROR_MESSAGES,
 } from '../../auth/registration-errors';
+import { sanitizeLoggedUrl } from '../../config/logger.config';
 import type { Env } from '../../config/env.validation';
 
 /**
@@ -69,7 +70,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         {
           err: exception,
           requestId,
-          path: request.url,
+          path: sanitizeLoggedUrl(request.url),
           method: request.method,
         },
         'Unhandled exception',
@@ -79,7 +80,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         {
           requestId,
           statusCode: payload.statusCode,
-          path: request.url,
+          path: sanitizeLoggedUrl(request.url),
           method: request.method,
         },
         payload.error,

@@ -132,6 +132,48 @@ describe('AllExceptionsFilter', () => {
     );
   });
 
+  it('redacts OAuth callback query params from error-level logs', () => {
+    const loggerError = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const response = createResponse();
+    const request = createRequest({
+      url: '/auth/github/callback?code=abc123&state=xyz789',
+    });
+    const host = createHost(request, response);
+    const filter = createFilter();
+
+    filter.catch(new Error('boom'), host as never);
+
+    expect(loggerError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/auth/github/callback?code=[REDACTED]&state=[REDACTED]',
+      }),
+      'Unhandled exception',
+    );
+  });
+
+  it('redacts OAuth callback query params from debug-level client-error logs', () => {
+    const loggerDebug = vi
+      .spyOn(Logger.prototype, 'debug')
+      .mockImplementation(() => undefined);
+    const response = createResponse();
+    const request = createRequest({
+      url: '/auth/github/callback?code=abc123&state=xyz789',
+    });
+    const host = createHost(request, response);
+    const filter = createFilter();
+
+    filter.catch(new BadRequestException('oauth failed'), host as never);
+
+    expect(loggerDebug).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/auth/github/callback?code=[REDACTED]&state=[REDACTED]',
+      }),
+      'Bad Request',
+    );
+  });
+
   it('keeps generic errors masked in production', () => {
     vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const response = createResponse();
