@@ -2,20 +2,22 @@ import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 import { UnauthorizedException, type INestApplication } from '@nestjs/common';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
-import { ADMIN_FAKE_TOKEN, bearer, login } from './helpers/auth';
+import { ADMIN_EMAIL, ADMIN_FAKE_TOKEN, bearer, login } from './helpers/auth';
 import {
   completeRegistration,
   registerEmailRequest,
   registerThroughVerification,
+  seedPendingVerification,
 } from './helpers/registration';
 import { DRIZZLE } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
 import {
   pendingEmailVerifications,
+  registrationEmailJobs,
   refreshTokens,
   invites,
   users,
@@ -89,6 +91,99 @@ function postAuth(app: INestApplication, path: string) {
 
 function googleToken(uid: string, email: string, name = 'Google User') {
   return `test:${uid}:${email}:${name}:provider=google.com`;
+}
+
+function medianOf(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[middle]!
+    : (sorted[middle - 1]! + sorted[middle]!) / 2;
+}
+
+/**
+ * Headers that vary per request (clock, cache, throttle bookkeeping) but
+ * cannot carry an account-state signal; everything else must match between
+ * step-1 responses for different address states.
+ */
+function stableHeadersOf(response: {
+  headers: Record<string, unknown>;
+}): string {
+  const ignored = new Set(['date', 'etag', 'x-request-id']);
+  const normalized: Record<string, string> = {};
+  for (const [name, value] of Object.entries(response.headers)) {
+    if (ignored.has(name) || name.startsWith('x-ratelimit')) continue;
+    normalized[name] = JSON.stringify(value);
+  }
+  return JSON.stringify(normalized);
+}
+
+/** Per-request diagnostics must not mask an otherwise identical error shape. */
+function stableErrorBody(
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(body).filter(([name]) => name !== 'requestId'),
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pendingVerificationRecords(db: DrizzleDB, email: string) {
+  return db
+    .select()
+    .from(pendingEmailVerifications)
+    .where(eq(pendingEmailVerifications.normalizedEmail, email.toLowerCase()));
+}
+
+/**
+ * Waits for the registration email job the worker (in-process polling loop)
+ * owns for the address. Skips never attempt delivery, so they settle into
+ * `processed` within one worker cycle; issuing outcomes can sit in retry
+ * backoff when SMTP is unconfigured, so their observable effect is polled
+ * on the pending verification record instead.
+ */
+async function waitForLatestRegistrationJob(
+  db: DrizzleDB,
+  email: string,
+  timeoutMs = 10_000,
+): Promise<{ status: 'processed' | 'failed' }> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const [latest] = await db
+      .select({ status: registrationEmailJobs.status })
+      .from(registrationEmailJobs)
+      .where(eq(registrationEmailJobs.normalizedEmail, email.toLowerCase()))
+      .orderBy(desc(registrationEmailJobs.createdAt))
+      .limit(1);
+    if (
+      latest &&
+      (latest.status === 'processed' || latest.status === 'failed')
+    ) {
+      return { status: latest.status };
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`registration job for ${email} did not settle`);
+    }
+    await sleep(50);
+  }
+}
+
+async function pollUntil(
+  ready: () => Promise<boolean>,
+  what: string,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await ready()) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`timed out waiting for ${what}`);
+    }
+    await sleep(50);
+  }
 }
 
 /** End-to-end coverage for `/auth/*` using the fake Firebase provider. */
@@ -1889,6 +1984,539 @@ describe('Auth (e2e)', () => {
           .delete(firebaseIdentityReservations)
           .where(eq(firebaseIdentityReservations.id, reservation!.id));
       }
+    });
+
+    it('returns byte-identical previews without consuming and completes with the owner token pair', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const firstPreview = await postVerificationPreview(app, token);
+      const repeatedPreview = await postVerificationPreview(app, token);
+
+      expect(firstPreview.status).toBe(200);
+      expect(repeatedPreview.status).toBe(200);
+      expect(firstPreview.body).toEqual({
+        email: payload.email,
+        expiresAt: expect.any(String),
+      });
+      expect(repeatedPreview.body).toEqual(firstPreview.body);
+
+      const res = await postComplete(app, token, payload);
+
+      expect(res.status).toBe(200);
+      const claims = tokens.verifyAccess(res.body.accessToken as string);
+      expect(claims).toMatchObject({
+        email: payload.email,
+        role: 'admin',
+      });
+
+      const me = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('Authorization', bearer(res.body.accessToken as string));
+      expect(me.status).toBe(200);
+    });
+
+    it('answers step-1 identically for new, registered, and already-pending addresses', async () => {
+      const pendingPayload = uniqueRegisterPayload();
+      await registerEmailRequest(app, db, pendingPayload);
+      const freshEmail = uniqueRegisterPayload().email;
+
+      const fresh = await postStep1(app, { email: freshEmail });
+      const registered = await postStep1(app, { email: ADMIN_EMAIL });
+      const pending = await postStep1(app, { email: pendingPayload.email });
+
+      for (const response of [fresh, registered, pending]) {
+        expect(response.status).toBe(202);
+        expect(response.body).toEqual({});
+      }
+      expect(stableHeadersOf(registered)).toBe(stableHeadersOf(fresh));
+      expect(stableHeadersOf(pending)).toBe(stableHeadersOf(fresh));
+
+      expect(
+        await db
+          .select({ id: users.id })
+          .from(users)
+          .where(sql`lower(btrim(${users.email})) = ${freshEmail}`),
+      ).toEqual([]);
+    });
+
+    it('fails unknown and fabricated tokens with the one generic verification error', async () => {
+      const fabricatedToken = `fabricated-${randomUUID()}`;
+
+      const preview = await postVerificationPreview(app, fabricatedToken);
+      const unknownPreview = await postVerificationPreview(
+        app,
+        `unknown-${randomUUID()}`,
+      );
+
+      expect(preview.status).toBe(400);
+      expect(preview.body.code).toBe('invalid_verification_token');
+      expect(stableErrorBody(preview.body)).toEqual(
+        stableErrorBody(unknownPreview.body),
+      );
+
+      const payload = uniqueRegisterPayload();
+      const completion = await postComplete(app, fabricatedToken, payload);
+      const unknownCompletion = await postComplete(
+        app,
+        `unknown-${randomUUID()}`,
+        payload,
+      );
+
+      expect(completion.status).toBe(400);
+      expect(completion.body.code).toBe('invalid_verification_token');
+      expect(stableErrorBody(completion.body)).toEqual(
+        stableErrorBody(unknownCompletion.body),
+      );
+    });
+
+    it('fails an expired token with the same generic error as an unknown token', async () => {
+      const payload = uniqueRegisterPayload();
+      const expiredToken = `expired-${randomUUID()}`;
+      await seedPendingVerification(db, payload.email, expiredToken, {
+        expiresAt: new Date(Date.now() - 60_000),
+      });
+
+      const expiredPreview = await postVerificationPreview(app, expiredToken);
+      const unknownPreview = await postVerificationPreview(
+        app,
+        `unknown-${randomUUID()}`,
+      );
+      expect(expiredPreview.status).toBe(400);
+      expect(stableErrorBody(expiredPreview.body)).toEqual(
+        stableErrorBody(unknownPreview.body),
+      );
+
+      const expiredCompletion = await postComplete(app, expiredToken, payload);
+      const unknownCompletion = await postComplete(
+        app,
+        `unknown-${randomUUID()}`,
+        payload,
+      );
+      expect(expiredCompletion.status).toBe(400);
+      expect(stableErrorBody(expiredCompletion.body)).toEqual(
+        stableErrorBody(unknownCompletion.body),
+      );
+    });
+
+    it('fails the second completion of a consumed token with the same generic error', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const first = await postComplete(app, token, payload);
+      expect(first.status).toBe(200);
+
+      const [record] = await pendingVerificationRecords(db, payload.email);
+      expect(record?.consumedAt).not.toBeNull();
+
+      const second = await postComplete(app, token, payload);
+      expect(second.status).toBe(400);
+      const unknownCompletion = await postComplete(
+        app,
+        `unknown-${randomUUID()}`,
+        payload,
+      );
+      expect(stableErrorBody(second.body)).toEqual(
+        stableErrorBody(unknownCompletion.body),
+      );
+
+      const preview = await postVerificationPreview(app, token);
+      expect(preview.status).toBe(400);
+    });
+
+    it('supersedes the prior token when a resend is processed and answers the resend uniformly', async () => {
+      const payload = uniqueRegisterPayload();
+      const originalToken = `supersede-${randomUUID()}`;
+      // Backdating last_issued_at both passes the worker's resend cooldown
+      // and proves supersession, not expiry: the token is still unexpired
+      // when the resend kills it.
+      await seedPendingVerification(db, payload.email, originalToken, {
+        lastIssuedAt: new Date(Date.now() - 90_000),
+      });
+
+      const resend = await postStep1(app, { email: payload.email });
+      expect(resend.status).toBe(202);
+      expect(resend.body).toEqual({});
+
+      await pollUntil(async () => {
+        const [record] = await pendingVerificationRecords(db, payload.email);
+        return !!record && record.tokenHash !== sha256Hex(originalToken);
+      }, 'the worker to supersede the prior verification token');
+
+      const records = await pendingVerificationRecords(db, payload.email);
+      expect(records).toHaveLength(1);
+      expect(records[0]!.tokenHash).not.toBe(sha256Hex(originalToken));
+      expect(records[0]!.consumedAt).toBeNull();
+
+      const deadPreview = await postVerificationPreview(app, originalToken);
+      const unknownPreview = await postVerificationPreview(
+        app,
+        `unknown-${randomUUID()}`,
+      );
+      expect(deadPreview.status).toBe(400);
+      expect(stableErrorBody(deadPreview.body)).toEqual(
+        stableErrorBody(unknownPreview.body),
+      );
+
+      const deadCompletion = await postComplete(app, originalToken, payload);
+      const unknownCompletion = await postComplete(
+        app,
+        `unknown-${randomUUID()}`,
+        payload,
+      );
+      expect(deadCompletion.status).toBe(400);
+      expect(stableErrorBody(deadCompletion.body)).toEqual(
+        stableErrorBody(unknownCompletion.body),
+      );
+    });
+
+    it('skips a resend inside the cooldown without changing the response or the claimable token', async () => {
+      const payload = uniqueRegisterPayload();
+      const token = `cooldown-${randomUUID()}`;
+      await seedPendingVerification(db, payload.email, token);
+
+      const resend = await postStep1(app, { email: payload.email });
+      expect(resend.status).toBe(202);
+      expect(resend.body).toEqual({});
+
+      expect(await waitForLatestRegistrationJob(db, payload.email)).toEqual({
+        status: 'processed',
+      });
+
+      const records = await pendingVerificationRecords(db, payload.email);
+      expect(records).toHaveLength(1);
+      expect(records[0]!.tokenHash).toBe(sha256Hex(token));
+
+      const preview = await postVerificationPreview(app, token);
+      expect(preview.status).toBe(200);
+      expect(preview.body).toMatchObject({ email: payload.email });
+    });
+
+    it('skips delivery for a registered address and leaves its consumed record untouched', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const first = await postComplete(app, token, payload);
+      expect(first.status).toBe(200);
+
+      const resend = await postStep1(app, { email: payload.email });
+      expect(resend.status).toBe(202);
+      expect(resend.body).toEqual({});
+
+      expect(await waitForLatestRegistrationJob(db, payload.email)).toEqual({
+        status: 'processed',
+      });
+
+      const records = await pendingVerificationRecords(db, payload.email);
+      expect(records).toHaveLength(1);
+      expect(records[0]!.tokenHash).toBe(sha256Hex(token));
+      expect(records[0]!.consumedAt).not.toBeNull();
+    });
+
+    it('answers the completion with email_registered_elsewhere when the address gained an account meanwhile', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const googleUid = `late-owner-${randomUUID()}`;
+      let socialUserId: string | undefined;
+      try {
+        const social = await login(
+          app,
+          googleToken(googleUid, payload.email, 'Late Workspace Owner'),
+        );
+        const socialClaims = tokens.verifyAccess(social.accessToken);
+        socialUserId = socialClaims.sub;
+
+        const completion = await postComplete(app, token, payload);
+
+        expect(completion.status).toBe(400);
+        expect(completion.body.code).toBe('email_registered_elsewhere');
+
+        const accountsForAddress = await db
+          .select()
+          .from(users)
+          .where(sql`lower(btrim(${users.email})) = ${payload.email}`);
+        expect(accountsForAddress).toHaveLength(1);
+        expect(accountsForAddress[0]!.firebaseUid).toBe(googleUid);
+
+        const socialMemberships = await db
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.userId, socialClaims.sub));
+        expect(socialMemberships).toHaveLength(1);
+
+        const [record] = await pendingVerificationRecords(db, payload.email);
+        expect(record?.consumedAt).toBeNull();
+      } finally {
+        if (socialUserId) {
+          const [socialMembership] = await db
+            .select()
+            .from(workspaceMembers)
+            .where(eq(workspaceMembers.userId, socialUserId))
+            .limit(1);
+          await db
+            .delete(refreshTokens)
+            .where(eq(refreshTokens.userId, socialUserId));
+          await db
+            .delete(workspaceMembers)
+            .where(eq(workspaceMembers.userId, socialUserId));
+          if (socialMembership) {
+            await db
+              .delete(workspaceSettings)
+              .where(
+                eq(workspaceSettings.workspaceId, socialMembership.workspaceId),
+              );
+            await db
+              .delete(workspaces)
+              .where(eq(workspaces.id, socialMembership.workspaceId));
+          }
+          await db.delete(users).where(eq(users.id, socialUserId));
+          await db
+            .delete(firebaseSubjectBindings)
+            .where(eq(firebaseSubjectBindings.userId, socialUserId));
+        }
+        await db
+          .delete(firebaseIdentityReservations)
+          .where(
+            eq(
+              firebaseIdentityReservations.normalizedEmail,
+              payload.email.toLowerCase(),
+            ),
+          );
+        await db
+          .delete(pendingEmailVerifications)
+          .where(
+            eq(
+              pendingEmailVerifications.normalizedEmail,
+              payload.email.toLowerCase(),
+            ),
+          );
+      }
+    });
+
+    it('lets two concurrent completions claim a token exactly once and fails the other with a stable error', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const [first, second] = await Promise.all([
+        postComplete(app, token, payload),
+        postComplete(app, token, payload),
+      ]);
+
+      const responses = [first, second];
+      expect(
+        responses.filter((response) => response.status === 200),
+      ).toHaveLength(1);
+      const [winning, losing] =
+        first.status === 200 ? [first, second] : [second, first];
+
+      expect([400, 503]).toContain(losing.status);
+      expect([
+        'email_registered_elsewhere',
+        'invalid_verification_token',
+        'registration_service_unavailable',
+      ]).toContain(losing.body.code);
+
+      const claims = tokens.verifyAccess(winning.body.accessToken as string);
+      expect(claims).toMatchObject({
+        email: payload.email,
+        role: 'admin',
+      });
+
+      expect(
+        await db
+          .select({ id: users.id })
+          .from(users)
+          .where(sql`lower(btrim(${users.email})) = ${payload.email}`),
+      ).toHaveLength(1);
+
+      const memberships = await db
+        .select({ id: workspaceMembers.id })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, claims.sub));
+      expect(memberships).toHaveLength(1);
+
+      const sameNamedWorkspaces = await db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.name, payload.workspaceName));
+      expect(sameNamedWorkspaces).toHaveLength(1);
+
+      const [record] = await pendingVerificationRecords(db, payload.email);
+      expect(record?.consumedAt).not.toBeNull();
+    });
+
+    it('keeps the claim rolled back and a same-token retry safe after a simulated Firebase timeout', async () => {
+      const payload = uniqueRegisterPayload();
+      const originalCreate = firebase.createEmailPasswordUser.bind(firebase);
+      let releaseFirebaseCreation!: () => void;
+      const firebaseCreationGate = new Promise<void>((resolve) => {
+        releaseFirebaseCreation = resolve;
+      });
+      const createSpy = vi
+        .spyOn(firebase, 'createEmailPasswordUser')
+        .mockImplementation(async (input) => {
+          await firebaseCreationGate;
+          return originalCreate(input);
+        });
+      const timeoutOwner = auth as unknown as {
+        registrationFirebaseCreationTimeoutMs: number;
+      };
+      const originalTimeout =
+        timeoutOwner.registrationFirebaseCreationTimeoutMs;
+      timeoutOwner.registrationFirebaseCreationTimeoutMs = 20;
+
+      try {
+        const { token } = await registerEmailRequest(app, db, payload);
+
+        const timedOut = await postComplete(app, token, payload);
+        expect(timedOut.status).toBe(503);
+        expect(timedOut.body.code).toBe('registration_service_unavailable');
+        expect(createSpy).toHaveBeenCalledTimes(1);
+
+        const preview = await postVerificationPreview(app, token);
+        expect(preview.status).toBe(200);
+        const [record] = await pendingVerificationRecords(db, payload.email);
+        expect(record?.consumedAt).toBeNull();
+
+        // While the creation outcome is indeterminate the address stays under
+        // its reservation hold, by design: a retry must keep failing with the
+        // stable unavailable error rather than silently duplicating the
+        // identity decision. The claim itself remains un-consumed.
+        const retry = await postComplete(app, token, payload);
+        expect(retry.status).toBe(503);
+        expect(retry.body.code).toBe('registration_service_unavailable');
+        expect(createSpy).toHaveBeenCalledTimes(1);
+
+        const retryRecords = await pendingVerificationRecords(
+          db,
+          payload.email,
+        );
+        expect(retryRecords[0]?.consumedAt).toBeNull();
+
+        expect(
+          await db
+            .select({ id: users.id })
+            .from(users)
+            .where(sql`lower(btrim(${users.email})) = ${payload.email}`),
+        ).toEqual([]);
+        expect(
+          await db
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.name, payload.workspaceName)),
+        ).toEqual([]);
+      } finally {
+        releaseFirebaseCreation();
+        timeoutOwner.registrationFirebaseCreationTimeoutMs = originalTimeout;
+        createSpy.mockRestore();
+        await db
+          .delete(firebaseIdentityReservations)
+          .where(
+            eq(
+              firebaseIdentityReservations.normalizedEmail,
+              payload.email.toLowerCase(),
+            ),
+          );
+        await db
+          .delete(pendingEmailVerifications)
+          .where(
+            eq(
+              pendingEmailVerifications.normalizedEmail,
+              payload.email.toLowerCase(),
+            ),
+          );
+      }
+    });
+
+    it('rejects refresh and protected calls after step-1 exactly like any unauthenticated caller', async () => {
+      const unknownRefresh = { refreshToken: `unissued-${randomUUID()}` };
+      const baselineRefresh = await postAuth(app, '/auth/refresh').send(
+        unknownRefresh,
+      );
+      const baselineBodylessRefresh = await postAuth(app, '/auth/refresh').send(
+        {},
+      );
+      const baselineMe = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('X-Forwarded-For', `10.42.0.${authTrackerCounter++}`);
+
+      const payload = uniqueRegisterPayload();
+      const step1 = await postStep1(app, { email: payload.email });
+      expect(step1.status).toBe(202);
+      expect(step1.body).toEqual({});
+
+      const afterRefresh = await postAuth(app, '/auth/refresh').send(
+        unknownRefresh,
+      );
+      const afterBodylessRefresh = await postAuth(app, '/auth/refresh').send(
+        {},
+      );
+      const afterMe = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('X-Forwarded-For', `10.42.0.${authTrackerCounter++}`);
+
+      expect(baselineRefresh.status).toBe(401);
+      expect(afterRefresh.status).toBe(401);
+      expect(stableErrorBody(afterRefresh.body)).toEqual(
+        stableErrorBody(baselineRefresh.body),
+      );
+
+      expect(afterBodylessRefresh.status).toBe(baselineBodylessRefresh.status);
+      expect(stableErrorBody(afterBodylessRefresh.body)).toEqual(
+        stableErrorBody(baselineBodylessRefresh.body),
+      );
+
+      expect(baselineMe.status).toBe(401);
+      expect(afterMe.status).toBe(401);
+      expect(stableErrorBody(afterMe.body)).toEqual(
+        stableErrorBody(baselineMe.body),
+      );
+    });
+
+    it('shows no trackable step-1 latency drift across address states within the suite sampling tolerance', async () => {
+      const pendingPayload = uniqueRegisterPayload();
+      await registerEmailRequest(app, db, pendingPayload);
+
+      // Hermetic bounds: the fake Firebase has no real latency and delivery
+      // is queued off the response, so request-path work is a single durable
+      // enqueue. Cross-state drift beyond noise would reveal an inline
+      // account-state lookup or transport; production distributions are
+      // verified against staging separately.
+      const samplesPerState = 6;
+      const latencies: Record<'new' | 'registered' | 'pending', number[]> = {
+        new: [],
+        registered: [],
+        pending: [],
+      };
+      const timedSample = async (
+        state: 'new' | 'registered' | 'pending',
+        email: string,
+      ): Promise<void> => {
+        const startedAt = performance.now();
+        const response = await postStep1(app, { email });
+        latencies[state].push(performance.now() - startedAt);
+        expect(response.status).toBe(202);
+        expect(response.body).toEqual({});
+      };
+
+      for (let i = 0; i < samplesPerState; i += 1) {
+        await timedSample('new', `latency-new-${randomUUID()}@example.test`);
+        await timedSample('registered', ADMIN_EMAIL);
+        await timedSample('pending', pendingPayload.email);
+      }
+
+      for (const sampleMs of Object.values(latencies).flat()) {
+        expect(sampleMs).toBeLessThan(1000);
+      }
+      const medians = Object.values(latencies).map((samples) =>
+        medianOf(samples),
+      );
+      const fastestMedian = Math.min(...medians);
+      const slowestMedian = Math.max(...medians);
+
+      expect(slowestMedian - fastestMedian).toBeLessThanOrEqual(100);
+      expect(slowestMedian).toBeLessThan(250);
     });
   });
 
