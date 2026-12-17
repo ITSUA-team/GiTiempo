@@ -64,10 +64,12 @@ type LeasedJobUpdate =
   | { status: 'failed'; processedAt: Date }
   | { status: 'pending'; availableAt: Date };
 
-type RegistrationEmailHandlingOutcome =
-  | 'issued'
-  | 'cooldown_skip'
-  | 'registered_skip';
+/**
+ * Cooldown gate marker for pending rows with no delivered issuance yet: the
+ * gate compares last_issued_at, so such a row stays claimable and a retry
+ * after a failed delivery re-issues instead of being suppressed as a resend.
+ */
+const NOT_YET_ISSUED_AT = new Date(0);
 
 export interface RegistrationEmailRetentionPurgeSummary {
   pendingEmailVerifications: number;
@@ -327,7 +329,7 @@ export class RegistrationEmailWorkerService
   private async handleJob(
     job: RegistrationEmailJobRow,
     now: Date,
-  ): Promise<RegistrationEmailHandlingOutcome> {
+  ): Promise<void> {
     const registeredUserId = await this.findLocalUserId(job.normalizedEmail);
     if (registeredUserId !== null) {
       // A duplicate registration attempt resolves silently in the HTTP path;
@@ -337,15 +339,17 @@ export class RegistrationEmailWorkerService
         event: 'registration_email.skipped_existing',
         emailReference: this.pseudonymizeEmail(job.normalizedEmail),
       });
-      return 'registered_skip';
+      return;
     }
-    return this.issueSupersedingVerification(job.normalizedEmail, now);
+    await this.issueSupersedingVerification(job.normalizedEmail, now);
   }
 
   private pseudonymizeEmail(email: string): string {
     const key = this.settings.duplicateEmailPseudonymKey || 'local';
+    // HMAC domain: separates this digest from other uses of the same key;
+    // renamed from the retired neutral-duplicate registration action.
     return createHmac('sha256', key)
-      .update('auth.register.neutral_duplicate:' + email)
+      .update('auth.register.duplicate:' + email)
       .digest('hex')
       .slice(0, 32);
   }
@@ -366,16 +370,19 @@ export class RegistrationEmailWorkerService
    * inside the cooldown window keeps its state (`RETURNING` stays empty) and
    * the send is skipped without any external effect; rows past the window are
    * superseded in place, killing the previous token and any consumption.
+   *
+   * `last_issued_at` is stamped only after a successful delivery: stamping
+   * it up front would let one transient delivery failure swallow every
+   * retry into a cooldown-suppressed no-op, losing the email permanently.
    */
   private async issueSupersedingVerification(
     normalizedEmail: string,
     now: Date,
-  ): Promise<RegistrationEmailHandlingOutcome> {
+  ): Promise<void> {
     const rawToken = randomBytes(VERIFICATION_TOKEN_BYTES).toString(
       'base64url',
     );
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-    const lastIssuedAt = now;
     const expiresAt = new Date(
       now.getTime() + this.settings.tokenTtlSeconds * 1_000,
     );
@@ -388,9 +395,9 @@ export class RegistrationEmailWorkerService
       .values({
         normalizedEmail,
         tokenHash,
-        lastIssuedAt,
+        lastIssuedAt: NOT_YET_ISSUED_AT,
         expiresAt,
-        updatedAt: lastIssuedAt,
+        updatedAt: now,
       })
       .onConflictDoUpdate({
         target: pendingEmailVerifications.normalizedEmail,
@@ -398,8 +405,7 @@ export class RegistrationEmailWorkerService
           tokenHash,
           expiresAt,
           consumedAt: null,
-          lastIssuedAt,
-          updatedAt: lastIssuedAt,
+          updatedAt: now,
         },
         setWhere: lte(pendingEmailVerifications.lastIssuedAt, cooldownCutoff),
       })
@@ -410,14 +416,36 @@ export class RegistrationEmailWorkerService
         event: 'registration_email.skipped_cooldown',
         normalizedEmail,
       });
-      return 'cooldown_skip';
+      return;
     }
+
     await this.deliverVerification(normalizedEmail, rawToken);
+    await this.stampDeliveredIssuance(superseded[0].id, tokenHash, now);
     this.logger.log({
       event: 'registration_email.delivered',
       normalizedEmail,
     });
-    return 'issued';
+  }
+
+  /**
+   * Closes the resend cooldown only for the token that was actually
+   * delivered; the tokenHash guard keeps a row superseded in between from
+   * being stamped by a now-stale issuance.
+   */
+  private async stampDeliveredIssuance(
+    pendingId: string,
+    tokenHash: string,
+    now: Date,
+  ): Promise<void> {
+    await this.db
+      .update(pendingEmailVerifications)
+      .set({ lastIssuedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(pendingEmailVerifications.id, pendingId),
+          eq(pendingEmailVerifications.tokenHash, tokenHash),
+        ),
+      );
   }
 
   private async deliverVerification(

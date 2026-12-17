@@ -34,6 +34,27 @@ describe('sanitizeLoggedUrl', () => {
     );
   });
 
+  it('redacts the verification token carried as a path segment', () => {
+    expect(sanitizeLoggedUrl('/auth/registration/verification/abc123')).toBe(
+      '/auth/registration/verification/[REDACTED]',
+    );
+    expect(
+      sanitizeLoggedUrl('/auth/registration/verification/abc123?page=2'),
+    ).toBe('/auth/registration/verification/[REDACTED]?page=2');
+  });
+
+  it('keeps the verification endpoint itself intact without a token segment', () => {
+    expect(sanitizeLoggedUrl('/auth/registration/verification')).toBe(
+      '/auth/registration/verification',
+    );
+  });
+
+  it('drops every segment after the verification prefix so probed URLs cannot leak tokens', () => {
+    expect(
+      sanitizeLoggedUrl('/auth/registration/verification/other/endpoint'),
+    ).toBe('/auth/registration/verification/[REDACTED]');
+  });
+
   it('passes through URLs without a query string and undefined URLs', () => {
     expect(sanitizeLoggedUrl('/commons/health')).toBe('/commons/health');
     expect(sanitizeLoggedUrl(undefined)).toBeUndefined();
@@ -53,5 +74,15 @@ describe('compactReqSerializer', () => {
       '/auth/github/callback?code=[REDACTED]&state=[REDACTED]',
     );
     expect(serialized.id).toBe('req-1');
+  });
+
+  it('logs verification preview URLs with a redacted token path segment', () => {
+    const serialized = compactReqSerializer({
+      method: 'GET',
+      url: '/auth/registration/verification/abc123',
+      id: 'req-2',
+    } as IncomingMessage & { id?: string });
+
+    expect(serialized.url).toBe('/auth/registration/verification/[REDACTED]');
   });
 });

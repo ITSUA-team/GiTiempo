@@ -1,10 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
-import type { SQL } from 'drizzle-orm';
+import { resolve } from 'node:path';
+import { eq, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Pool } from 'pg';
 import type { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env.validation';
 import type { DrizzleDB } from '../../db/db.types';
+import * as schema from '../../db/schema';
 import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
 import { registrationEmailJobs } from '../schemas/registration-email-jobs.schema';
 import type { RegistrationEmailDeliveryService } from './registration-email-delivery.service';
@@ -22,8 +35,28 @@ const TOKEN_TTL_MS =
   DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS.tokenTtlSeconds * 1_000;
 const DAY_MS = 86_400_000;
 
+// Test scripts run with cwd apps/api, where drizzle-kit keeps the SQL
+// migrations that seed the throwaway test database.
+const DRIZZLE_MIGRATIONS_FOLDER = resolve(process.cwd(), 'drizzle');
+
+/**
+ * Only isolated gitiempo_e2e* databases (the same allowlist as the e2e
+ * suite's database guard) may host the real-database crash-recovery test.
+ */
+const RECOVERY_DATABASE_NAME_PATTERN = /^gitiempo_e2e(?:_[a-z0-9]+)*$/;
+
+function workerRecoveryDatabaseUrl(): string | undefined {
+  const url = process.env.DATABASE_URL;
+  if (!url) return undefined;
+  try {
+    const databaseName = decodeURIComponent(new URL(url).pathname.slice(1));
+    return RECOVERY_DATABASE_NAME_PATTERN.test(databaseName) ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 interface HarnessOptions {
-  leaseRows?: RegistrationEmailJobRow[];
   leasedRows?: RegistrationEmailJobRow[];
   userRows?: Array<{ id: string }>;
   pendingUpsertRows?: Array<{ id: string }>;
@@ -70,7 +103,7 @@ function leasedRow(
 }
 
 function createWorkerHarness(options: HarnessOptions = {}) {
-  const preLeaseRows = options.leaseRows ?? options.leasedRows ?? [];
+  const claimRows = options.leasedRows ?? [];
   const captured = {
     resetUpdate: null as UpdateCapture | null,
     leaseSelectWhere: null as SQL | null,
@@ -84,7 +117,7 @@ function createWorkerHarness(options: HarnessOptions = {}) {
     purgeWheres: [] as Array<{ table: unknown; where: SQL }>,
   };
 
-  const leaseSelectLimit = vi.fn(async () => preLeaseRows);
+  const leaseSelectLimit = vi.fn(async () => claimRows);
   const leaseSelectFor = vi.fn((...args: unknown[]) => {
     captured.leaseSelectForArgs.push(args);
     return { limit: leaseSelectLimit };
@@ -246,15 +279,8 @@ describe('RegistrationEmailWorkerService', () => {
         attempts: 2,
         availableAt: new Date(BASE.getTime() - 1_000),
       });
-      const leased = {
-        ...crashed,
-        status: 'processing' as const,
-        attempts: 3,
-        availableAt: new Date(BASE.getTime() + LEASE_MS),
-      };
       harness = createWorkerHarness({
-        leaseRows: [crashed],
-        leasedRows: [leased],
+        leasedRows: [crashed],
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
 
@@ -288,15 +314,16 @@ describe('RegistrationEmailWorkerService', () => {
       );
       expect(harness.spies.leaseUpdateReturning).toHaveBeenCalledTimes(1);
 
-      const [mark] = harness.captured.jobUpdates;
+      const [stamp, mark] = harness.captured.jobUpdates;
+      expect(stamp.values).toEqual({ lastIssuedAt: BASE, updatedAt: BASE });
       expect(mark.values).toEqual({
         status: 'processed',
         processedAt: BASE,
       });
       const markRendered = pgDialect.sqlToQuery(mark.where);
-      expect(markRendered.params[0]).toBe(leased.id);
+      expect(markRendered.params[0]).toBe(crashed.id);
       expect(markRendered.params[1]).toBe('processing');
-      expect(Number(markRendered.params[2])).toBe(3);
+      expect(Number(markRendered.params[2])).toBe(2);
 
       expect(harness.spies.userLimit).toHaveBeenCalledTimes(1);
     });
@@ -431,7 +458,7 @@ describe('RegistrationEmailWorkerService', () => {
       expect(values).toEqual({
         normalizedEmail: 'user@example.com',
         tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
-        lastIssuedAt: BASE,
+        lastIssuedAt: new Date(0),
         updatedAt: BASE,
         expiresAt: new Date(BASE.getTime() + TOKEN_TTL_MS),
       });
@@ -442,7 +469,6 @@ describe('RegistrationEmailWorkerService', () => {
         tokenHash: values.tokenHash,
         expiresAt: new Date(BASE.getTime() + TOKEN_TTL_MS),
         consumedAt: null,
-        lastIssuedAt: BASE,
         updatedAt: BASE,
       });
       const gate = pgDialect.sqlToQuery(conflict.setWhere as SQL);
@@ -450,7 +476,12 @@ describe('RegistrationEmailWorkerService', () => {
         new Date(BASE.getTime() - 60_000).toISOString(),
       );
 
-      expect(harness.captured.jobUpdates.at(-1)?.values).toEqual({
+      const [stamp, mark] = harness.captured.jobUpdates;
+      expect(stamp.values).toEqual({ lastIssuedAt: BASE, updatedAt: BASE });
+      const stampRendered = pgDialect.sqlToQuery(stamp.where);
+      expect(stampRendered.params[0]).toBe('pending-1');
+      expect(stampRendered.params[1]).toBe(values.tokenHash);
+      expect(mark.values).toEqual({
         status: 'processed',
         processedAt: BASE,
       });
@@ -518,10 +549,12 @@ describe('RegistrationEmailWorkerService', () => {
       expect(harness.captured.pendingInsertValues[0]!.tokenHash).toBe(
         tokenHash,
       );
-      expect(harness.captured.jobUpdates.at(-1)?.values).toEqual({
-        status: 'processed',
-        processedAt: BASE,
-      });
+      expect(
+        harness.captured.jobUpdates.map((update) => update.values),
+      ).toEqual([
+        { lastIssuedAt: BASE, updatedAt: BASE },
+        { status: 'processed', processedAt: BASE },
+      ]);
       expect(loggedEventNames(harness)).toContain(
         'registration_email.delivered',
       );
@@ -565,6 +598,62 @@ describe('RegistrationEmailWorkerService', () => {
           },
           where: expect.anything(),
         },
+      ]);
+    });
+
+    it('delivers on the backoff retry after a failed send instead of losing it to the cooldown', async () => {
+      const failed = createWorkerHarness({
+        leasedRows: [leasedRow({ attempts: 1 })],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+        deliveryError: new Error('smtp down'),
+      });
+      await failed.worker.runOnce(BASE);
+
+      // The failed send leaves the cooldown gate open: the upsert seeds the
+      // not-yet-issued stamp on insert and the conflict set never touches
+      // last_issued_at, so no gate is closed by a failed delivery.
+      const values = failed.captured.pendingInsertValues[0];
+      expect(values.lastIssuedAt).toEqual(new Date(0));
+      expect(failed.captured.pendingConflictConfigs[0].set).not.toHaveProperty(
+        'lastIssuedAt',
+      );
+      expect(failed.captured.jobUpdates).toEqual([
+        {
+          values: {
+            status: 'pending',
+            availableAt: new Date(BASE.getTime() + 30_000),
+          },
+          where: expect.anything(),
+        },
+      ]);
+      expect(loggedEventNames(failed)).not.toContain(
+        'registration_email.delivered',
+      );
+
+      const retryAt = new Date(BASE.getTime() + 30_000);
+      const retry = createWorkerHarness({
+        leasedRows: [leasedRow({ attempts: 2, availableAt: retryAt })],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+      });
+      await retry.worker.runOnce(retryAt);
+
+      // The retry runs inside the resend cooldown window and must still pass
+      // the gate: the stored stamp is the epoch not-yet-issued marker.
+      const retryGate = pgDialect.sqlToQuery(
+        retry.captured.pendingConflictConfigs[0].setWhere as SQL,
+      );
+      expect(new Date(0).getTime()).toBeLessThanOrEqual(
+        paramMs(retryGate.params[0] as string),
+      );
+      expect(retry.captured.deliveries).toEqual([
+        {
+          email: 'user@example.com',
+          token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        },
+      ]);
+      expect(retry.captured.jobUpdates.map((update) => update.values)).toEqual([
+        { lastIssuedAt: retryAt, updatedAt: retryAt },
+        { status: 'processed', processedAt: retryAt },
       ]);
     });
 
@@ -710,6 +799,103 @@ describe('RegistrationEmailWorkerService', () => {
     });
   });
 });
+
+const describeWithRecoveryDatabase = workerRecoveryDatabaseUrl()
+  ? describe
+  : describe.skip;
+
+describeWithRecoveryDatabase(
+  'RegistrationEmailWorkerService crash recovery against a real database',
+  () => {
+    // The test runs against a throwaway database on the same server as the
+    // provided DATABASE_URL: it is migrated from scratch, so neither the dev
+    // database nor the shared e2e database is touched, then dropped.
+    const recoveryDatabaseName = `gitiempo_e2e_worker_recovery_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+    let adminPool: Pool;
+    let pool: Pool;
+    let db: DrizzleDB;
+
+    beforeAll(async () => {
+      const databaseUrl = workerRecoveryDatabaseUrl()!;
+      const adminUrl = new URL(databaseUrl);
+      adminUrl.pathname = '/postgres';
+      adminPool = new Pool({
+        connectionString: adminUrl.toString(),
+        connectionTimeoutMillis: 5_000,
+      });
+      await adminPool.query(`CREATE DATABASE "${recoveryDatabaseName}"`);
+
+      const recoveryUrl = new URL(databaseUrl);
+      recoveryUrl.pathname = `/${recoveryDatabaseName}`;
+      pool = new Pool({
+        connectionString: recoveryUrl.toString(),
+        connectionTimeoutMillis: 5_000,
+      });
+      db = drizzle(pool, { schema });
+      await migrate(db, { migrationsFolder: DRIZZLE_MIGRATIONS_FOLDER });
+    }, 120_000);
+
+    afterAll(async () => {
+      await pool.end();
+      await adminPool.query(
+        `DROP DATABASE "${recoveryDatabaseName}" WITH (FORCE)`,
+      );
+      await adminPool.end();
+    });
+
+    it('transitions a stale processing row to pending and delivers its verification email', async () => {
+      const runAt = new Date();
+      const email = `worker-recovery-${randomUUID()}@example.com`;
+      await db.insert(registrationEmailJobs).values({
+        normalizedEmail: email,
+        status: 'processing',
+        attempts: 1,
+        availableAt: new Date(runAt.getTime() - LEASE_MS),
+        createdAt: runAt,
+      });
+
+      const deliveries: Array<{ email: string; token: string }> = [];
+      const delivery = {
+        deliver: async (input: { email: string; token: string }) => {
+          deliveries.push(input);
+        },
+      } as unknown as RegistrationEmailDeliveryService;
+
+      const worker = new RegistrationEmailWorkerService(db, delivery, {
+        purgeIntervalMs: 0,
+      });
+      await worker.runOnce(runAt);
+
+      // The stale lease was reset inside the cycle (otherwise the row could
+      // not have been claimed) and completed with one attempt bumped onto it.
+      const [job] = await db
+        .select()
+        .from(registrationEmailJobs)
+        .where(eq(registrationEmailJobs.normalizedEmail, email));
+      expect(job.status).toBe('processed');
+      expect(job.attempts).toBe(2);
+      expect(job.processedAt).toEqual(runAt);
+
+      const [pending] = await db
+        .select()
+        .from(pendingEmailVerifications)
+        .where(eq(pendingEmailVerifications.normalizedEmail, email));
+      expect(pending.tokenHash).toBe(
+        createHash('sha256').update(deliveries[0]!.token).digest('hex'),
+      );
+      // The cooldown stamp closes only after the delivered send.
+      expect(pending.lastIssuedAt).toEqual(runAt);
+      expect(pending.expiresAt).toEqual(
+        new Date(runAt.getTime() + TOKEN_TTL_MS),
+      );
+      expect(pending.consumedAt).toBeNull();
+
+      expect(deliveries).toEqual([
+        { email, token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) },
+      ]);
+    });
+  },
+);
 
 describe('registrationWorkerSettingsFromEnv', () => {
   const makeConfig = (values: Record<string, string | number>) =>

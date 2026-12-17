@@ -10,7 +10,8 @@ import type { Env } from './env.validation';
 
 const REQUEST_ID_HEADER = 'x-request-id';
 const SENSITIVE_QUERY_PARAM_NAMES = new Set(['code', 'state', 'token']);
-const REDACTED_QUERY_VALUE = '[REDACTED]';
+const REDACTED_VALUE = '[REDACTED]';
+const EMAIL_VERIFICATION_PATH_PREFIX = '/auth/registration/verification/';
 
 export const SENSITIVE_LOG_REDACT_PATHS: string[] = [
   'req.headers.authorization',
@@ -24,12 +25,13 @@ export const SENSITIVE_LOG_REDACT_PATHS: string[] = [
 ];
 
 // OAuth callback and invite-link URLs carry one-time credentials in their
-// query string, so logged URLs keep the parameter names but drop the values.
+// query string, and the verification email link carries its token as a path
+// segment, so logged URLs keep their shape but drop the credential values.
 export function sanitizeLoggedUrl(url: string | undefined): string | undefined {
   if (!url) return url;
   const queryStart = url.indexOf('?');
-  if (queryStart === -1) return url;
-  const pathname = url.slice(0, queryStart);
+  if (queryStart === -1) return redactVerificationTokenSegment(url);
+  const pathname = redactVerificationTokenSegment(url.slice(0, queryStart));
   const sanitizedQuery = url
     .slice(queryStart + 1)
     .split('&')
@@ -38,11 +40,19 @@ export function sanitizeLoggedUrl(url: string | undefined): string | undefined {
       if (valueStart === -1) return pair;
       const name = pair.slice(0, valueStart);
       return SENSITIVE_QUERY_PARAM_NAMES.has(name)
-        ? `${name}=${REDACTED_QUERY_VALUE}`
+        ? `${name}=${REDACTED_VALUE}`
         : pair;
     })
     .join('&');
   return `${pathname}?${sanitizedQuery}`;
+}
+
+function redactVerificationTokenSegment(pathname: string): string {
+  if (!pathname.startsWith(EMAIL_VERIFICATION_PATH_PREFIX)) return pathname;
+  const token = pathname.slice(EMAIL_VERIFICATION_PATH_PREFIX.length);
+  return token
+    ? `${EMAIL_VERIFICATION_PATH_PREFIX}${REDACTED_VALUE}`
+    : pathname;
 }
 
 export function compactReqSerializer(req: IncomingMessage & { id?: string }) {
@@ -105,7 +115,7 @@ export const LoggerModuleConfig = LoggerModule.forRootAsync({
           : {}),
         redact: {
           paths: SENSITIVE_LOG_REDACT_PATHS,
-          censor: '[REDACTED]',
+          censor: REDACTED_VALUE,
         },
         autoLogging: {
           ignore: (req: { url?: string }) =>

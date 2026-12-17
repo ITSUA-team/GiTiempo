@@ -174,6 +174,27 @@ describe('AllExceptionsFilter', () => {
     );
   });
 
+  it('redacts the verification token path segment from error-level logs', () => {
+    const loggerError = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const response = createResponse();
+    const request = createRequest({
+      url: '/auth/registration/verification/abc123',
+    });
+    const host = createHost(request, response);
+    const filter = createFilter();
+
+    filter.catch(new Error('boom'), host as never);
+
+    expect(loggerError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/auth/registration/verification/[REDACTED]',
+      }),
+      'Unhandled exception',
+    );
+  });
+
   it('keeps generic errors masked in production', () => {
     vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const response = createResponse();
