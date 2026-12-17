@@ -133,7 +133,9 @@ export class IdentityReservationCoordinator {
         if (existing.purpose === 'registration') {
           throw createRegistrationUnavailable();
         }
-        throw new RegistrationIdentityTakenError();
+        // Not a taken email: a dangling hold must end as 503, never as the
+        // neutral duplicate answer that would fake a successful registration.
+        throw createRegistrationUnavailable();
       }
       return (
         await tx

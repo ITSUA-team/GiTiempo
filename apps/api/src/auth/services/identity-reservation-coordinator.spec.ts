@@ -171,7 +171,7 @@ describe('IdentityReservationCoordinator', () => {
       );
     });
 
-    it('signals a taken identity when another purpose already reserves the email', async () => {
+    it('refuses while another purpose already reserves the email', async () => {
       const tx = {
         execute: vi.fn().mockResolvedValue(undefined),
         select: createSelectMock([
@@ -189,7 +189,7 @@ describe('IdentityReservationCoordinator', () => {
           workspaceName: 'Acme',
           ownerAcknowledgement: true,
         }),
-      ).rejects.toBeInstanceOf(RegistrationIdentityTakenError);
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
 
     it.each([{ state: 'reserved' }, { state: 'confirmed' }])(
