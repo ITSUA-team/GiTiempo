@@ -63,7 +63,10 @@ function postRegister(app: INestApplication, payload: Record<string, unknown>) {
   return registerThroughVerification(app, dbForRecovery!, payload as never);
 }
 
-function postComplete(app: INestApplication, payload: Record<string, unknown>) {
+function postRegistrationStep1(
+  app: INestApplication,
+  payload: Record<string, unknown>,
+) {
   return registerEmailRequest(app, dbForRecovery!, payload as never);
 }
 
@@ -260,7 +263,7 @@ describe('Identity recovery (e2e)', () => {
           workspaceName: 'Retained Workspace',
         };
         try {
-          const { token } = await postComplete(app, payload);
+          const { token } = await postRegistrationStep1(app, payload);
           const registration = await completeRegistration(
             app,
             token,
@@ -294,7 +297,7 @@ describe('Identity recovery (e2e)', () => {
             operatorDecision: 'Attempt to release an uncertain creation',
           });
           expect(resolved.status).toBe(503);
-          const retryRequest = await postComplete(app, payload);
+          const retryRequest = await postRegistrationStep1(app, payload);
           expect(
             (
               await completeRegistration(
@@ -346,7 +349,7 @@ describe('Identity recovery (e2e)', () => {
       workspaceName: 'Retry Workspace',
     };
     try {
-      const { token } = await postComplete(app, payload);
+      const { token } = await postRegistrationStep1(app, payload);
       expect(
         (await completeRegistration(app, token, payload as never)).status,
       ).toBe(503);
