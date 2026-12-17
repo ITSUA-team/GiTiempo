@@ -57,7 +57,7 @@ function handleSubmit(event: FormSubmitEvent): void {
         Create workspace
       </h2>
       <p class="text-text-muted text-sm leading-6">
-        Confirm your email with the link verification and set the account details to create the first workspace owner account.
+        Confirm your email via the verification link and set the account details to create the first workspace owner account.
       </p>
     </div>
 
@@ -90,15 +90,20 @@ function handleSubmit(event: FormSubmitEvent): void {
           placeholder="Alexey Tsukanov"
           class="h-[42px] w-full"
           :invalid="$form.fullName?.invalid || !!fieldErrors.fullName"
+          :aria-describedby="getFieldMessage($form.fullName?.error?.message, fieldErrors.fullName)
+            ? 'register-complete-full-name-error'
+            : undefined"
           data-testid="register-complete-full-name"
           fluid
         />
         <Message
           v-if="getFieldMessage($form.fullName?.error?.message, fieldErrors.fullName)"
+          id="register-complete-full-name-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
           {{ getFieldMessage($form.fullName?.error?.message, fieldErrors.fullName) }}
         </Message>
@@ -118,15 +123,20 @@ function handleSubmit(event: FormSubmitEvent): void {
           placeholder="Workspace Alpha"
           class="h-[42px] w-full"
           :invalid="$form.workspaceName?.invalid || !!fieldErrors.workspaceName"
+          :aria-describedby="getFieldMessage($form.workspaceName?.error?.message, fieldErrors.workspaceName)
+            ? 'register-complete-workspace-name-error'
+            : undefined"
           data-testid="register-complete-workspace-name"
           fluid
         />
         <Message
           v-if="getFieldMessage($form.workspaceName?.error?.message, fieldErrors.workspaceName)"
+          id="register-complete-workspace-name-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
           {{ getFieldMessage($form.workspaceName?.error?.message, fieldErrors.workspaceName) }}
         </Message>
@@ -147,16 +157,29 @@ function handleSubmit(event: FormSubmitEvent): void {
           :feedback="false"
           :toggle-mask="false"
           :invalid="$form.password?.invalid || !!fieldErrors.password"
+          :input-props="{
+            'aria-describedby': getFieldMessage($form.password?.error?.message, fieldErrors.password)
+              ? 'register-complete-password-help register-complete-password-error'
+              : 'register-complete-password-help',
+          }"
           fluid
           input-class="h-[42px] w-full"
           :pt="{ pcInputText: { root: { 'data-testid': 'register-complete-password' } } }"
         />
+        <p
+          id="register-complete-password-help"
+          class="text-text-muted text-xs leading-5"
+        >
+          At least 8 characters.
+        </p>
         <Message
           v-if="getFieldMessage($form.password?.error?.message, fieldErrors.password)"
+          id="register-complete-password-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
           {{ getFieldMessage($form.password?.error?.message, fieldErrors.password) }}
         </Message>
@@ -177,16 +200,23 @@ function handleSubmit(event: FormSubmitEvent): void {
           :feedback="false"
           :toggle-mask="false"
           :invalid="$form.confirmPassword?.invalid || !!fieldErrors.confirmPassword"
+          :input-props="{
+            'aria-describedby': getFieldMessage($form.confirmPassword?.error?.message, fieldErrors.confirmPassword)
+              ? 'register-complete-confirm-password-error'
+              : undefined,
+          }"
           fluid
           input-class="h-[42px] w-full"
           :pt="{ pcInputText: { root: { 'data-testid': 'register-complete-confirm-password' } } }"
         />
         <Message
           v-if="getFieldMessage($form.confirmPassword?.error?.message, fieldErrors.confirmPassword)"
+          id="register-complete-confirm-password-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
           {{ getFieldMessage($form.confirmPassword?.error?.message, fieldErrors.confirmPassword) }}
         </Message>
@@ -204,10 +234,12 @@ function handleSubmit(event: FormSubmitEvent): void {
         />
         <Message
           v-if="getFieldMessage($form.ownerAcknowledgement?.error?.message, fieldErrors.ownerAcknowledgement)"
+          id="register-complete-owner-acknowledgement-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
           {{ getFieldMessage($form.ownerAcknowledgement?.error?.message, fieldErrors.ownerAcknowledgement) }}
         </Message>
@@ -217,6 +249,7 @@ function handleSubmit(event: FormSubmitEvent): void {
         v-if="inlineErrorMessage"
         class="border-destructive/20 bg-destructive/5 text-destructive rounded-sm border px-3 py-2 text-sm"
         data-testid="register-complete-inline-error"
+        role="alert"
       >
         {{ inlineErrorMessage }}
       </p>

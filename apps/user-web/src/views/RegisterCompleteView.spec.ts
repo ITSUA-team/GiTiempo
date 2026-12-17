@@ -237,9 +237,15 @@ describe("RegisterCompleteView", () => {
       "owner@example.com",
     );
     expect(wrapper.find('[data-testid="register-complete-email-display"] input').exists()).toBe(false);
+    expect(wrapper.text()).toContain(
+      "Confirm your email via the verification link and set the account details to create the first workspace owner account.",
+    );
     expect(wrapper.find('[data-testid="register-complete-full-name"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="register-complete-workspace-name"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="register-complete-password"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("At least 8 characters.");
+    expect(
+      wrapper.get('[data-testid="register-complete-password"]').attributes("aria-describedby"),
+    ).toBe("register-complete-password-help");
     expect(wrapper.find('[data-testid="register-complete-confirm-password"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="register-complete-owner-acknowledgement"]').exists()).toBe(true);
   });
@@ -298,6 +304,12 @@ describe("RegisterCompleteView", () => {
     expect(wrapper.text()).toContain(
       "Accept the workspace owner responsibility to continue.",
     );
+    expect(wrapper.get('[data-testid="register-complete-full-name"]').attributes("aria-describedby")).toBe(
+      "register-complete-full-name-error",
+    );
+    expect(
+      wrapper.get('[id="register-complete-full-name-error"]').attributes("role"),
+    ).toBe("alert");
     expect(completeRegistration).not.toHaveBeenCalled();
   });
 
@@ -504,6 +516,82 @@ describe("RegisterCompleteView", () => {
 
     expect(wrapper.get('[data-testid="register-complete-inline-error"]').text()).toContain(
       "Enter a valid workspace name.",
+    );
+  });
+
+  it("shows a retry state when the preview request hits rate limiting", async () => {
+    const getRegistrationVerification = vi.fn<AuthRuntime["getRegistrationVerification"]>(
+      async () => {
+        throw createApiError("rate_limited", "Too many attempts");
+      },
+    );
+    setAuthRuntimeForTesting(createRuntimeMock({ getRegistrationVerification }));
+    const { wrapper } = await mountRegisterCompleteView();
+
+    expect(wrapper.get('[data-testid="register-complete-retry-panel"]').text()).toContain(
+      "Too many attempts. Wait a moment, then try again.",
+    );
+    expect(wrapper.find('[data-testid="register-complete-invalid-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="register-complete-form"]').exists()).toBe(false);
+    expect(getRefreshToken()).toBeNull();
+    expect(toastAddSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: "Too many attempts. Wait a moment, then try again.",
+        severity: "error",
+        summary: "Could not load registration",
+      }),
+    );
+  });
+
+  it("shows a retry state instead of an invalid link when the preview request fails unexpectedly", async () => {
+    const getRegistrationVerification = vi.fn<AuthRuntime["getRegistrationVerification"]>(
+      async () => {
+        throw new Error("network down");
+      },
+    );
+    setAuthRuntimeForTesting(createRuntimeMock({ getRegistrationVerification }));
+    const { wrapper } = await mountRegisterCompleteView();
+
+    expect(wrapper.get('[data-testid="register-complete-retry-panel"]').text()).toContain(
+      "Something went wrong loading your registration.",
+    );
+    expect(wrapper.find('[data-testid="register-complete-invalid-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="register-complete-form"]').exists()).toBe(false);
+    expect(getRefreshToken()).toBeNull();
+    expect(toastAddSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: "Something went wrong loading your registration. Try again.",
+        severity: "error",
+      }),
+    );
+  });
+
+  it("reloads the preview and recovers when the user retries after a failed preview", async () => {
+    const getRegistrationVerification = vi.fn<
+      AuthRuntime["getRegistrationVerification"]
+    >()
+      .mockRejectedValueOnce(createApiError("registration_service_unavailable", "Down"))
+      .mockResolvedValue({
+        email: "owner@example.com",
+        expiresAt: "2026-01-02T00:00:00.000Z",
+      });
+    setAuthRuntimeForTesting(createRuntimeMock({ getRegistrationVerification }));
+    const { wrapper } = await mountRegisterCompleteView();
+
+    expect(wrapper.get('[data-testid="register-complete-retry-panel"]').text()).toContain(
+      "Something went wrong loading your registration.",
+    );
+    expect(
+      wrapper.find('[data-testid="register-complete-retry-back-to-register"]').exists(),
+    ).toBe(true);
+
+    await wrapper.get('[data-testid="register-complete-retry"]').trigger("click");
+    await flushPromises();
+
+    expect(getRegistrationVerification).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="register-complete-form"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "owner@example.com",
     );
   });
 });

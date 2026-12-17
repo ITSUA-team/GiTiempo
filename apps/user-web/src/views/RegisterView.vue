@@ -11,8 +11,10 @@ const {
   handleRegister,
   handleResend,
   inlineErrorMessage,
+  isResendCooldownActive,
   isResending,
   isSubmitting,
+  resetToForm,
 } = useRegisterForm();
 </script>
 
@@ -36,7 +38,9 @@ const {
               v-if="confirmedEmail"
               :email="confirmedEmail"
               :inline-error-message="inlineErrorMessage"
+              :is-resend-cooldown-active="isResendCooldownActive"
               :is-resending="isResending"
+              @edit-email="resetToForm"
               @resend="handleResend"
             />
 

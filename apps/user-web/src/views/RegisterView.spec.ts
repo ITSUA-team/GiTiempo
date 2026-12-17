@@ -1,4 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import PrimeVue from "primevue/config";
@@ -106,7 +107,7 @@ function createRequestRegistrationEmailMock(
   return vi.fn(implementation ?? (async () => undefined));
 }
 
-async function mountRegisterView(initialPath = "/register") {
+async function mountRegisterView(initialPath = "/register", attachTo: boolean = false) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const router = createAppRouter({
@@ -118,6 +119,7 @@ async function mountRegisterView(initialPath = "/register") {
   const RegisterView = (await import("./RegisterView.vue")).default;
 
   const wrapper = mount(RegisterView, {
+    attachTo: attachTo ? document.body : undefined,
     global: {
       plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions], ToastService],
     },
@@ -204,6 +206,10 @@ describe("RegisterView", () => {
 
     expect(wrapper.text()).toContain("Enter a valid work email address.");
     expect(requestRegistrationEmail).not.toHaveBeenCalled();
+    expect(
+      wrapper.get('[data-testid="register-email"]').attributes("aria-describedby"),
+    ).toBe("register-email-error");
+    expect(wrapper.get('[id="register-email-error"]').attributes("role")).toBe("alert");
   });
 
   it("prevents duplicate submissions while a verification request is in flight", async () => {
@@ -249,6 +255,95 @@ describe("RegisterView", () => {
     expect(getRefreshToken()).toBeNull();
     expect(useAuthStore(pinia).accessToken).toBeNull();
     expect(router.currentRoute.value.name).toBe(routeNames.register);
+  });
+
+  it("moves focus to the sent panel heading after the verification email is sent", async () => {
+    const { wrapper } = await mountRegisterView("/register", true);
+
+    await fillValidEmail(wrapper);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(document.activeElement?.textContent).toContain("Check your email");
+
+    wrapper.unmount();
+  });
+
+  it("starts a resend cooldown with guidance when a resend is rate-limited", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const requestRegistrationEmail = vi.fn<
+        AuthRuntime["requestRegistrationEmail"]
+      >()
+        .mockResolvedValueOnce(undefined)
+        .mockImplementation(async () => {
+          throw createApiError("rate_limited", "Too many attempts");
+        });
+      setAuthRuntimeForTesting(createRuntimeMock({ requestRegistrationEmail }));
+      const { wrapper } = await mountRegisterView();
+
+      await fillValidEmail(wrapper);
+      await wrapper.get("form").trigger("submit");
+      await flushPromises();
+
+      await wrapper.get('[data-testid="register-resend"]').trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="register-resend-cooldown"]').text()).toContain(
+        "Try again in a minute.",
+      );
+      expect(wrapper.get('[data-testid="register-resend"]').attributes("disabled")).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      await nextTick();
+
+      expect(
+        wrapper.get('[data-testid="register-resend"]').attributes("disabled"),
+      ).toBeUndefined();
+      expect(wrapper.find('[data-testid="register-resend-cooldown"]').exists()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns to the register form when the user chooses to edit the submitted email", async () => {
+    const requestRegistrationEmail = vi.fn<
+      AuthRuntime["requestRegistrationEmail"]
+    >()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementation(async () => {
+        throw createApiError("rate_limited", "Too many attempts");
+      });
+    setAuthRuntimeForTesting(createRuntimeMock({ requestRegistrationEmail }));
+    const { wrapper } = await mountRegisterView();
+
+    await fillValidEmail(wrapper);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    await wrapper.get('[data-testid="register-resend"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-inline-error"]').exists()).toBe(true);
+
+    await wrapper.get('[data-testid="register-edit-email"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-sent-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="register-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="register-inline-error"]').exists()).toBe(false);
+
+    requestRegistrationEmail.mockImplementation(async () => undefined);
+    await wrapper.get('[data-testid="register-email"]').setValue("fixed@example.com");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(requestRegistrationEmail).toHaveBeenLastCalledWith({
+      email: "fixed@example.com",
+    });
+    expect(wrapper.find('[data-testid="register-sent-panel"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="register-resend"]').attributes("disabled")).toBeUndefined();
+    expect(wrapper.find('[data-testid="register-resend-cooldown"]').exists()).toBe(false);
   });
 
   it("prevents duplicate resends while a resend is in flight", async () => {
@@ -350,6 +445,7 @@ describe("RegisterView", () => {
     expect(wrapper.get('[data-testid="register-inline-error"]').text()).toContain(
       "Too many registration attempts. Wait a moment, then try again.",
     );
+    expect(wrapper.get('[data-testid="register-inline-error"]').attributes("role")).toBe("alert");
     expect(wrapper.find('[data-testid="register-sent-panel"]').exists()).toBe(false);
     expect(router.currentRoute.value.name).toBe(routeNames.register);
   });

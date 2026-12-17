@@ -1,23 +1,32 @@
 import { reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useToast } from "primevue/usetoast";
-import { type RegistrationErrorCode } from "@gitiempo/shared";
 import { createAppToast, getErrorMessage } from "@gitiempo/web-shared";
 
 import { routeNames } from "@/router";
 import { getAuthRuntime } from "@/services/auth-runtime";
 import { useAuthStore } from "@/stores/auth";
 import { type RegisterCompleteFormValues } from "@/validation/register";
+import { getRegistrationErrorCode } from "./registration-error-code";
 
-export type RegisterCompletePanelState = "checking" | "invalid" | "ready";
+export type RegisterCompletePanelState =
+  | "checking"
+  | "invalid"
+  | "ready"
+  | "rateLimited"
+  | "serviceUnavailable";
 
 export type RegisterCompleteFieldErrors = Record<
   keyof RegisterCompleteFormValues,
   string | null
 >;
 
-const GENERIC_TOKEN_FAILURE_MESSAGE =
+export const GENERIC_TOKEN_FAILURE_MESSAGE =
   "This registration link is invalid or expired. Request a new one from the register page.";
+
+const PREVIEW_UNAVAILABLE_MESSAGE =
+  "Something went wrong loading your registration. Try again.";
+const PREVIEW_RATE_LIMITED_MESSAGE = "Too many attempts. Wait a moment, then try again.";
 const WORKSPACE_REGISTRATION_LOG_CONTEXT = {
   feature: "workspace-registration",
 } as const;
@@ -32,10 +41,33 @@ function createEmptyFieldErrors(): RegisterCompleteFieldErrors {
   };
 }
 
-function getRegistrationErrorCode(error: unknown): RegistrationErrorCode | null {
-  return error instanceof Error && "code" in error && typeof error.code === "string"
-    ? (error.code as RegistrationErrorCode)
-    : null;
+interface PreviewFailureFeedback {
+  message: string;
+  state: RegisterCompletePanelState;
+  summary: string;
+}
+
+function mapPreviewFailure(error: unknown): PreviewFailureFeedback {
+  switch (getRegistrationErrorCode(error)) {
+    case "invalid_verification_token":
+      return {
+        message: GENERIC_TOKEN_FAILURE_MESSAGE,
+        state: "invalid",
+        summary: "Registration link is not usable",
+      };
+    case "rate_limited":
+      return {
+        message: PREVIEW_RATE_LIMITED_MESSAGE,
+        state: "rateLimited",
+        summary: "Could not load registration",
+      };
+    default:
+      return {
+        message: PREVIEW_UNAVAILABLE_MESSAGE,
+        state: "serviceUnavailable",
+        summary: "Could not load registration",
+      };
+  }
 }
 
 interface CompletionErrorFeedback {
@@ -90,6 +122,7 @@ export function useRegisterComplete() {
   const appToast = createAppToast(toast);
 
   const previewState = ref<RegisterCompletePanelState>("checking");
+  const previewStateMessage = ref<string | null>(null);
   const verifiedEmail = ref<string | null>(null);
   const fieldErrors = reactive<RegisterCompleteFieldErrors>(
     createEmptyFieldErrors(),
@@ -100,6 +133,7 @@ export function useRegisterComplete() {
 
   async function loadVerificationPreview(token: string): Promise<void> {
     previewState.value = "checking";
+    previewStateMessage.value = null;
 
     try {
       const preview = await getAuthRuntime().getRegistrationVerification(token);
@@ -107,16 +141,19 @@ export function useRegisterComplete() {
       verifiedEmail.value = preview.email;
       previewState.value = "ready";
     } catch (error) {
+      const feedback = mapPreviewFailure(error);
+
       verifiedEmail.value = null;
-      previewState.value = "invalid";
+      previewState.value = feedback.state;
+      previewStateMessage.value = feedback.state === "invalid" ? null : feedback.message;
       appToast.showErrorToast({
-        detail: GENERIC_TOKEN_FAILURE_MESSAGE,
+        detail: feedback.message,
         error,
         logContext: {
           ...WORKSPACE_REGISTRATION_LOG_CONTEXT,
           action: "load-registration-verification",
         },
-        summary: "Registration link is not usable",
+        summary: feedback.summary,
       });
     }
   }
@@ -178,6 +215,7 @@ export function useRegisterComplete() {
     isSubmitting,
     loadVerificationPreview,
     previewState,
+    previewStateMessage,
     verifiedEmail,
   };
 }

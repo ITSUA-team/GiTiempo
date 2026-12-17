@@ -6,7 +6,10 @@ import { StandaloneSplitPage, SurfaceCard } from "@gitiempo/web-shared";
 
 import RegisterCompleteFormPanel from "@/components/auth/RegisterCompleteFormPanel.vue";
 import RegisterIntroPanel from "@/components/auth/RegisterIntroPanel.vue";
-import { useRegisterComplete } from "@/composables/auth/useRegisterComplete";
+import {
+  GENERIC_TOKEN_FAILURE_MESSAGE,
+  useRegisterComplete,
+} from "@/composables/auth/useRegisterComplete";
 import { routeNames } from "@/router";
 import { type RegisterCompleteFormValues } from "@/validation/register";
 
@@ -20,8 +23,15 @@ const {
   isSubmitting,
   loadVerificationPreview,
   previewState,
+  previewStateMessage,
   verifiedEmail,
 } = useRegisterComplete();
+
+const genericTokenFailureMessage = GENERIC_TOKEN_FAILURE_MESSAGE;
+
+const isRetryingPreview = computed(
+  () => previewState.value === "rateLimited" || previewState.value === "serviceUnavailable",
+);
 
 const token = computed(() =>
   typeof route.params.token === "string" ? route.params.token : "",
@@ -33,6 +43,10 @@ onMounted(() => {
 
 function onFormSubmit(values: RegisterCompleteFormValues): void {
   void handleComplete(values, token.value);
+}
+
+function retryPreview(): void {
+  void loadVerificationPreview(token.value);
 }
 
 function goToRegister(): void {
@@ -90,6 +104,46 @@ function goToRegister(): void {
           </SurfaceCard>
 
           <SurfaceCard
+            v-else-if="isRetryingPreview"
+            border
+            padding-class="p-6"
+            class="w-full max-w-[500px]"
+            data-testid="register-complete-retry-panel"
+          >
+            <div class="flex flex-col gap-4">
+              <div class="flex flex-col gap-1.5">
+                <h2 class="text-[28px] leading-[1.12] font-bold">
+                  Could not load registration
+                </h2>
+                <p
+                  class="text-text-muted text-sm leading-6"
+                  role="alert"
+                >
+                  {{ previewStateMessage }}
+                </p>
+              </div>
+
+              <Button
+                type="button"
+                label="Try again"
+                class="h-11"
+                data-testid="register-complete-retry"
+                @click="retryPreview"
+              />
+
+              <Button
+                type="button"
+                label="Back to register"
+                class="h-11"
+                severity="secondary"
+                variant="outlined"
+                data-testid="register-complete-retry-back-to-register"
+                @click="goToRegister"
+              />
+            </div>
+          </SurfaceCard>
+
+          <SurfaceCard
             v-else
             border
             padding-class="p-6"
@@ -102,8 +156,7 @@ function goToRegister(): void {
                   Registration link is not valid
                 </h2>
                 <p class="text-text-muted text-sm leading-6">
-                  This registration link is invalid or expired. Request a new
-                  one from the register page.
+                  {{ genericTokenFailureMessage }}
                 </p>
               </div>
 

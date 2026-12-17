@@ -69,15 +69,18 @@ function handleSubmit(event: FormSubmitEvent): void {
           placeholder="you@workspace.com"
           class="h-[42px] w-full"
           :invalid="$form.email?.invalid"
+          :aria-describedby="$form.email?.error?.message ? 'register-email-error' : undefined"
           data-testid="register-email"
           fluid
         />
         <Message
           v-if="$form.email?.error?.message"
+          id="register-email-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
           {{ $form.email?.error?.message }}
         </Message>
@@ -87,6 +90,7 @@ function handleSubmit(event: FormSubmitEvent): void {
         v-if="inlineErrorMessage"
         class="border-destructive/20 bg-destructive/5 text-destructive rounded-sm border px-3 py-2 text-sm"
         data-testid="register-inline-error"
+        role="alert"
       >
         {{ inlineErrorMessage }}
       </p>
