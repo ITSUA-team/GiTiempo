@@ -5725,33 +5725,10 @@
         "properties": {
           "email": {
             "type": "string"
-          },
-          "fullName": {
-            "type": "string",
-            "minLength": 1
-          },
-          "workspaceName": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 255
-          },
-          "password": {
-            "type": "string",
-            "minLength": 8
-          },
-          "ownerAcknowledgement": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
           }
         },
         "required": [
-          "email",
-          "fullName",
-          "workspaceName",
-          "password",
-          "ownerAcknowledgement"
+          "email"
         ],
         "additionalProperties": false
       },
