@@ -148,6 +148,12 @@ describe("registrationErrorCodeSchema", () => {
       registrationErrorCodeSchema.safeParse("workspace_name_unavailable").success,
     ).toBe(false);
   });
+
+  it("keeps duplicate_email defined for frontend mapping compatibility", () => {
+    expect(registrationErrorCodeSchema.parse("duplicate_email")).toBe(
+      "duplicate_email",
+    );
+  });
 });
 
 describe("githubSessionRequestSchema", () => {

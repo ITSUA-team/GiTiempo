@@ -2,9 +2,9 @@
 
 ## 1. Shared contracts (packages/shared)
 
-- [ ] 1.1 Restrict `updateUserSchema.avatarUrl` in `packages/shared/src/contracts/users.ts` to `https:` URLs (keep `max(2048)`, nullability, and the at-least-one-field refine) and verify with new cases in the shared contract unit tests: `https://` URL accepted, `http://`/`javascript:`/scheme-relative rejected, null and absent unchanged (`pnpm --filter @gitiempo/shared test`).
-- [ ] 1.2 Mark `duplicate_email` in `packages/shared/src/contracts/auth.ts` as deprecated-for-API-responses (keep it in `registrationErrorCodeSchema` so frontend mappings typecheck unchanged) and verify the schema still accepts the full identifier set (`pnpm --filter @gitiempo/shared test`).
-- [ ] 1.3 Build shared (`pnpm --filter @gitiempo/shared build`) and regenerate `packages/shared/openapi.json` via the build-based workflow, then verify both web apps still typecheck and their suites pass (`pnpm --filter admin-web typecheck && pnpm --filter admin-web test && pnpm --filter user-web typecheck && pnpm --filter user-web test`).
+- [x] 1.1 Restrict `updateUserSchema.avatarUrl` in `packages/shared/src/contracts/users.ts` to `https:` URLs (keep `max(2048)`, nullability, and the at-least-one-field refine) and verify with new cases in the shared contract unit tests: `https://` URL accepted, `http://`/`javascript:`/scheme-relative rejected, null and absent unchanged (`pnpm --filter @gitiempo/shared test`).
+- [x] 1.2 Mark `duplicate_email` in `packages/shared/src/contracts/auth.ts` as deprecated-for-API-responses (keep it in `registrationErrorCodeSchema` so frontend mappings typecheck unchanged) and verify the schema still accepts the full identifier set (`pnpm --filter @gitiempo/shared test`).
+- [x] 1.3 Build shared (`pnpm --filter @gitiempo/shared build`) and regenerate `packages/shared/openapi.json` via the build-based workflow, then verify both web apps still typecheck and their suites pass (`pnpm --filter admin-web typecheck && pnpm --filter admin-web test && pnpm --filter user-web typecheck && pnpm --filter user-web test`).
 
 ## 2. API — runtime validation and logging (#648)
 

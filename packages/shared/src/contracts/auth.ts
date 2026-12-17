@@ -77,6 +77,10 @@ export const registerRequestSchema = z
 
 /** Stable frontend-visible registration error identifiers. */
 export const registrationErrorCodeSchema = z.enum([
+  // Deprecated for API responses: no endpoint emits this identifier anymore —
+  // duplicate registrations are answered with a neutral success-like response.
+  // It stays defined only so existing frontend error mappings typecheck
+  // unchanged; removal happens in a dedicated cleanup change.
   "duplicate_email",
   "weak_password",
   "invalid_workspace_name",
