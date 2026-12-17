@@ -173,6 +173,30 @@ export const envSchema = z
       .default('false')
       .transform((val) => val === 'true'),
 
+    // --- Registration verification email delivery ---
+    // Duration string (e.g. 24h, 3600s, 86400) for the single-use completion
+    // token TTL; the worker parses it into seconds at bootstrap.
+    REGISTRATION_VERIFICATION_TOKEN_TTL: z.string().min(1).default('24h'),
+    // Per-address resend cooldown, enforced by the worker with no HTTP signal.
+    REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(60),
+    // Days processed/failed job rows and consumed/expired verification
+    // records survive the worker's retention purge.
+    REGISTRATION_VERIFICATION_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(30),
+    // Same semantics as INVITES_EMAIL_CONSOLE_FALLBACK: non-production only,
+    // and registration links are always token-redacted when logged.
+    REGISTRATION_EMAIL_CONSOLE_FALLBACK: z
+      .string()
+      .default('false')
+      .transform((val) => val === 'true'),
+
     // --- Firebase Admin ---
     // Required in non-test environments. In test mode the fake provider is used,
     // so missing values are allowed to keep CI runs hermetic.

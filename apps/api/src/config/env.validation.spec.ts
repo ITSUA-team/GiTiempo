@@ -235,4 +235,66 @@ describe('validate', () => {
       validate(makeBaseEnv({ AUTH_AGED_RESERVATION_THRESHOLD: '' })),
     ).toThrow(/AUTH_AGED_RESERVATION_THRESHOLD/);
   });
+
+  it('defaults the registration verification settings', () => {
+    const validated = validate(makeBaseEnv());
+    expect(validated.REGISTRATION_VERIFICATION_TOKEN_TTL).toBe('24h');
+    expect(validated.REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS).toBe(
+      60,
+    );
+    expect(validated.REGISTRATION_VERIFICATION_RETENTION_DAYS).toBe(30);
+    expect(validated.REGISTRATION_EMAIL_CONSOLE_FALLBACK).toBe(false);
+  });
+
+  it('accepts explicit registration verification settings', () => {
+    const validated = validate(
+      makeBaseEnv({
+        REGISTRATION_VERIFICATION_TOKEN_TTL: '12h',
+        REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: '120',
+        REGISTRATION_VERIFICATION_RETENTION_DAYS: '45',
+        REGISTRATION_EMAIL_CONSOLE_FALLBACK: 'true',
+      }),
+    );
+    expect(validated.REGISTRATION_VERIFICATION_TOKEN_TTL).toBe('12h');
+    expect(validated.REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS).toBe(
+      120,
+    );
+    expect(validated.REGISTRATION_VERIFICATION_RETENTION_DAYS).toBe(45);
+    expect(validated.REGISTRATION_EMAIL_CONSOLE_FALLBACK).toBe(true);
+  });
+
+  it('rejects an empty registration verification token TTL', () => {
+    expect(() =>
+      validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: '' })),
+    ).toThrow(/REGISTRATION_VERIFICATION_TOKEN_TTL/);
+  });
+
+  it('rejects a non-positive registration resend cooldown', () => {
+    expect(() =>
+      validate(
+        makeBaseEnv({ REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: '0' }),
+      ),
+    ).toThrow(/REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS/);
+  });
+
+  it('rejects non-numeric registration resend cooldowns and retention', () => {
+    expect(() =>
+      validate(
+        makeBaseEnv({
+          REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: 'soon',
+        }),
+      ),
+    ).toThrow(/REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS/);
+    expect(() =>
+      validate(
+        makeBaseEnv({ REGISTRATION_VERIFICATION_RETENTION_DAYS: 'soon' }),
+      ),
+    ).toThrow(/REGISTRATION_VERIFICATION_RETENTION_DAYS/);
+  });
+
+  it('rejects a non-positive registration retention', () => {
+    expect(() =>
+      validate(makeBaseEnv({ REGISTRATION_VERIFICATION_RETENTION_DAYS: '0' })),
+    ).toThrow(/REGISTRATION_VERIFICATION_RETENTION_DAYS/);
+  });
 });

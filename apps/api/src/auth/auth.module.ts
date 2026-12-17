@@ -3,6 +3,8 @@ import { GithubModule } from '../github/github.module';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.validation';
+import { DRIZZLE } from '../db/db.constants';
+import type { DrizzleDB } from '../db/db.types';
 import { MembersModule } from '../members/members.module';
 import { UsersModule } from '../users/users.module';
 import { AuthService } from './services/auth.service';
@@ -16,7 +18,11 @@ import { FakeFirebaseAdminService } from './services/firebase-admin.fake';
 import { FIREBASE_ADMIN } from './services/firebase-admin.interface';
 import { RefreshTokenRepository } from './repositories/refresh-token.repository';
 import { RegistrationEmailQueueService } from './services/registration-email-queue.service';
-import { RegistrationEmailWorkerService } from './services/registration-email-worker.service';
+import { RegistrationEmailDeliveryService } from './services/registration-email-delivery.service';
+import {
+  registrationWorkerSettingsFromEnv,
+  RegistrationEmailWorkerService,
+} from './services/registration-email-worker.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { GoogleIdTokenVerifier } from './services/google-id-token-verifier.service';
 
@@ -42,7 +48,21 @@ import { GoogleIdTokenVerifier } from './services/google-id-token-verifier.servi
     RefreshTokenRepository,
     GoogleIdTokenVerifier,
     RegistrationEmailQueueService,
-    RegistrationEmailWorkerService,
+    RegistrationEmailDeliveryService,
+    {
+      provide: RegistrationEmailWorkerService,
+      inject: [DRIZZLE, RegistrationEmailDeliveryService, ConfigService],
+      useFactory: (
+        db: DrizzleDB,
+        delivery: RegistrationEmailDeliveryService,
+        config: ConfigService<Env, true>,
+      ) =>
+        new RegistrationEmailWorkerService(
+          db,
+          delivery,
+          registrationWorkerSettingsFromEnv(config),
+        ),
+    },
     {
       provide: FIREBASE_ADMIN,
       inject: [ConfigService],

@@ -6,11 +6,15 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import type { Env } from '../../config/env.validation';
+import { DomainError } from '../../commons/errors/domain-error';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DrizzleDB } from '../../db/db.types';
 import { users } from '../../users/schemas/users.schema';
 import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
+import { RegistrationEmailDeliveryService } from './registration-email-delivery.service';
 import {
   registrationEmailJobs,
   registrationEmailJobRowSelection,
@@ -86,6 +90,11 @@ function messageOf(error: unknown): string {
  * Handler failures re-queue the row with bounded exponential backoff up to
  * `maxAttempts`, then mark it `failed`; failed rows surface only in
  * operational logs and never change client-visible behavior.
+ *
+ * Issued rows deliver the completion link through
+ * `RegistrationEmailDeliveryService`; delivery failures flow into the same
+ * retry/failure accounting. Log events carry only the normalized email —
+ * verification tokens and links never reach the logs.
  */
 @Injectable()
 export class RegistrationEmailWorkerService
@@ -100,6 +109,7 @@ export class RegistrationEmailWorkerService
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly delivery: RegistrationEmailDeliveryService,
     settings: Partial<RegistrationEmailWorkerSettings> = {},
   ) {
     this.settings = {
@@ -315,6 +325,10 @@ export class RegistrationEmailWorkerService
   ): Promise<RegistrationEmailHandlingOutcome> {
     const registeredUserId = await this.findLocalUserId(job.normalizedEmail);
     if (registeredUserId !== null) {
+      this.logger.log({
+        event: 'registration_email.skipped_existing',
+        normalizedEmail: job.normalizedEmail,
+      });
       return 'registered_skip';
     }
     return this.issueSupersedingVerification(job.normalizedEmail, now);
@@ -375,7 +389,35 @@ export class RegistrationEmailWorkerService
       })
       .returning({ id: pendingEmailVerifications.id });
 
-    return superseded.length > 0 ? 'issued' : 'cooldown_skip';
+    if (superseded.length === 0) {
+      this.logger.log({
+        event: 'registration_email.skipped_cooldown',
+        normalizedEmail,
+      });
+      return 'cooldown_skip';
+    }
+    await this.deliverVerification(normalizedEmail, rawToken);
+    this.logger.log({
+      event: 'registration_email.delivered',
+      normalizedEmail,
+    });
+    return 'issued';
+  }
+
+  private async deliverVerification(
+    normalizedEmail: string,
+    rawToken: string,
+  ): Promise<void> {
+    try {
+      await this.delivery.deliver({ email: normalizedEmail, token: rawToken });
+    } catch (error) {
+      this.logger.warn({
+        event: 'registration_email.delivery_failed',
+        normalizedEmail,
+        error: messageOf(error),
+      });
+      throw error;
+    }
   }
 
   private async recordFailure(
@@ -433,4 +475,41 @@ export class RegistrationEmailWorkerService
         ),
       );
   }
+}
+
+export function registrationWorkerSettingsFromEnv(
+  config: ConfigService<Env, true>,
+): Partial<RegistrationEmailWorkerSettings> {
+  return {
+    tokenTtlSeconds: parseDurationSeconds(
+      config.get('REGISTRATION_VERIFICATION_TOKEN_TTL', { infer: true }),
+    ),
+    resendCooldownSeconds: config.get(
+      'REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS',
+      { infer: true },
+    ),
+    retentionDays: config.get('REGISTRATION_VERIFICATION_RETENTION_DAYS', {
+      infer: true,
+    }),
+  };
+}
+
+function parseDurationSeconds(duration: string): number {
+  const match = /^(\d+)\s*([smhd]?)$/i.exec(duration.trim());
+  if (!match) {
+    throw DomainError.internal(
+      'invalid_duration_config',
+      `Invalid duration "${duration}" for REGISTRATION_VERIFICATION_TOKEN_TTL`,
+    );
+  }
+  const value = Number.parseInt(match[1]!, 10);
+  const unit = match[2]?.toLowerCase() ?? '';
+  const multipliers: Record<string, number> = {
+    '': 1,
+    s: 1,
+    m: 60,
+    h: 3_600,
+    d: 86_400,
+  };
+  return value * multipliers[unit]!;
 }

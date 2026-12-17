@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../../config/env.validation';
 import type { DrizzleDB } from '../../db/db.types';
 import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
 import { registrationEmailJobs } from '../schemas/registration-email-jobs.schema';
+import type { RegistrationEmailDeliveryService } from './registration-email-delivery.service';
 import {
   DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS,
   RegistrationEmailWorkerService,
+  registrationWorkerSettingsFromEnv,
   type RegistrationEmailJobRow,
 } from './registration-email-worker.service';
 
@@ -26,6 +30,7 @@ interface HarnessOptions {
   purgePendingRows?: Array<{ id: string }>;
   purgeJobRows?: Array<{ id: string }>;
   handlerError?: Error;
+  deliveryError?: Error;
   transactionError?: Error;
 }
 
@@ -74,6 +79,7 @@ function createWorkerHarness(options: HarnessOptions = {}) {
     userLookupWhere: null as SQL | null,
     pendingInsertValues: [] as Array<Record<string, unknown>>,
     pendingConflictConfigs: [] as Array<Record<string, unknown>>,
+    deliveries: [] as Array<{ email: unknown; token: unknown }>,
     jobUpdates: [] as UpdateCapture[],
     purgeWheres: [] as Array<{ table: unknown; where: SQL }>,
   };
@@ -176,10 +182,23 @@ function createWorkerHarness(options: HarnessOptions = {}) {
     transaction,
   } as unknown as DrizzleDB;
 
+  const delivery = {
+    deliver: vi.fn(async (input: { email: string; token: string }) => {
+      captured.deliveries.push(input);
+      if (options.deliveryError) throw options.deliveryError;
+    }),
+  } as unknown as RegistrationEmailDeliveryService;
+
+  const worker = new RegistrationEmailWorkerService(db, delivery);
+  const loggerLogSpy = vi.spyOn(worker['logger'], 'log');
+  const loggerWarnSpy = vi.spyOn(worker['logger'], 'warn');
+  const loggerErrorSpy = vi.spyOn(worker['logger'], 'error');
+
   return {
     captured,
     db,
-    worker: new RegistrationEmailWorkerService(db),
+    delivery,
+    worker,
     spies: {
       leaseSelect,
       leaseSelectFor,
@@ -193,8 +212,24 @@ function createWorkerHarness(options: HarnessOptions = {}) {
       purgePendingReturning,
       purgeJobsReturning,
       transaction,
+      loggerLog: loggerLogSpy,
+      loggerWarn: loggerWarnSpy,
+      loggerError: loggerErrorSpy,
     },
   };
+}
+
+function loggedEventNames(
+  harness: ReturnType<typeof createWorkerHarness>,
+): string[] {
+  const payloads = [
+    ...harness.spies.loggerLog.mock.calls,
+    ...harness.spies.loggerWarn.mock.calls,
+  ].flat();
+  return payloads.flatMap((payload) => {
+    const event = (payload as { event?: unknown } | undefined)?.event;
+    return typeof event === 'string' ? [event] : [];
+  });
 }
 
 describe('RegistrationEmailWorkerService', () => {
@@ -321,10 +356,14 @@ describe('RegistrationEmailWorkerService', () => {
         leasedRows: [leasedRow({ attempts: 3 })],
         handlerError: new Error('upsert failed'),
       });
-      const worker = new RegistrationEmailWorkerService(harness.db, {
-        backoffMaxMs: 45_000,
-        maxAttempts: 10,
-      });
+      const worker = new RegistrationEmailWorkerService(
+        harness.db,
+        harness.delivery,
+        {
+          backoffMaxMs: 45_000,
+          maxAttempts: 10,
+        },
+      );
 
       await worker.runOnce(BASE);
 
@@ -360,6 +399,10 @@ describe('RegistrationEmailWorkerService', () => {
       await harness.worker.runOnce(BASE);
 
       expect(harness.spies.pendingValues).not.toHaveBeenCalled();
+      expect(harness.captured.deliveries).toEqual([]);
+      expect(loggedEventNames(harness)).toContain(
+        'registration_email.skipped_existing',
+      );
       expect(harness.captured.jobUpdates).toEqual([
         {
           values: { status: 'processed', processedAt: BASE },
@@ -451,6 +494,112 @@ describe('RegistrationEmailWorkerService', () => {
     });
   });
 
+  describe('email delivery', () => {
+    it('delivers the completion link with the issued token and marks processed', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [leasedRow()],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+      });
+      await harness.worker.runOnce(BASE);
+
+      expect(harness.captured.deliveries).toEqual([
+        {
+          email: 'user@example.com',
+          token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        },
+      ]);
+      const rawToken = harness.captured.deliveries[0]!.token as string;
+      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+      expect(harness.captured.pendingInsertValues[0]!.tokenHash).toBe(
+        tokenHash,
+      );
+      expect(harness.captured.jobUpdates.at(-1)?.values).toEqual({
+        status: 'processed',
+        processedAt: BASE,
+      });
+      expect(loggedEventNames(harness)).toContain(
+        'registration_email.delivered',
+      );
+    });
+
+    it('records skipped_cooldown and sends nothing when the cooldown gate suppresses the send', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [leasedRow()],
+        pendingUpsertRows: [],
+      });
+
+      await harness.worker.runOnce(BASE);
+
+      expect(harness.captured.deliveries).toEqual([]);
+      const events = loggedEventNames(harness);
+      expect(events).toContain('registration_email.skipped_cooldown');
+      expect(events).not.toContain('registration_email.delivered');
+      expect(harness.captured.jobUpdates.at(-1)?.values).toEqual({
+        status: 'processed',
+        processedAt: BASE,
+      });
+    });
+
+    it('logs delivery_failed and re-queues the job when delivery throws', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [leasedRow()],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+        deliveryError: new Error('smtp down'),
+      });
+
+      await harness.worker.runOnce(BASE);
+
+      const events = loggedEventNames(harness);
+      expect(events).toContain('registration_email.delivery_failed');
+      expect(events).not.toContain('registration_email.delivered');
+      expect(harness.captured.jobUpdates).toEqual([
+        {
+          values: {
+            status: 'pending',
+            availableAt: new Date(BASE.getTime() + 30_000),
+          },
+          where: expect.anything(),
+        },
+      ]);
+    });
+
+    it('marks the job failed once delivery errors exhaust the attempts', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [leasedRow({ attempts: 6 })],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+        deliveryError: new Error('smtp down'),
+      });
+
+      await harness.worker.runOnce(BASE);
+
+      expect(harness.captured.jobUpdates.at(-1)?.values).toEqual({
+        status: 'failed',
+        processedAt: BASE,
+      });
+      const events = loggedEventNames(harness);
+      expect(events).toContain('registration_email.delivery_failed');
+      expect(events).toContain('registration_email.job_failed');
+    });
+
+    it('never logs raw tokens or unsanitized links', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [leasedRow()],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+      });
+      await harness.worker.runOnce(BASE);
+
+      const rawToken = harness.captured.deliveries[0]!.token as string;
+      expect(rawToken.length).toBeGreaterThan(10);
+      const logPayloads = JSON.stringify([
+        ...harness.spies.loggerLog.mock.calls,
+        ...harness.spies.loggerWarn.mock.calls,
+        ...harness.spies.loggerError.mock.calls,
+      ]);
+      expect(logPayloads).not.toContain(rawToken);
+      expect(logPayloads).not.toContain('/register/complete/');
+    });
+  });
+
   describe('retention purge', () => {
     it('purges terminal and consumed/expired rows past the retention cutoff', async () => {
       harness = createWorkerHarness({
@@ -484,9 +633,13 @@ describe('RegistrationEmailWorkerService', () => {
 
     it('runs from the worker loop only after the purge interval elapses', async () => {
       harness = createWorkerHarness();
-      const worker = new RegistrationEmailWorkerService(harness.db, {
-        purgeIntervalMs: 10_000,
-      });
+      const worker = new RegistrationEmailWorkerService(
+        harness.db,
+        harness.delivery,
+        {
+          purgeIntervalMs: 10_000,
+        },
+      );
 
       await worker.runOnce(BASE);
       expect(harness.spies.purgePendingReturning).not.toHaveBeenCalled();
@@ -497,9 +650,13 @@ describe('RegistrationEmailWorkerService', () => {
     });
 
     it('supports disabling the purge', async () => {
-      const worker = new RegistrationEmailWorkerService(harness.db, {
-        purgeIntervalMs: 0,
-      });
+      const worker = new RegistrationEmailWorkerService(
+        harness.db,
+        harness.delivery,
+        {
+          purgeIntervalMs: 0,
+        },
+      );
 
       await worker.runOnce(BASE);
       await worker.runOnce(new Date(BASE.getTime() + DAY_MS));
@@ -546,5 +703,48 @@ describe('RegistrationEmailWorkerService', () => {
         vi.useRealTimers();
       }
     });
+  });
+});
+
+describe('registrationWorkerSettingsFromEnv', () => {
+  const makeConfig = (values: Record<string, string | number>) =>
+    ({
+      get: (key: string) => values[key],
+    }) as unknown as ConfigService<Env, true>;
+
+  it('maps verified env values onto worker settings', () => {
+    expect(
+      registrationWorkerSettingsFromEnv(
+        makeConfig({
+          REGISTRATION_VERIFICATION_TOKEN_TTL: '12h',
+          REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: 90,
+          REGISTRATION_VERIFICATION_RETENTION_DAYS: 7,
+        }),
+      ),
+    ).toEqual({
+      tokenTtlSeconds: 43_200,
+      resendCooldownSeconds: 90,
+      retentionDays: 7,
+    });
+  });
+
+  it('parses bare-second and day durations for the token TTL', () => {
+    const bareSeconds = registrationWorkerSettingsFromEnv(
+      makeConfig({ REGISTRATION_VERIFICATION_TOKEN_TTL: '7200' }),
+    );
+    expect(bareSeconds.tokenTtlSeconds).toBe(7_200);
+
+    const days = registrationWorkerSettingsFromEnv(
+      makeConfig({ REGISTRATION_VERIFICATION_TOKEN_TTL: '30d' }),
+    );
+    expect(days.tokenTtlSeconds).toBe(2_592_000);
+  });
+
+  it('rejects an invalid token TTL duration', () => {
+    expect(() =>
+      registrationWorkerSettingsFromEnv(
+        makeConfig({ REGISTRATION_VERIFICATION_TOKEN_TTL: 'soon' }),
+      ),
+    ).toThrow(/REGISTRATION_VERIFICATION_TOKEN_TTL/);
   });
 });
