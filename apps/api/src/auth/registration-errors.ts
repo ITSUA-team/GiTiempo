@@ -1,5 +1,4 @@
 type RegistrationErrorCode =
-  | 'duplicate_email'
   | 'invalid_workspace_name'
   | 'rate_limited'
   | 'registration_service_unavailable'
@@ -9,7 +8,6 @@ export const REGISTRATION_ERROR_MESSAGES: Record<
   RegistrationErrorCode,
   string
 > = {
-  duplicate_email: 'An account already exists for that email.',
   invalid_workspace_name: 'Enter a valid workspace name.',
   rate_limited: 'Too many registration attempts. Please try again later.',
   registration_service_unavailable:

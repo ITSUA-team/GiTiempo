@@ -3,7 +3,6 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiBearerAuth,
-  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -57,9 +56,6 @@ export class AuthController {
   @ApiCreatedResponse({ type: TokenPairResponseDto })
   @ApiBadRequestResponse({
     description: 'Invalid registration input or weak password',
-  })
-  @ApiConflictResponse({
-    description: 'Duplicate email',
   })
   @ApiTooManyRequestsResponse({ description: 'Too many registration attempts' })
   @ApiServiceUnavailableResponse({

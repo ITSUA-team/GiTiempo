@@ -1157,21 +1157,60 @@ describe('Auth (e2e)', () => {
       expect(refreshedClaims.role).toBe('admin');
     });
 
-    it('maps duplicate email failures to the shared registration code', async () => {
+    it('answers duplicate email registrations with a neutral token pair', async () => {
       const res = await postRegister(app, {
         ...uniqueRegisterPayload(),
         email: 'admin@example.com',
       });
 
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe('duplicate_email');
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({
+        accessToken: expect.any(String),
+        refreshToken: expect.any(String),
+        accessTokenExpiresIn: expect.any(Number),
+      });
+      expect(res.body.code).toBeUndefined();
+
+      const claims = tokens.verifyAccess(res.body.accessToken as string);
+      const [neutralUser] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, claims.sub))
+        .limit(1);
+      expect(neutralUser).toBeUndefined();
+
+      const [refreshRow] = await db
+        .select({ id: refreshTokens.id })
+        .from(refreshTokens)
+        .where(
+          eq(
+            refreshTokens.tokenHash,
+            tokens.hashRefreshToken(res.body.refreshToken as string),
+          ),
+        )
+        .limit(1);
+      expect(refreshRow).toBeUndefined();
+
+      const [adminOwner] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(btrim(${users.email})) = 'admin@example.com'`)
+        .limit(1);
+      expect(adminOwner).toBeDefined();
+      expect(claims.sub).not.toBe(adminOwner?.id);
+
+      const refreshed = await postAuth(app, '/auth/refresh').send({
+        refreshToken: res.body.refreshToken,
+      });
+      expect(refreshed.status).toBe(401);
     });
 
-    it('treats trimmed and case-insensitive email duplicates as duplicate_email', async () => {
+    it('answers trimmed and case-insensitive duplicate registrations neutrally', async () => {
       const payload = uniqueRegisterPayload();
 
       const first = await postRegister(app, payload);
       expect(first.status).toBe(201);
+      const firstClaims = tokens.verifyAccess(first.body.accessToken as string);
 
       const duplicateEmail = `  ${payload.email.toUpperCase()}  `;
       const second = await postRegister(app, {
@@ -1179,8 +1218,29 @@ describe('Auth (e2e)', () => {
         email: duplicateEmail,
       });
 
-      expect(second.status).toBe(409);
-      expect(second.body.code).toBe('duplicate_email');
+      expect(second.status).toBe(201);
+      expect(second.body.code).toBeUndefined();
+
+      const secondClaims = tokens.verifyAccess(
+        second.body.accessToken as string,
+      );
+
+      const [duplicateUser] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, secondClaims.sub))
+        .limit(1);
+      expect(duplicateUser).toBeUndefined();
+
+      const [owner] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          sql`lower(btrim(${users.email})) = lower(btrim(${payload.email}))`,
+        )
+        .limit(1);
+      expect(owner?.id).toBe(firstClaims.sub);
+      expect(secondClaims.sub).not.toBe(owner?.id);
     });
 
     it('allows duplicate workspace display names and preserves distinct workspace IDs', async () => {

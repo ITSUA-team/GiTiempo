@@ -42,8 +42,8 @@ import {
 import {
   createIdentityProofRequired,
   createRegistrationBadRequest,
-  createRegistrationConflict,
   createRegistrationUnavailable,
+  RegistrationIdentityTakenError,
 } from './registration-error-factories';
 import { IdentityReservationCoordinator } from './identity-reservation-coordinator';
 import type {
@@ -122,16 +122,14 @@ function isRegistrationHttpException(error: unknown): boolean {
   );
 }
 
-function getRegistrationConstraintCode(
-  error: unknown,
-): 'duplicate_email' | null {
+function isRegistrationDuplicateEmailConstraint(error: unknown): boolean {
   if (
     typeof error !== 'object' ||
     error === null ||
     !('code' in error) ||
     !('constraint' in error)
   ) {
-    return null;
+    return false;
   }
 
   const postgresCode = (error as { code?: unknown }).code;
@@ -140,14 +138,10 @@ function getRegistrationConstraintCode(
     postgresCode !== POSTGRES_UNIQUE_VIOLATION ||
     typeof constraint !== 'string'
   ) {
-    return null;
+    return false;
   }
 
-  if (constraint === USERS_EMAIL_LOOKUP_UNIQUE_INDEX) {
-    return 'duplicate_email';
-  }
-
-  return null;
+  return constraint === USERS_EMAIL_LOOKUP_UNIQUE_INDEX;
 }
 
 /**
@@ -579,12 +573,20 @@ export class AuthService {
       throw createRegistrationBadRequest('invalid_workspace_name');
     }
 
-    const reservation = await this.reservations.reserveRegistrationIdentity({
-      displayName,
-      email,
-      ownerAcknowledgement: input.ownerAcknowledgement,
-      workspaceName,
-    });
+    const reservation = await this.reservations
+      .reserveRegistrationIdentity({
+        displayName,
+        email,
+        ownerAcknowledgement: input.ownerAcknowledgement,
+        workspaceName,
+      })
+      .catch((error) => {
+        if (error instanceof RegistrationIdentityTakenError) return null;
+        throw error;
+      });
+    if (!reservation) {
+      return this.createNeutralRegistrationTokens(email);
+    }
 
     let firebaseUid: string | null = null;
     let timedOutCreation: Promise<{ uid: string }> | null = null;
@@ -664,14 +666,45 @@ export class AuthService {
             reservation,
           );
         }
+        if (error.code === 'auth/email-already-exists') {
+          return this.createNeutralRegistrationTokens(email);
+        }
         this.throwRegistrationFirebaseError(error);
       }
+      if (error instanceof RegistrationIdentityTakenError) {
+        return this.createNeutralRegistrationTokens(email);
+      }
       if (isRegistrationHttpException(error)) throw error;
-      if (getRegistrationConstraintCode(error) === 'duplicate_email') {
-        throw createRegistrationConflict('duplicate_email');
+      if (isRegistrationDuplicateEmailConstraint(error)) {
+        return this.createNeutralRegistrationTokens(email);
       }
       throw createRegistrationUnavailable();
     }
+  }
+
+  /**
+   * Success-shaped answer for duplicate registrations: a genuinely signed
+   * token pair over a throwaway identity that is never persisted, matching
+   * the success response exactly so account existence is not disclosed
+   * (#650 item 1). Verification resolves to no user and refresh finds no
+   * stored family, so the credentials are verifiably useless.
+   */
+  private createNeutralRegistrationTokens(email: string): TokenPair {
+    this.logger.warn({
+      event: 'auth.register.neutral_duplicate',
+      email,
+    });
+    return {
+      accessToken: this.tokens.signAccess({
+        sub: randomUUID(),
+        email,
+        firebaseUid: randomUUID(),
+        workspaceId: randomUUID(),
+        role: 'admin',
+      }),
+      refreshToken: this.tokens.generateRefreshToken().token,
+      accessTokenExpiresIn: Math.floor(this.accessTtlMs / 1_000),
+    };
   }
 
   /** Observability-only snapshot of stranded manual registrations. */
@@ -1005,7 +1038,7 @@ export class AuthService {
   ): Promise<TokenPair> {
     const existingUser = await this.findUserByEmail(input.email, tx);
     if (existingUser) {
-      throw createRegistrationConflict('duplicate_email');
+      throw new RegistrationIdentityTakenError();
     }
 
     const userRow = (
@@ -1413,9 +1446,6 @@ export class AuthService {
 
   private throwRegistrationFirebaseError(error: unknown): never {
     if (error instanceof FirebaseAdminAuthError) {
-      if (error.code === 'auth/email-already-exists') {
-        throw createRegistrationConflict('duplicate_email');
-      }
       if (
         error.code === 'auth/invalid-password' ||
         error.code === 'auth/password-does-not-meet-requirements'

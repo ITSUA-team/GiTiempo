@@ -14,9 +14,9 @@
 
 ## 3. API — neutral register response (#650 item 1)
 
-- [ ] 3.1 In `apps/api/src/auth/services/auth.service.ts`, replace the three `duplicate_email` conflict paths (DB constraint, Firebase `auth/email-already-exists`, in-transaction duplicate) with the neutral success-like response carrying throwaway-identity tokens per design, and verify `auth.service.spec.ts` covers: duplicate returns 201-shaped body with non-verifying tokens, no `duplicate_email` code in any response.
-- [ ] 3.2 Remove the `@ApiConflictResponse('Duplicate email')` annotation from `apps/api/src/auth/controllers/auth.controller.ts`, keep validation/throttle (`weak_password`, `invalid_workspace_name`, `rate_limited`, `registration_service_unavailable`) responses unchanged, and verify `auth.controller.spec.ts` still passes with the conflict annotation gone.
-- [ ] 3.3 Drop now-unused `duplicate_email` emission from `apps/api/src/auth/registration-errors.ts` while keeping the other identifiers, and verify via grep that no API response path references `duplicate_email` anymore.
+- [x] 3.1 In `apps/api/src/auth/services/auth.service.ts`, replace the three `duplicate_email` conflict paths (DB constraint, Firebase `auth/email-already-exists`, in-transaction duplicate) with the neutral success-like response carrying throwaway-identity tokens per design, and verify `auth.service.spec.ts` covers: duplicate returns 201-shaped body with non-verifying tokens, no `duplicate_email` code in any response.
+- [x] 3.2 Remove the `@ApiConflictResponse('Duplicate email')` annotation from `apps/api/src/auth/controllers/auth.controller.ts`, keep validation/throttle (`weak_password`, `invalid_workspace_name`, `rate_limited`, `registration_service_unavailable`) responses unchanged, and verify `auth.controller.spec.ts` still passes with the conflict annotation gone.
+- [x] 3.3 Drop now-unused `duplicate_email` emission from `apps/api/src/auth/registration-errors.ts` while keeping the other identifiers, and verify via grep that no API response path references `duplicate_email` anymore.
 
 ## 4. API — hashed invite tokens (#650 item 3)
 

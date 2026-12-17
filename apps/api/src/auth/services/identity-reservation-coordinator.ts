@@ -21,8 +21,8 @@ import {
 } from './firebase-admin.interface';
 import {
   createIdentityProofRequired,
-  createRegistrationConflict,
   createRegistrationUnavailable,
+  RegistrationIdentityTakenError,
 } from './registration-error-factories';
 
 type SelectableDb = Pick<DrizzleDB, 'select'>;
@@ -125,7 +125,7 @@ export class IdentityReservationCoordinator {
     return this.db.transaction(async (tx) => {
       await this.lockIdentityReservationKeys(tx, [`email:${input.email}`]);
       if (await this.lookups.findUserByEmail(input.email, tx)) {
-        throw createRegistrationConflict('duplicate_email');
+        throw new RegistrationIdentityTakenError();
       }
       const existing = await this.findReservationByEmail(input.email, tx);
       // A resolved registration is conclusively abandoned: its email is free again.
@@ -133,7 +133,7 @@ export class IdentityReservationCoordinator {
         if (existing.purpose === 'registration') {
           throw createRegistrationUnavailable();
         }
-        throw createRegistrationConflict('duplicate_email');
+        throw new RegistrationIdentityTakenError();
       }
       return (
         await tx

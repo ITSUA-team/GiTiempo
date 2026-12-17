@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -16,14 +15,17 @@ export function createRegistrationBadRequest(
   });
 }
 
-export function createRegistrationConflict(
-  code: 'duplicate_email',
-): ConflictException {
-  return new ConflictException({
-    code,
-    error: 'Conflict',
-    message: REGISTRATION_ERROR_MESSAGES[code],
-  });
+/**
+ * Internal signal that a registration identity is already taken. The register
+ * flow rolls its transaction back and answers with success-shaped throwaway
+ * credentials instead of a conflict, so the endpoint never discloses whether
+ * an account exists (#650 item 1).
+ */
+export class RegistrationIdentityTakenError extends Error {
+  constructor() {
+    super('Registration identity is already taken');
+    this.name = 'RegistrationIdentityTakenError';
+  }
 }
 
 export function createRegistrationUnavailable(): ServiceUnavailableException {
