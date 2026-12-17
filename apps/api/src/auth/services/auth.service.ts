@@ -1,5 +1,5 @@
 import { GithubAccountService } from '../../github/services/github-account.service';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -180,6 +180,7 @@ export class AuthService {
   private readonly accessTtlMs: number;
   private readonly reservations: IdentityReservationCoordinator;
   private readonly agedReservationThresholdMs: number;
+  private readonly duplicateEmailPseudonymKey: string;
   /** Mutable only for deterministic tests; deliberately not an environment setting. */
   private registrationFirebaseCreationTimeoutMs = 10_000;
 
@@ -204,6 +205,9 @@ export class AuthService {
     this.agedReservationThresholdMs = parseDurationMs(
       config.get('AUTH_AGED_RESERVATION_THRESHOLD', { infer: true }),
     );
+    this.duplicateEmailPseudonymKey = config.get('JWT_REFRESH_SECRET', {
+      infer: true,
+    });
     this.reservations = new IdentityReservationCoordinator(
       this.db,
       this.firebase,
@@ -692,7 +696,7 @@ export class AuthService {
   private createNeutralRegistrationTokens(email: string): TokenPair {
     this.logger.warn({
       event: 'auth.register.neutral_duplicate',
-      email,
+      emailReference: this.pseudonymizeEmail(email),
     });
     return {
       accessToken: this.tokens.signAccess({
@@ -700,11 +704,18 @@ export class AuthService {
         email,
         firebaseUid: randomUUID(),
         workspaceId: randomUUID(),
-        role: 'admin',
+        role: 'member',
       }),
       refreshToken: this.tokens.generateRefreshToken().token,
       accessTokenExpiresIn: Math.floor(this.accessTtlMs / 1_000),
     };
+  }
+
+  private pseudonymizeEmail(email: string): string {
+    return createHmac('sha256', this.duplicateEmailPseudonymKey)
+      .update(`auth.register.neutral_duplicate:${email}`)
+      .digest('hex')
+      .slice(0, 32);
   }
 
   /** Observability-only snapshot of stranded manual registrations. */

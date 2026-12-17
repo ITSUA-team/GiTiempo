@@ -939,11 +939,56 @@ describe('AuthService', () => {
 
       const payload = tokens.verifyAccess(pair.accessToken);
       expect(payload.email).toBe('owner@example.com');
-      expect(payload.role).toBe('admin');
+      expect(payload.role).toBe('member');
       expect(payload.sub).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
       );
       expect(payload.sub).not.toBe(seedUserRow.id);
+    });
+
+    it('does not log the plaintext email on a neutral duplicate response', async () => {
+      const warn = vi.fn();
+      (service as unknown as { logger: { warn: typeof warn } }).logger = {
+        warn,
+      };
+      db.transaction.mockImplementation(async (callback) =>
+        callback({
+          execute: vi.fn(),
+          select: createSelectMock([[seedUserRow]]),
+          insert: createTransactionInsertMock([], []),
+          update: vi.fn(),
+          delete: vi.fn(),
+        }),
+      );
+
+      await service.register(registerInput);
+
+      expect(warn).toHaveBeenCalledOnce();
+      const entry = warn.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(entry.event).toBe('auth.register.neutral_duplicate');
+      expect(entry.emailReference).toMatch(/^[0-9a-f]{32}$/);
+      expect(JSON.stringify(entry)).not.toContain('owner@example.com');
+    });
+
+    it('leaves the throwaway neutral sub unresolvable for guard-style checks', async () => {
+      db.transaction.mockImplementation(async (callback) =>
+        callback({
+          execute: vi.fn(),
+          select: createSelectMock([[seedUserRow]]),
+          insert: createTransactionInsertMock([], []),
+          update: vi.fn(),
+          delete: vi.fn(),
+        }),
+      );
+
+      const pair = await service.register(registerInput);
+      const neutralSub = tokens.verifyAccess(pair.accessToken).sub;
+      users.findRowById.mockResolvedValueOnce(null);
+
+      await expect(
+        service.assertActiveMember(neutralSub),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(users.findRowById).toHaveBeenCalledWith(neutralSub);
     });
 
     it('answers Firebase duplicate-email failures with a neutral token pair', async () => {
@@ -969,6 +1014,7 @@ describe('AuthService', () => {
 
       const payload = tokens.verifyAccess(pair.accessToken);
       expect(payload.email).toBe('owner@example.com');
+      expect(payload.role).toBe('member');
       expect(payload.sub).not.toBe(seedUserRow.id);
     });
 
@@ -1028,6 +1074,7 @@ describe('AuthService', () => {
 
       const payload = tokens.verifyAccess(pair.accessToken);
       expect(payload.sub).not.toBe(seedUserRow.id);
+      expect(payload.role).toBe('member');
       expect(payload.email).toBe('owner@example.com');
     });
 
@@ -1087,6 +1134,7 @@ describe('AuthService', () => {
       const payload = tokens.verifyAccess(pair.accessToken);
       expect(payload.sub).not.toBe(seedUserRow.id);
       expect(payload.sub).not.toBe('user-register-1');
+      expect(payload.role).toBe('member');
     });
 
     it('returns service unavailable when Firebase provisioning fails unexpectedly', async () => {
