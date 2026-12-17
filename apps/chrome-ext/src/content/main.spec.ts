@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   RuntimeAuthResult,
@@ -34,6 +34,33 @@ function createMatchMediaController(initialMatches = false) {
       },
     })),
   };
+}
+
+interface JsdomDispatchable {
+  isTrusted: boolean;
+  _dispatch(eventImpl: JsdomDispatchable): boolean;
+}
+
+function jsdomDispatchable(wrapper: object): JsdomDispatchable {
+  const implSymbol = Object.getOwnPropertySymbols(wrapper).find((symbol) => symbol.description === "impl");
+
+  if (!implSymbol) {
+    throw new Error("Expected a jsdom impl symbol on the wrapper.");
+  }
+
+  return (wrapper as unknown as Record<symbol, JsdomDispatchable>)[implSymbol];
+}
+
+// jsdom constructs events untrusted, marks isTrusted itself non-configurable,
+// and dispatchEvent() resets it to false per the DOM spec; the internal
+// dispatch used for user-agent-fired events preserves the trusted flag, so
+// trusted clicks drive that path to simulate real user interaction.
+function trustedClick(element: Element): void {
+  const event = new MouseEvent("click", { bubbles: true });
+  const eventImpl = jsdomDispatchable(event);
+
+  eventImpl.isTrusted = true;
+  jsdomDispatchable(element)._dispatch(eventImpl);
 }
 
 function currentTimer(): RuntimeSnapshot["currentTimer"] {
@@ -231,7 +258,21 @@ function createRuntimeClient(overrides?: {
 }
 
 describe("injected issue control", () => {
+  let capturedShadowRoots: ShadowRoot[] = [];
+
+  beforeAll(() => {
+    const attachShadow = Element.prototype.attachShadow;
+
+    vi.spyOn(Element.prototype, "attachShadow").mockImplementation(function (this: Element, init) {
+      const shadowRoot = attachShadow.call(this, init);
+
+      capturedShadowRoots.push(shadowRoot);
+      return shadowRoot;
+    });
+  });
+
   beforeEach(() => {
+    capturedShadowRoots = [];
     window.history.replaceState({}, "", "https://github.com/octo/repo/issues/184");
     document.documentElement.setAttribute("data-color-mode", "light");
     document.head.innerHTML = '<link rel="canonical" href="https://github.com/octo/repo/issues/184">';
@@ -243,6 +284,20 @@ describe("injected issue control", () => {
       </main>
     `;
   });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  function injectedRoot(): ShadowRoot {
+    const root = capturedShadowRoots[capturedShadowRoots.length - 1];
+
+    if (!root) {
+      throw new Error("Expected a captured injected issue control shadow root.");
+    }
+
+    return root;
+  }
 
   it("mounts at the start of the GitHub main content", async () => {
     const mounted = mountInjectedIssueControl(
@@ -256,6 +311,21 @@ describe("injected issue control", () => {
     const main = document.querySelector("main");
 
     expect(main?.firstElementChild?.id).toBe("gitiempo-extension-root");
+  });
+
+  it("mounts with a closed shadow root that page scripts cannot reach", async () => {
+    const mounted = mountInjectedIssueControl(
+      document,
+      supportedContext(),
+      createRuntimeClient(),
+    )!;
+
+    await mounted.load();
+
+    const host = document.getElementById("gitiempo-extension-root")!;
+
+    expect(host.shadowRoot).toBeNull();
+    expect(injectedRoot().textContent).toContain("Start tracking directly from this GitHub issue.");
   });
 
   it("mounts above the sticky header in GitHub Projects issue panes", async () => {
@@ -281,7 +351,7 @@ describe("injected issue control", () => {
     await mounted?.load();
 
     const stickyHeader = document.getElementById("issue-viewer-sticky-header");
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
     const section = root.querySelector("section");
     const container = section?.parentElement;
 
@@ -305,14 +375,33 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.textContent).toContain(
       "Sign in to GiTiempo to start tracking this issue.",
     );
     expect(root.innerHTML).toContain("text-text-dark");
-    root.querySelector<HTMLButtonElement>('[data-action="open-extension"]')!.click();
+    trustedClick(root.querySelector<HTMLButtonElement>('[data-action="open-extension"]')!);
     expect(runtimeClient.openExtension).toHaveBeenCalledOnce();
+  });
+
+  it("renders the injected heading with the exact issue-number markup", async () => {
+    const mounted = mountInjectedIssueControl(
+      document,
+      supportedContext(),
+      createRuntimeClient(),
+    )!;
+
+    await mounted.load();
+
+    const root = injectedRoot();
+
+    expect(root.innerHTML).toContain(
+      '<p class="m-0 text-xs font-medium text-text-muted">octo/repo · #184</p>',
+    );
+    expect(root.innerHTML).toContain(
+      '<p class="m-0 mt-1 text-lg font-semibold text-text-dark">Improve reports filters</p>',
+    );
   });
 
   it("renders inverse token snippet text on GitHub dark pages", async () => {
@@ -326,7 +415,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.innerHTML).toContain("text-text-inverse");
     expect(root.innerHTML).toContain("text-text-inverse-muted");
@@ -345,11 +434,75 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
-    root.querySelector<HTMLButtonElement>('[data-action="start-timer"]')!.click();
+    trustedClick(root.querySelector<HTMLButtonElement>('[data-action="start-timer"]')!);
     await Promise.resolve();
     expect(startTimer).toHaveBeenCalledWith(supportedContext(), "workspace-alpha", "alexey@example.com");
+  });
+
+  it("runs the start action only for trusted clicks", async () => {
+    const startTimer = vi.fn(async () => ({
+      ok: true,
+      snapshot: { authenticated: true, workspace: { id: "workspace-alpha", name: "Workspace Alpha" }, currentTimer: null, errorMessage: null, user: { displayName: "Alexey", email: "alexey@example.com" } },
+    }));
+    const mounted = mountInjectedIssueControl(
+      document,
+      supportedContext(),
+      createRuntimeClient({ startTimer }),
+    )!;
+
+    await mounted.load();
+
+    const root = injectedRoot();
+    const startButton = root.querySelector<HTMLButtonElement>('[data-action="start-timer"]')!;
+
+    startButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+
+    expect(startTimer).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("Start Timer");
+
+    trustedClick(startButton);
+    await Promise.resolve();
+
+    expect(startTimer).toHaveBeenCalledWith(supportedContext(), "workspace-alpha", "alexey@example.com");
+  });
+
+  it("runs the stop action only for trusted clicks", async () => {
+    const stopTimer = vi.fn(async () => ({
+      ok: true,
+      snapshot: { authenticated: true, workspace: { id: "workspace-alpha", name: "Workspace Alpha" }, currentTimer: null, errorMessage: null, user: { displayName: "Alexey", email: "alexey@example.com" } },
+    }));
+    const mounted = mountInjectedIssueControl(
+      document,
+      supportedContext(),
+      createRuntimeClient({
+        snapshot: {
+          authenticated: true, workspace: { id: "workspace-alpha", name: "Workspace Alpha" },
+          currentTimer: currentIssueTimer(),
+          errorMessage: null,
+          user: { displayName: "Alexey", email: "alexey@example.com" },
+        },
+        stopTimer,
+      }),
+    )!;
+
+    await mounted.load();
+
+    const root = injectedRoot();
+    const stopButton = root.querySelector<HTMLButtonElement>('[data-action="stop-timer"]')!;
+
+    stopButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+
+    expect(stopTimer).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("Stop Timer");
+
+    trustedClick(stopButton);
+    await Promise.resolve();
+
+    expect(stopTimer).toHaveBeenCalledWith("018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002");
   });
 
   it("disables and ignores Start while a workspace switch is in progress", async () => {
@@ -382,11 +535,11 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
     const startButton = root.querySelector<HTMLButtonElement>('[data-action="start-timer"]')!;
 
     expect(startButton.disabled).toBe(true);
-    startButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    trustedClick(startButton);
     await Promise.resolve();
     expect(startTimer).not.toHaveBeenCalled();
   });
@@ -410,7 +563,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
     expect(root.querySelector('[data-action="stop-timer"]')).not.toBeNull();
     expect(root.querySelector('[data-action="start-timer"]')).toBeNull();
   });
@@ -432,8 +585,8 @@ describe("injected issue control", () => {
     )!;
 
     await mounted.load();
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
-    root.querySelector<HTMLButtonElement>('[data-action="start-timer"]')!.click();
+    const root = injectedRoot();
+    trustedClick(root.querySelector<HTMLButtonElement>('[data-action="start-timer"]')!);
     await Promise.resolve();
 
     expect(root.textContent).toContain("Improve reports filters");
@@ -457,7 +610,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.textContent).toContain("Running");
     expect(root.textContent).toContain("Stop Timer");
@@ -486,11 +639,11 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
     const stopButton = root.querySelector<HTMLButtonElement>('[data-action="stop-timer"]')!;
 
     expect(stopButton.disabled).toBe(true);
-    stopButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    trustedClick(stopButton);
     await Promise.resolve();
     expect(stopTimer).not.toHaveBeenCalled();
   });
@@ -511,7 +664,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.textContent).toContain("Timer running elsewhere");
     expect(root.textContent).not.toContain("Stop Timer");
@@ -536,7 +689,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.querySelector('[data-testid="workspace-context"]')?.textContent)
       .toContain("Timer workspace: Workspace Alpha");
@@ -561,7 +714,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.textContent).toContain("Timer running elsewhere");
     expect(root.textContent).toContain("Improve reports filters");
@@ -588,7 +741,7 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.textContent).toContain("Timer running elsewhere");
     expect(root.textContent).not.toContain("Stop Timer");
@@ -617,9 +770,9 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
-    root.querySelector<HTMLButtonElement>('[data-action="stop-timer"]')!.click();
+    trustedClick(root.querySelector<HTMLButtonElement>('[data-action="stop-timer"]')!);
     await Promise.resolve();
 
     expect(stopTimer).toHaveBeenCalledWith("018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002");
@@ -644,7 +797,7 @@ describe("injected issue control", () => {
 
     await Promise.resolve();
 
-    let root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    let root = injectedRoot();
 
     expect(root.textContent).toContain("Improve reports filters");
 
@@ -658,7 +811,7 @@ describe("injected issue control", () => {
 
     await Promise.resolve();
 
-    root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    root = injectedRoot();
     expect(root.textContent).toContain("Fix billing regression");
     expect(root.textContent).toContain("#200");
 
@@ -689,10 +842,10 @@ describe("injected issue control", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    const root = document.getElementById("gitiempo-extension-root");
+    const root = injectedRoot();
 
-    expect(root?.shadowRoot?.textContent).toContain("Fix billing regression");
-    expect(root?.shadowRoot?.textContent).toContain("#200");
+    expect(root.textContent).toContain("Fix billing regression");
+    expect(root.textContent).toContain("#200");
     expect(document.querySelectorAll("#gitiempo-extension-root")).toHaveLength(1);
 
     app.destroy();
@@ -768,14 +921,14 @@ describe("injected issue control", () => {
 
     await mounted.load();
 
-    let root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    let root = injectedRoot();
 
     expect(root.innerHTML).toContain("text-text-dark");
 
     document.documentElement.setAttribute("data-color-mode", "dark");
     await Promise.resolve();
 
-    root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    root = injectedRoot();
     expect(root.innerHTML).toContain("text-text-inverse");
 
     mounted.destroy();
@@ -833,7 +986,7 @@ describe("injected issue control", () => {
 
     await Promise.resolve();
 
-    let root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    let root = injectedRoot();
 
     expect(root.textContent).toContain("Improve reports filters");
     expect(root.textContent).toContain("#184");
@@ -852,7 +1005,7 @@ describe("injected issue control", () => {
 
     await Promise.resolve();
 
-    root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    root = injectedRoot();
     expect(root.textContent).toContain("Fix billing regression");
     expect(root.textContent).toContain("#200");
 
@@ -889,10 +1042,10 @@ describe("injected issue control", () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    const root = document.getElementById("gitiempo-extension-root");
+    const root = injectedRoot();
 
-    expect(root?.shadowRoot?.textContent).toContain("Fix billing regression");
-    expect(root?.shadowRoot?.textContent).toContain("#200");
+    expect(root.textContent).toContain("Fix billing regression");
+    expect(root.textContent).toContain("#200");
     expect(document.querySelectorAll("#gitiempo-extension-root")).toHaveLength(1);
 
     app.destroy();
@@ -974,7 +1127,7 @@ describe("injected issue control", () => {
 
     await Promise.resolve();
 
-    const root = document.getElementById("gitiempo-extension-root")!.shadowRoot!;
+    const root = injectedRoot();
 
     expect(root.textContent).toContain("Fix billing regression");
     expect(root.textContent).toContain("#200");
