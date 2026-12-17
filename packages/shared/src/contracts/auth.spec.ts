@@ -144,6 +144,21 @@ describe("completeRegistrationRequestSchema", () => {
     expect(result.error?.issues[0]?.path).toEqual(["password"]);
   });
 
+  it("caps the owner full name like the workspace name", () => {
+    expect(
+      completeRegistrationRequestSchema.safeParse({
+        ...validCompletionRequest,
+        fullName: "r".repeat(255),
+      }).success,
+    ).toBe(true);
+    expect(
+      completeRegistrationRequestSchema.safeParse({
+        ...validCompletionRequest,
+        fullName: "r".repeat(256),
+      }).success,
+    ).toBe(false);
+  });
+
   it("requires owner acknowledgement to be literal true", () => {
     expect(
       completeRegistrationRequestSchema.safeParse({

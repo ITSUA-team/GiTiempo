@@ -36,6 +36,10 @@ export class RegistrationEmailDeliveryService {
       return;
     }
 
+    // This SMTP wiring (production guard, transporter, getAuth) mirrors
+    // InviteDeliveryService.deliver verbatim — copy in
+    // src/invites/services/invite-delivery.service.ts. Update both together
+    // until a shared helper is extracted from the pair.
     const transporter = nodemailer.createTransport({
       host: this.config.get('SMTP_HOST', { infer: true }),
       port: this.config.get('SMTP_PORT', { infer: true }),

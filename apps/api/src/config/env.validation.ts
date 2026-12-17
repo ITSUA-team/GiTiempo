@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { parseDurationToSeconds } from '../commons/utils/duration';
+
 const firebaseProjectIdSchema = z.string().min(1);
 const firebaseClientEmailSchema = z.string().email();
 const firebasePrivateKeySchema = z
@@ -30,6 +32,20 @@ const productionPlaceholderGuardedEnvKeys = [
   'FIREBASE_PRIVATE_KEY',
   'ENCRYPTION_KEY',
 ] as const;
+
+/** Caps the single-use registration token's interception window. */
+const MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS = 7 * 86_400;
+
+function isRegistrationVerificationTokenTtlWithinMax(value: string): boolean {
+  try {
+    return (
+      parseDurationToSeconds(value) <=
+      MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const envSchema = z
   .object({
@@ -175,8 +191,18 @@ export const envSchema = z
 
     // --- Registration verification email delivery ---
     // Duration string (e.g. 24h, 3600s, 86400) for the single-use completion
-    // token TTL; the worker parses it into seconds at bootstrap.
-    REGISTRATION_VERIFICATION_TOKEN_TTL: z.string().min(1).default('24h'),
+    // token TTL. Format and the 7d interception-window cap are validated here
+    // so a bad value fails at env validation, not at the worker's bootstrap
+    // parse. The cooldown and retention keys stay numeric because the worker
+    // maps those inferred numbers through unchanged.
+    REGISTRATION_VERIFICATION_TOKEN_TTL: z
+      .string()
+      .min(1)
+      .default('24h')
+      .refine(isRegistrationVerificationTokenTtlWithinMax, {
+        message:
+          'must be a duration of at most 7 days (e.g. 24h, 3600s, 86400)',
+      }),
     // Per-address resend cooldown, enforced by the worker with no HTTP signal.
     REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce
       .number()

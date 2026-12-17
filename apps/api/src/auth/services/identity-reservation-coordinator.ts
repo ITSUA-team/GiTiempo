@@ -41,6 +41,14 @@ export interface AgedUnboundRegistrationReservation {
   registrationWorkspaceName: string | null;
 }
 
+export interface RegistrationReservationInput {
+  email: string;
+  displayName: string;
+  workspaceName: string;
+  /** The workspace owner consented to the registration provisioning. */
+  ownerAcknowledgement: true;
+}
+
 export interface ResolveRegistrationInput {
   reservationId: string;
   operatorDecision: string;
@@ -116,25 +124,17 @@ export class IdentityReservationCoordinator {
     return reservation.firebaseUid;
   }
 
-  async reserveRegistrationIdentity(input: {
-    email: string;
-    displayName: string;
-    workspaceName: string;
-    ownerAcknowledgement: true;
-  }): Promise<ReservationRow> {
+  async reserveRegistrationIdentity(
+    input: RegistrationReservationInput,
+  ): Promise<ReservationRow> {
     return this.db.transaction((tx) =>
       this.reserveRegistrationIdentityInTransaction(tx, input),
     );
   }
 
-  async reserveRegistrationIdentityInTransaction(
+  private async reserveRegistrationIdentityInTransaction(
     tx: DbTransaction,
-    input: {
-      email: string;
-      displayName: string;
-      workspaceName: string;
-      ownerAcknowledgement: true;
-    },
+    input: RegistrationReservationInput,
   ): Promise<ReservationRow> {
     await this.lockIdentityReservationKeys(tx, [`email:${input.email}`]);
     if (await this.lookups.findUserByEmail(input.email, tx)) {

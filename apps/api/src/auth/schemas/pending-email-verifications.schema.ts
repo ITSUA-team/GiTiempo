@@ -1,4 +1,3 @@
-import { getTableColumns } from 'drizzle-orm';
 import {
   pgTable,
   timestamp,
@@ -40,8 +39,4 @@ export const pendingEmailVerifications = pgTable(
       table.tokenHash,
     ),
   ],
-);
-
-export const pendingEmailVerificationRowSelection = getTableColumns(
-  pendingEmailVerifications,
 );

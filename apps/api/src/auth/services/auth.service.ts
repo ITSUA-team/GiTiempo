@@ -638,21 +638,7 @@ export class AuthService {
           throw createRegistrationUnavailable();
         }
 
-        const now = new Date();
-        const claimed = await tx
-          .update(pendingEmailVerifications)
-          .set({ consumedAt: now, updatedAt: now })
-          .where(
-            and(
-              eq(pendingEmailVerifications.tokenHash, tokenHash),
-              isNull(pendingEmailVerifications.consumedAt),
-              gt(pendingEmailVerifications.expiresAt, now),
-            ),
-          )
-          .returning({ email: pendingEmailVerifications.normalizedEmail });
-        if (claimed.length === 0 || claimed[0]!.email !== email) {
-          throw createInvalidVerificationToken();
-        }
+        await this.claimPendingVerificationToken(tx, tokenHash);
 
         const creation = this.firebase.createEmailPasswordUser({
           displayName,
@@ -734,6 +720,44 @@ export class AuthService {
         throw createEmailRegisteredElsewhere();
       }
       throw createRegistrationUnavailable();
+    }
+  }
+
+  /**
+   * Atomically claims the verification token inside the provisioning
+   * transaction. Losing the race against a concurrent completion holding the
+   * same token resolves to one of three stable, enumeration-safe errors
+   * depending on what the loser observes: `invalid_verification_token` (the
+   * winner consumed the row already), `email_registered_elsewhere` (the
+   * winner's account makes the address taken), or
+   * `registration_service_unavailable` (the winner's failed attempt left a
+   * reservation hold). The address-revealing code is only reachable after
+   * the pre-reservation claimability check accepted the valid token, so the
+   * mapping cannot probe unknown addresses. Reordering the claim ahead of
+   * the reservation would collapse the loser's outcome, but would also give
+   * up the reserved-before-claim recovery trail this pipeline relies on.
+   */
+  private async claimPendingVerificationToken(
+    tx: DbTransaction,
+    tokenHash: string,
+  ): Promise<void> {
+    const now = new Date();
+    const claimed = await tx
+      .update(pendingEmailVerifications)
+      .set({ consumedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(pendingEmailVerifications.tokenHash, tokenHash),
+          isNull(pendingEmailVerifications.consumedAt),
+          gt(pendingEmailVerifications.expiresAt, now),
+        ),
+      )
+      // token_hash is unique, so a matched row is necessarily the
+      // verification the pre-reservation preview found; only the row count
+      // matters here.
+      .returning({ email: pendingEmailVerifications.normalizedEmail });
+    if (claimed.length === 0) {
+      throw createInvalidVerificationToken();
     }
   }
 

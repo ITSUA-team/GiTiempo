@@ -269,6 +269,25 @@ describe('validate', () => {
     ).toThrow(/REGISTRATION_VERIFICATION_TOKEN_TTL/);
   });
 
+  it('rejects a misformatted registration verification token TTL', () => {
+    expect(() =>
+      validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: '24hours' })),
+    ).toThrow(/REGISTRATION_VERIFICATION_TOKEN_TTL/);
+  });
+
+  it('rejects a registration verification token TTL beyond the 7-day cap', () => {
+    expect(() =>
+      validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: '8d' })),
+    ).toThrow(/REGISTRATION_VERIFICATION_TOKEN_TTL/);
+  });
+
+  it('accepts a registration verification token TTL at the 7-day cap', () => {
+    expect(
+      validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: '7d' }))
+        .REGISTRATION_VERIFICATION_TOKEN_TTL,
+    ).toBe('7d');
+  });
+
   it('rejects a non-positive registration resend cooldown', () => {
     expect(() =>
       validate(

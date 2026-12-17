@@ -85,7 +85,7 @@ export const registerRequestSchema = z
 export const completeRegistrationRequestSchema = z
   .object({
     token: z.string().min(1),
-    fullName: z.string().trim().min(1),
+    fullName: z.string().trim().min(1).max(255),
     workspaceName: z.string().trim().min(1).max(255),
     password: z.string().min(8),
     ownerAcknowledgement: z.literal(true),
@@ -107,10 +107,10 @@ export const registrationVerificationResponseSchema = z
 
 /** Stable frontend-visible registration error identifiers. */
 export const registrationErrorCodeSchema = z.enum([
-  // Deprecated for API responses: no endpoint emits this identifier anymore —
-  // duplicate registrations are answered with a neutral success-like response.
-  // It stays defined only so existing frontend error mappings typecheck
-  // unchanged; removal happens in a dedicated cleanup change.
+  // Deprecated for API responses and kept for frontend mapping compatibility
+  // until a dedicated cleanup change: step 1 answers every address state with
+  // a uniform 202, and a duplicate seen at step 2 is reported as
+  // email_registered_elsewhere only to a valid completion-token holder.
   "duplicate_email",
   "weak_password",
   "invalid_workspace_name",
