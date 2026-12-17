@@ -42,6 +42,15 @@ interface ZodIssueLike {
   code?: string;
 }
 
+/** The registration endpoints whose stable validation/error identifiers the frontend maps. */
+function isRegistrationValidationPath(request: Request): boolean {
+  return (
+    request.method === 'POST' &&
+    (request.path === '/auth/register' ||
+      request.path === '/auth/complete-registration')
+  );
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -100,10 +109,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof ZodValidationException) {
       const zodError = exception.getZodError() as { issues: ZodIssueLike[] };
       const issues: ZodIssueLike[] = zodError.issues;
-      const registrationValidationCode =
-        request.method === 'POST' && request.path === '/auth/register'
-          ? getRegistrationValidationCode(issues)
-          : null;
+      const registrationValidationCode = isRegistrationValidationPath(request)
+        ? getRegistrationValidationCode(issues)
+        : null;
 
       return {
         statusCode: HttpStatus.BAD_REQUEST,

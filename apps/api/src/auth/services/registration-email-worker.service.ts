@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   Inject,
   Injectable,
@@ -38,6 +38,8 @@ export interface RegistrationEmailWorkerSettings {
   retentionDays: number;
   tokenTtlSeconds: number;
   resendCooldownSeconds: number;
+  /** HMAC key for the pseudonymized duplicate-registration log reference. */
+  duplicateEmailPseudonymKey: string;
 }
 
 export const DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS: RegistrationEmailWorkerSettings =
@@ -52,6 +54,7 @@ export const DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS: RegistrationEmailWorker
     retentionDays: 30,
     tokenTtlSeconds: 86_400,
     resendCooldownSeconds: 60,
+    duplicateEmailPseudonymKey: '',
   };
 
 export type RegistrationEmailJobRow = typeof registrationEmailJobs.$inferSelect;
@@ -93,8 +96,10 @@ function messageOf(error: unknown): string {
  *
  * Issued rows deliver the completion link through
  * `RegistrationEmailDeliveryService`; delivery failures flow into the same
- * retry/failure accounting. Log events carry only the normalized email —
- * verification tokens and links never reach the logs.
+ * retry/failure accounting. Verification tokens and links never reach the
+ * logs; the duplicate-registration skip logs only a pseudonymized HMAC
+ * reference of the address, every other operational event the normalized
+ * email.
  */
 @Injectable()
 export class RegistrationEmailWorkerService
@@ -325,13 +330,24 @@ export class RegistrationEmailWorkerService
   ): Promise<RegistrationEmailHandlingOutcome> {
     const registeredUserId = await this.findLocalUserId(job.normalizedEmail);
     if (registeredUserId !== null) {
-      this.logger.log({
+      // A duplicate registration attempt resolves silently in the HTTP path;
+      // the only trace is this pseudonymized warn that carries no plaintext
+      // address (log-hygiene rule inherited from the pre-queue register flow).
+      this.logger.warn({
         event: 'registration_email.skipped_existing',
-        normalizedEmail: job.normalizedEmail,
+        emailReference: this.pseudonymizeEmail(job.normalizedEmail),
       });
       return 'registered_skip';
     }
     return this.issueSupersedingVerification(job.normalizedEmail, now);
+  }
+
+  private pseudonymizeEmail(email: string): string {
+    const key = this.settings.duplicateEmailPseudonymKey || 'local';
+    return createHmac('sha256', key)
+      .update('auth.register.neutral_duplicate:' + email)
+      .digest('hex')
+      .slice(0, 32);
   }
 
   private async findLocalUserId(
@@ -489,6 +505,9 @@ export function registrationWorkerSettingsFromEnv(
       { infer: true },
     ),
     retentionDays: config.get('REGISTRATION_VERIFICATION_RETENTION_DAYS', {
+      infer: true,
+    }),
+    duplicateEmailPseudonymKey: config.get('JWT_REFRESH_SECRET', {
       infer: true,
     }),
   };

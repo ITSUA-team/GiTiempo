@@ -122,36 +122,45 @@ export class IdentityReservationCoordinator {
     workspaceName: string;
     ownerAcknowledgement: true;
   }): Promise<ReservationRow> {
-    return this.db.transaction(async (tx) => {
-      await this.lockIdentityReservationKeys(tx, [`email:${input.email}`]);
-      if (await this.lookups.findUserByEmail(input.email, tx)) {
-        throw new RegistrationIdentityTakenError();
-      }
-      const existing = await this.findReservationByEmail(input.email, tx);
-      // A resolved registration is conclusively abandoned: its email is free again.
-      if (existing && existing.state !== 'resolved') {
-        if (existing.purpose === 'registration') {
-          throw createRegistrationUnavailable();
-        }
-        // Not a taken email: a dangling hold must end as 503, never as the
-        // neutral duplicate answer that would fake a successful registration.
-        throw createRegistrationUnavailable();
-      }
-      return (
-        await tx
-          .insert(firebaseIdentityReservations)
-          .values({
-            normalizedEmail: input.email,
-            firebaseUid: randomUUID(),
-            purpose: 'registration',
-            creationOutcomePending: true,
-            registrationDisplayName: input.displayName,
-            registrationWorkspaceName: input.workspaceName,
-            registrationOwnerAcknowledgement: input.ownerAcknowledgement,
-          })
-          .returning(firebaseIdentityReservationRowSelection)
-      )[0]!;
-    });
+    return this.db.transaction((tx) =>
+      this.reserveRegistrationIdentityInTransaction(tx, input),
+    );
+  }
+
+  async reserveRegistrationIdentityInTransaction(
+    tx: DbTransaction,
+    input: {
+      email: string;
+      displayName: string;
+      workspaceName: string;
+      ownerAcknowledgement: true;
+    },
+  ): Promise<ReservationRow> {
+    await this.lockIdentityReservationKeys(tx, [`email:${input.email}`]);
+    if (await this.lookups.findUserByEmail(input.email, tx)) {
+      throw new RegistrationIdentityTakenError();
+    }
+    const existing = await this.findReservationByEmail(input.email, tx);
+    // A resolved registration is conclusively abandoned: its email is free
+    // again. Any other lingering hold — registration or social purpose — is
+    // not a taken email and must end as a 503 rather than a silent reuse.
+    if (existing && existing.state !== 'resolved') {
+      throw createRegistrationUnavailable();
+    }
+    return (
+      await tx
+        .insert(firebaseIdentityReservations)
+        .values({
+          normalizedEmail: input.email,
+          firebaseUid: randomUUID(),
+          purpose: 'registration',
+          creationOutcomePending: true,
+          registrationDisplayName: input.displayName,
+          registrationWorkspaceName: input.workspaceName,
+          registrationOwnerAcknowledgement: input.ownerAcknowledgement,
+        })
+        .returning(firebaseIdentityReservationRowSelection)
+    )[0]!;
   }
 
   async reserveIdentity(

@@ -403,6 +403,11 @@ describe('RegistrationEmailWorkerService', () => {
       expect(loggedEventNames(harness)).toContain(
         'registration_email.skipped_existing',
       );
+      const skipExisting = harness.spies.loggerWarn.mock.calls
+        .map((call) => call[0] as Record<string, unknown>)
+        .find((entry) => entry.event === 'registration_email.skipped_existing');
+      expect(skipExisting?.emailReference).toMatch(/^[0-9a-f]{32}$/);
+      expect(JSON.stringify(skipExisting)).not.toContain('user@example.com');
       expect(harness.captured.jobUpdates).toEqual([
         {
           values: { status: 'processed', processedAt: BASE },

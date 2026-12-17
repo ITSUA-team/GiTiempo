@@ -52,23 +52,15 @@ describe('Auth throttling (e2e)', () => {
 
     for (let i = 0; i < 7; i++) {
       const email = `throttle.${suffix}.${i}@example.com`;
-      const res = await request(server)
-        .post('/auth/register')
-        .send({
-          email,
-          fullName: 'Owner Person',
-          ownerAcknowledgement: true,
-          password: 'password123',
-          workspaceName: `Throttle Workspace ${suffix} ${i}`,
-        });
+      const res = await request(server).post('/auth/register').send({ email });
       responses.push({ code: res.body.code, email, status: res.status });
     }
 
     for (const response of responses) {
-      expect([201, 429]).toContain(response.status);
+      expect([202, 429]).toContain(response.status);
     }
     expect(
-      responses.filter((response) => response.status === 201),
+      responses.filter((response) => response.status === 202),
     ).toHaveLength(5);
 
     const throttled = responses.find((response) => response.status === 429);

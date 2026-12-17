@@ -1,5 +1,5 @@
 import { GithubAccountService } from '../../github/services/github-account.service';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -11,8 +11,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, inArray, sql } from 'drizzle-orm';
-import type { RegisterRequest } from '@gitiempo/shared';
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import type {
+  CompleteRegistrationRequest,
+  RegistrationVerificationResponse,
+  RegisterRequest,
+} from '@gitiempo/shared';
 import type { Env } from '../../config/env.validation';
 import { normalizeEmail } from '../../commons/utils/normalize-email';
 import { DomainError } from '../../commons/errors/domain-error';
@@ -27,6 +31,7 @@ import { UsersService } from '../../users/services/users.service';
 import { userRowSelection, users } from '../../users/schemas/users.schema';
 import { firebaseIdentityReservations } from '../schemas/firebase-identity-reservations.schema';
 import { firebaseSubjectBindings } from '../schemas/firebase-subject-bindings.schema';
+import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
 import { workspaceSettings } from '../../workspaces/schemas/workspace-settings.schema';
 import { workspaces } from '../../workspaces/schemas/workspaces.schema';
 import {
@@ -41,6 +46,8 @@ import {
 } from './firebase-admin.interface';
 import {
   createIdentityProofRequired,
+  createEmailRegisteredElsewhere,
+  createInvalidVerificationToken,
   createRegistrationBadRequest,
   createRegistrationUnavailable,
   RegistrationIdentityTakenError,
@@ -50,6 +57,7 @@ import type {
   AgedUnboundRegistrationReservation,
   ResolveRegistrationInput,
 } from './identity-reservation-coordinator';
+import { RegistrationEmailQueueService } from './registration-email-queue.service';
 import { TokenService } from './token.service';
 import { GoogleIdTokenVerifier } from './google-id-token-verifier.service';
 import type { AuthUser } from '../types/auth-user';
@@ -62,6 +70,10 @@ export interface TokenPair {
 
 const POSTGRES_UNIQUE_VIOLATION = '23505';
 const USERS_EMAIL_LOOKUP_UNIQUE_INDEX = 'users_email_lookup_unique';
+
+function hashVerificationToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken).digest('hex');
+}
 
 export type SocialIdentityProvider = 'google' | 'github' | 'invitation';
 
@@ -180,7 +192,6 @@ export class AuthService {
   private readonly accessTtlMs: number;
   private readonly reservations: IdentityReservationCoordinator;
   private readonly agedReservationThresholdMs: number;
-  private readonly duplicateEmailPseudonymKey: string;
   /** Mutable only for deterministic tests; deliberately not an environment setting. */
   private registrationFirebaseCreationTimeoutMs = 10_000;
 
@@ -195,6 +206,7 @@ export class AuthService {
     private readonly members: MembersService,
     private readonly githubAccounts: GithubAccountService,
     private readonly googleIdTokens: GoogleIdTokenVerifier,
+    private readonly registrationEmailQueue: RegistrationEmailQueueService,
   ) {
     this.refreshTtlMs = parseDurationMs(
       config.get('JWT_REFRESH_TTL', { infer: true }),
@@ -205,9 +217,6 @@ export class AuthService {
     this.agedReservationThresholdMs = parseDurationMs(
       config.get('AUTH_AGED_RESERVATION_THRESHOLD', { infer: true }),
     );
-    this.duplicateEmailPseudonymKey = config.get('JWT_REFRESH_SECRET', {
-      infer: true,
-    });
     this.reservations = new IdentityReservationCoordinator(
       this.db,
       this.firebase,
@@ -568,11 +577,60 @@ export class AuthService {
     if (!user || !membership) throw new UnauthorizedException('Unauthorized');
   }
 
-  async register(input: RegisterRequest): Promise<TokenPair> {
-    const email = normalizeEmail(input.email);
+  /**
+   * Step 1 of email-verified registration: for every rate-limit-eligible
+   * submission the email is durably enqueued off the response path and the
+   * endpoint answers with a uniform acceptance, regardless of account state
+   * (D1, D4). Validation failures never reach here; enqueue failures surface
+   * as the shared registration-unavailable error for every address state.
+   */
+  async register(input: RegisterRequest): Promise<void> {
+    await this.registrationEmailQueue.enqueue(normalizeEmail(input.email));
+  }
+
+  /**
+   * Read-only preview of a pending registration verification (D3). Opening
+   * the email link resolves the verified address and expiry without
+   * consuming the token or changing any state, so completion stays possible
+   * afterwards. Every unusable token — unknown, malformed, expired, consumed,
+   * or superseded — fails with one generic identifier.
+   */
+  async getRegistrationVerification(
+    rawToken: string,
+  ): Promise<RegistrationVerificationResponse> {
+    const pending = await this.findClaimablePendingVerification(
+      hashVerificationToken(rawToken),
+    );
+    if (!pending) throw createInvalidVerificationToken();
+    return {
+      email: pending.normalizedEmail,
+      expiresAt: pending.expiresAt.toISOString(),
+    };
+  }
+
+  /**
+   * Step 2 of email-verified registration (D4): the emailed token is claimed
+   * atomically inside the same transaction that provisions the Firebase
+   * identity, user, workspace, owner membership, and refresh family. The
+   * verification record's normalized address is the single source of the
+   * registration email — no request field can substitute it.
+   *
+   * The identity reservation is committed in its own transaction first so a
+   * failed provisioning attempt keeps its indeterminate-outcome recovery
+   * trail (compensation, late Firebase outcomes, operator resolution), while
+   * every failed attempt rolls the token claim back and leaves the token
+   * reusable for a retry.
+   */
+  async completeRegistration(
+    input: CompleteRegistrationRequest,
+  ): Promise<TokenPair> {
+    const tokenHash = hashVerificationToken(input.token);
+    const pending = await this.findClaimablePendingVerification(tokenHash);
+    if (!pending) throw createInvalidVerificationToken();
+
+    const email = pending.normalizedEmail;
     const displayName = input.fullName.trim();
     const workspaceName = normalizeWorkspaceName(input.workspaceName);
-
     if (workspaceName.length === 0) {
       throw createRegistrationBadRequest('invalid_workspace_name');
     }
@@ -585,12 +643,11 @@ export class AuthService {
         workspaceName,
       })
       .catch((error) => {
-        if (error instanceof RegistrationIdentityTakenError) return null;
+        if (error instanceof RegistrationIdentityTakenError) {
+          throw createEmailRegisteredElsewhere();
+        }
         throw error;
       });
-    if (!reservation) {
-      return this.createNeutralRegistrationTokens(email);
-    }
 
     let firebaseUid: string | null = null;
     let timedOutCreation: Promise<{ uid: string }> | null = null;
@@ -611,6 +668,22 @@ export class AuthService {
           currentReservation.state !== 'reserved'
         ) {
           throw createRegistrationUnavailable();
+        }
+
+        const now = new Date();
+        const claimed = await tx
+          .update(pendingEmailVerifications)
+          .set({ consumedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(pendingEmailVerifications.tokenHash, tokenHash),
+              isNull(pendingEmailVerifications.consumedAt),
+              gt(pendingEmailVerifications.expiresAt, now),
+            ),
+          )
+          .returning({ email: pendingEmailVerifications.normalizedEmail });
+        if (claimed.length === 0 || claimed[0]!.email !== email) {
+          throw createInvalidVerificationToken();
         }
 
         const creation = this.firebase.createEmailPasswordUser({
@@ -671,51 +744,47 @@ export class AuthService {
           );
         }
         if (error.code === 'auth/email-already-exists') {
-          return this.createNeutralRegistrationTokens(email);
+          throw createEmailRegisteredElsewhere();
         }
         this.throwRegistrationFirebaseError(error);
+      } else if (!timedOutCreation) {
+        // No Firebase creation is observable and the token claim alone cannot
+        // stand: release the reservation so the address stays serviceable.
+        try {
+          await this.reservations.deleteUnboundRegistrationReservation(
+            reservation,
+          );
+        } catch {
+          throw createRegistrationUnavailable();
+        }
       }
       if (error instanceof RegistrationIdentityTakenError) {
-        return this.createNeutralRegistrationTokens(email);
+        throw createEmailRegisteredElsewhere();
       }
       if (isRegistrationHttpException(error)) throw error;
       if (isRegistrationDuplicateEmailConstraint(error)) {
-        return this.createNeutralRegistrationTokens(email);
+        throw createEmailRegisteredElsewhere();
       }
       throw createRegistrationUnavailable();
     }
   }
 
-  /**
-   * Success-shaped answer for duplicate registrations: a genuinely signed
-   * token pair over a throwaway identity that is never persisted, matching
-   * the success response exactly so account existence is not disclosed
-   * (#650 item 1). Verification resolves to no user and refresh finds no
-   * stored family, so the credentials are verifiably useless.
-   */
-  private createNeutralRegistrationTokens(email: string): TokenPair {
-    this.logger.warn({
-      event: 'auth.register.neutral_duplicate',
-      emailReference: this.pseudonymizeEmail(email),
-    });
-    return {
-      accessToken: this.tokens.signAccess({
-        sub: randomUUID(),
-        email,
-        firebaseUid: randomUUID(),
-        workspaceId: randomUUID(),
-        role: 'member',
-      }),
-      refreshToken: this.tokens.generateRefreshToken().token,
-      accessTokenExpiresIn: Math.floor(this.accessTtlMs / 1_000),
-    };
-  }
-
-  private pseudonymizeEmail(email: string): string {
-    return createHmac('sha256', this.duplicateEmailPseudonymKey)
-      .update(`auth.register.neutral_duplicate:${email}`)
-      .digest('hex')
-      .slice(0, 32);
+  private async findClaimablePendingVerification(tokenHash: string) {
+    const [row] = await this.db
+      .select({
+        normalizedEmail: pendingEmailVerifications.normalizedEmail,
+        expiresAt: pendingEmailVerifications.expiresAt,
+      })
+      .from(pendingEmailVerifications)
+      .where(
+        and(
+          eq(pendingEmailVerifications.tokenHash, tokenHash),
+          isNull(pendingEmailVerifications.consumedAt),
+          gt(pendingEmailVerifications.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
   }
 
   /** Observability-only snapshot of stranded manual registrations. */

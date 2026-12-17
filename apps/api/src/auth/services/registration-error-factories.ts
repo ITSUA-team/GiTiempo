@@ -16,10 +16,36 @@ export function createRegistrationBadRequest(
 }
 
 /**
- * Internal signal that a registration identity is already taken. The register
- * flow rolls its transaction back and answers with success-shaped throwaway
- * credentials instead of a conflict, so the endpoint never discloses whether
- * an account exists (#650 item 1).
+ * One generic failure for every unusable verification token — unknown,
+ * malformed, expired, already consumed, or superseded by a newer issuance.
+ * The causes are deliberately indistinguishable from the response.
+ */
+export function createInvalidVerificationToken(): BadRequestException {
+  return new BadRequestException({
+    code: 'invalid_verification_token',
+    error: 'BadRequest',
+    message: REGISTRATION_ERROR_MESSAGES.invalid_verification_token,
+  });
+}
+
+/**
+ * The verification token was valid, but an account for the pending address
+ * exists by now. Only a valid-token holder can observe this, so it stays
+ * enumeration-safe (D4).
+ */
+export function createEmailRegisteredElsewhere(): BadRequestException {
+  return new BadRequestException({
+    code: 'email_registered_elsewhere',
+    error: 'BadRequest',
+    message: REGISTRATION_ERROR_MESSAGES.email_registered_elsewhere,
+  });
+}
+
+/**
+ * Internal signal that a registration identity is already taken. The
+ * completion flow rolls its transaction back and answers with the stable
+ * `email_registered_elsewhere` identifier, visible only to a holder of a
+ * valid verification token.
  */
 export class RegistrationIdentityTakenError extends Error {
   constructor() {

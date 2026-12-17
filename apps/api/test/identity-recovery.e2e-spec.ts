@@ -9,6 +9,11 @@ import { ConfigService } from '@nestjs/config';
 import { AuthService } from '../src/auth/services/auth.service';
 import request from 'supertest';
 import { ADMIN_FAKE_TOKEN, bearer, login } from './helpers/auth';
+import {
+  completeRegistration,
+  registerEmailRequest,
+  registerThroughVerification,
+} from './helpers/registration';
 import { DRIZZLE } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
 import { firebaseIdentityReservations } from '../src/auth/schemas/firebase-identity-reservations.schema';
@@ -47,17 +52,19 @@ const AUDIT_ROW_KEYS = [
 type ReservationInsert = typeof firebaseIdentityReservations.$inferInsert;
 
 let requestTracker = 1;
-let registerTracker = 1;
 
 function forwardFor(): string {
   return `10.46.0.${requestTracker++}`;
 }
 
+let dbForRecovery: DrizzleDB | undefined;
+
 function postRegister(app: INestApplication, payload: Record<string, unknown>) {
-  return request(app.getHttpServer())
-    .post('/auth/register')
-    .set('X-Forwarded-For', `10.47.0.${registerTracker++}`)
-    .send(payload);
+  return registerThroughVerification(app, dbForRecovery!, payload as never);
+}
+
+function postComplete(app: INestApplication, payload: Record<string, unknown>) {
+  return registerEmailRequest(app, dbForRecovery!, payload as never);
 }
 
 function getAssess(app: INestApplication, accessToken?: string) {
@@ -155,6 +162,7 @@ describe('Identity recovery (e2e)', () => {
     app.getHttpAdapter().getInstance().set('trust proxy', true);
     await app.init();
     db = app.get<DrizzleDB>(DRIZZLE);
+    dbForRecovery = db;
     tokens = app.get(TokenService);
     firebase = app.get(FIREBASE_ADMIN);
     operatorAccessToken = (await login(app, ADMIN_FAKE_TOKEN)).accessToken;
@@ -252,7 +260,12 @@ describe('Identity recovery (e2e)', () => {
           workspaceName: 'Retained Workspace',
         };
         try {
-          const registration = await postRegister(app, payload);
+          const { token } = await postComplete(app, payload);
+          const registration = await completeRegistration(
+            app,
+            token,
+            payload as never,
+          );
           expect(registration.status).toBe(503);
           await vi.waitFor(() => expect(committedPendingAtDispatch).toBe(true));
           const [reservation] = await db
@@ -281,7 +294,16 @@ describe('Identity recovery (e2e)', () => {
             operatorDecision: 'Attempt to release an uncertain creation',
           });
           expect(resolved.status).toBe(503);
-          expect((await postRegister(app, payload)).status).toBe(503);
+          const retryRequest = await postComplete(app, payload);
+          expect(
+            (
+              await completeRegistration(
+                app,
+                retryRequest.token,
+                payload as never,
+              )
+            ).status,
+          ).toBe(503);
           expect(create).toHaveBeenCalledTimes(1);
           expect(await fetchReservation(db, reservation.id)).toMatchObject({
             state: 'reserved',
@@ -324,7 +346,10 @@ describe('Identity recovery (e2e)', () => {
       workspaceName: 'Retry Workspace',
     };
     try {
-      expect((await postRegister(app, payload)).status).toBe(503);
+      const { token } = await postComplete(app, payload);
+      expect(
+        (await completeRegistration(app, token, payload as never)).status,
+      ).toBe(503);
       const [reservation] = await db
         .select()
         .from(firebaseIdentityReservations)
@@ -363,7 +388,7 @@ describe('Identity recovery (e2e)', () => {
         'registrationFirebaseCreationTimeoutMs',
         previousTimeout,
       );
-      expect((await postRegister(app, payload)).status).toBe(201);
+      expect((await postRegister(app, payload)).status).toBe(200);
     } finally {
       create.mockRestore();
       Reflect.set(
@@ -462,7 +487,7 @@ describe('Identity recovery (e2e)', () => {
         workspaceName: `Reborn Studio ${randomUUID().slice(0, 8)}`,
       };
       const reRegistration = await postRegister(app, payload);
-      expect(reRegistration.status).toBe(201);
+      expect(reRegistration.status).toBe(200);
       expect(typeof reRegistration.body.accessToken).toBe('string');
       expect(typeof reRegistration.body.refreshToken).toBe('string');
 
@@ -554,7 +579,7 @@ describe('Identity recovery (e2e)', () => {
         password: 'password123',
         workspaceName: 'New Workspace',
       });
-      expect(registered.status).toBe(201);
+      expect(registered.status).toBe(200);
       const beforeReservations = await db
         .select()
         .from(firebaseIdentityReservations)

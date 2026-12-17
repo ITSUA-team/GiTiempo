@@ -7,9 +7,15 @@ import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { ADMIN_FAKE_TOKEN, bearer, login } from './helpers/auth';
+import {
+  completeRegistration,
+  registerEmailRequest,
+  registerThroughVerification,
+} from './helpers/registration';
 import { DRIZZLE } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
 import {
+  pendingEmailVerifications,
   refreshTokens,
   invites,
   users,
@@ -30,6 +36,7 @@ import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
 import { sha256Hex } from './helpers/invite-token';
 
 let registerTrackerCounter = 1;
+let dbForRegistration: DrizzleDB | undefined;
 let authTrackerCounter = 1;
 
 function uniqueRegisterPayload() {
@@ -49,9 +56,28 @@ function postRegister(
   app: INestApplication,
   payload: ReturnType<typeof uniqueRegisterPayload>,
 ) {
+  return registerThroughVerification(app, dbForRegistration!, payload);
+}
+
+function postComplete(
+  app: INestApplication,
+  token: string,
+  payload: ReturnType<typeof uniqueRegisterPayload>,
+  overrides: { password?: string; workspaceName?: string } = {},
+) {
+  return completeRegistration(app, token, { ...payload, ...overrides });
+}
+
+function postVerificationPreview(app: INestApplication, token: string) {
+  return request(app.getHttpServer())
+    .get(`/auth/registration/verification/${token}`)
+    .set('X-Forwarded-For', `10.41.${++registerTrackerCounter % 250}.1`);
+}
+
+function postStep1(app: INestApplication, payload: { email: string }) {
   return request(app.getHttpServer())
     .post('/auth/register')
-    .set('X-Forwarded-For', `10.41.0.${registerTrackerCounter++}`)
+    .set('X-Forwarded-For', `10.41.${++registerTrackerCounter % 250}.1`)
     .send(payload);
 }
 
@@ -81,6 +107,7 @@ describe('Auth (e2e)', () => {
     app.getHttpAdapter().getInstance().set('trust proxy', true);
     await app.init();
     db = app.get<DrizzleDB>(DRIZZLE);
+    dbForRegistration = db;
     tokens = app.get(TokenService);
     auth = app.get(AuthService);
     firebase = app.get(FIREBASE_ADMIN);
@@ -227,7 +254,7 @@ describe('Auth (e2e)', () => {
     it('does not let a verified Google identity adopt an unverified manual-registration email', async () => {
       const payload = uniqueRegisterPayload();
       const registration = await postRegister(app, payload);
-      expect(registration.status).toBe(201);
+      expect(registration.status).toBe(200);
       const originalClaims = tokens.verifyAccess(
         registration.body.accessToken as string,
       );
@@ -831,7 +858,8 @@ describe('Auth (e2e)', () => {
           ),
         );
 
-        const registration = postRegister(app, payload).then(
+        const { token } = await registerEmailRequest(app, db, payload);
+        const registration = postComplete(app, token, payload).then(
           (response) => response,
         );
         const firebaseUid = await createdUid;
@@ -1073,12 +1101,34 @@ describe('Auth (e2e)', () => {
     });
   });
 
-  describe('POST /auth/register', () => {
-    it('registers the first owner and returns the normal token pair', async () => {
+  describe('POST /auth/register and the verification completion flow', () => {
+    it('accepts the email-only step-1 request, previews without consuming, and completes with the owner token pair', async () => {
       const payload = uniqueRegisterPayload();
-      const res = await postRegister(app, payload);
+      const { token, step1Body } = await registerEmailRequest(app, db, payload);
 
-      expect(res.status).toBe(201);
+      expect(step1Body).toEqual({});
+
+      const firstPreview = await postVerificationPreview(app, token);
+      const repeatPreview = await postVerificationPreview(app, token);
+      for (const preview of [firstPreview, repeatPreview]) {
+        expect(preview.status).toBe(200);
+        expect(preview.body).toMatchObject({
+          email: payload.email,
+          expiresAt: expect.any(String),
+        });
+      }
+      expect(
+        await db
+          .select({ consumedAt: pendingEmailVerifications.consumedAt })
+          .from(pendingEmailVerifications)
+          .where(
+            sql`lower(btrim(${pendingEmailVerifications.normalizedEmail})) = ${payload.email}`,
+          ),
+      ).toEqual([{ consumedAt: null }]);
+
+      const res = await postComplete(app, token, payload);
+
+      expect(res.status).toBe(200);
       expect(typeof res.body.accessToken).toBe('string');
       expect(typeof res.body.refreshToken).toBe('string');
       expect(typeof res.body.accessTokenExpiresIn).toBe('number');
@@ -1167,103 +1217,40 @@ describe('Auth (e2e)', () => {
       expect(refreshedClaims.role).toBe('admin');
     });
 
-    it('answers duplicate email registrations with a neutral token pair', async () => {
-      const res = await postRegister(app, {
-        ...uniqueRegisterPayload(),
-        email: 'admin@example.com',
-      });
+    it('answers duplicate email registrations with the uniform acceptance and no credentials', async () => {
+      const res = await postStep1(app, { email: 'admin@example.com' });
 
-      expect(res.status).toBe(201);
-      expect(res.body).toMatchObject({
-        accessToken: expect.any(String),
-        refreshToken: expect.any(String),
-        accessTokenExpiresIn: expect.any(Number),
-      });
+      expect(res.status).toBe(202);
+      expect(res.body).toEqual({});
       expect(res.body.code).toBeUndefined();
-
-      const claims = tokens.verifyAccess(res.body.accessToken as string);
-      const [neutralUser] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, claims.sub))
-        .limit(1);
-      expect(neutralUser).toBeUndefined();
-
-      const [refreshRow] = await db
-        .select({ id: refreshTokens.id })
-        .from(refreshTokens)
-        .where(
-          eq(
-            refreshTokens.tokenHash,
-            tokens.hashRefreshToken(res.body.refreshToken as string),
-          ),
-        )
-        .limit(1);
-      expect(refreshRow).toBeUndefined();
-
-      const [adminOwner] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`lower(btrim(${users.email})) = 'admin@example.com'`)
-        .limit(1);
-      expect(adminOwner).toBeDefined();
-      expect(claims.sub).not.toBe(adminOwner?.id);
-
-      const refreshed = await postAuth(app, '/auth/refresh').send({
-        refreshToken: res.body.refreshToken,
-      });
-      expect(refreshed.status).toBe(401);
     });
 
-    it('rejects protected requests authorized with the throwaway duplicate-register access token', async () => {
-      const res = await postRegister(app, {
-        ...uniqueRegisterPayload(),
-        email: 'admin@example.com',
-      });
+    it('rejects step-1 requests with an invalid email before enqueueing', async () => {
+      const before = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(pendingEmailVerifications);
 
-      expect(res.status).toBe(201);
-      const throwawayClaims = tokens.verifyAccess(
-        res.body.accessToken as string,
-      );
-      const [tokenSubject] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, throwawayClaims.sub))
-        .limit(1);
-      expect(tokenSubject).toBeUndefined();
+      const res = await postStep1(app, { email: 'not-an-email' });
 
-      const me = await request(app.getHttpServer())
-        .get('/users/me')
-        .set('Authorization', bearer(res.body.accessToken as string));
-      expect(me.status).toBe(401);
+      expect(res.status).toBe(400);
+      const after = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(pendingEmailVerifications);
+      expect(after[0]?.count).toBe(before[0]?.count);
     });
 
-    it('answers trimmed and case-insensitive duplicate registrations neutrally', async () => {
+    it('answers trimmed and case-insensitive duplicate registrations identically', async () => {
       const payload = uniqueRegisterPayload();
 
       const first = await postRegister(app, payload);
-      expect(first.status).toBe(201);
+      expect(first.status).toBe(200);
       const firstClaims = tokens.verifyAccess(first.body.accessToken as string);
 
       const duplicateEmail = `  ${payload.email.toUpperCase()}  `;
-      const second = await postRegister(app, {
-        ...uniqueRegisterPayload(),
-        email: duplicateEmail,
-      });
+      const second = await postStep1(app, { email: duplicateEmail });
 
-      expect(second.status).toBe(201);
-      expect(second.body.code).toBeUndefined();
-
-      const secondClaims = tokens.verifyAccess(
-        second.body.accessToken as string,
-      );
-
-      const [duplicateUser] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, secondClaims.sub))
-        .limit(1);
-      expect(duplicateUser).toBeUndefined();
+      expect(second.status).toBe(202);
+      expect(second.body).toEqual({});
 
       const [owner] = await db
         .select({ id: users.id })
@@ -1273,7 +1260,6 @@ describe('Auth (e2e)', () => {
         )
         .limit(1);
       expect(owner?.id).toBe(firstClaims.sub);
-      expect(secondClaims.sub).not.toBe(owner?.id);
     });
 
     it('allows duplicate workspace display names and preserves distinct workspace IDs', async () => {
@@ -1283,7 +1269,7 @@ describe('Auth (e2e)', () => {
         ...payload,
         workspaceName,
       });
-      expect(first.status).toBe(201);
+      expect(first.status).toBe(200);
 
       const secondPayload = uniqueRegisterPayload();
       const second = await postRegister(app, {
@@ -1291,7 +1277,7 @@ describe('Auth (e2e)', () => {
         workspaceName: `  ${workspaceName.toUpperCase().replace(' ', '   ')}  `,
       });
 
-      expect(second.status).toBe(201);
+      expect(second.status).toBe(200);
 
       const firstClaims = tokens.verifyAccess(first.body.accessToken as string);
       const secondClaims = tokens.verifyAccess(
@@ -1307,24 +1293,34 @@ describe('Auth (e2e)', () => {
       expect(secondUser).toBeDefined();
     });
 
-    it('maps blank workspace names to invalid_workspace_name', async () => {
-      const res = await postRegister(app, {
-        ...uniqueRegisterPayload(),
+    it('maps blank workspace names to invalid_workspace_name and keeps the token claimable', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const res = await postComplete(app, token, payload, {
         workspaceName: '   ',
       });
 
       expect(res.status).toBe(400);
       expect(res.body.code).toBe('invalid_workspace_name');
+
+      const preview = await postVerificationPreview(app, token);
+      expect(preview.status).toBe(200);
     });
 
-    it('maps weak passwords to weak_password', async () => {
-      const res = await postRegister(app, {
-        ...uniqueRegisterPayload(),
+    it('maps weak passwords to weak_password and keeps the token claimable', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      const res = await postComplete(app, token, payload, {
         password: 'short',
       });
 
       expect(res.status).toBe(400);
       expect(res.body.code).toBe('weak_password');
+
+      const preview = await postVerificationPreview(app, token);
+      expect(preview.status).toBe(200);
     });
 
     it('recovers a timed-out manual registration only from its exact Firebase UID without persisting the password', async () => {
@@ -1348,9 +1344,12 @@ describe('Auth (e2e)', () => {
       timeoutOwner.registrationFirebaseCreationTimeoutMs = 20;
 
       try {
-        const timedOut = await postRegister(app, payload);
+        const { token } = await registerEmailRequest(app, db, payload);
+        const timedOut = await postComplete(app, token, payload);
         expect(timedOut.status).toBe(503);
         expect(timedOut.body.code).toBe('registration_service_unavailable');
+        const preview = await postVerificationPreview(app, token);
+        expect(preview.status).toBe(200);
 
         const [reserved] = await db
           .select()
@@ -1553,7 +1552,8 @@ describe('Auth (e2e)', () => {
       timeoutOwner.registrationFirebaseCreationTimeoutMs = 20;
 
       try {
-        const timedOut = await postRegister(app, payload);
+        const { token } = await registerEmailRequest(app, db, payload);
+        const timedOut = await postComplete(app, token, payload);
         expect(timedOut.status).toBe(503);
         const [reserved] = await db
           .select()
@@ -1588,7 +1588,8 @@ describe('Auth (e2e)', () => {
         rejectFirebaseCreation(new Error('late Firebase network failure'));
         await new Promise((resolve) => setTimeout(resolve, 20));
 
-        const retry = await postRegister(app, payload);
+        const retryRequest = await registerEmailRequest(app, db, payload);
+        const retry = await postComplete(app, retryRequest.token, payload);
         expect(retry.status).toBe(503);
         expect(retry.body.code).toBe('registration_service_unavailable');
         expect(createSpy).toHaveBeenCalledTimes(1);
@@ -1635,7 +1636,8 @@ describe('Auth (e2e)', () => {
         });
 
       try {
-        const failed = await postRegister(app, payload);
+        const { token } = await registerEmailRequest(app, db, payload);
+        const failed = await postComplete(app, token, payload);
         expect(failed.status).toBe(503);
         expect(failed.body.code).toBe('registration_service_unavailable');
         const [reserved] = await db
