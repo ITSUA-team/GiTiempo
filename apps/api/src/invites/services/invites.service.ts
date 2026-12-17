@@ -156,7 +156,7 @@ export class InvitesService {
       );
     }
 
-    await this.db
+    const [updatedRow] = await this.db
       .update(invites)
       .set({ token: sha256Hex(inviteToken) })
       .where(
@@ -165,9 +165,11 @@ export class InvitesService {
           eq(invites.workspaceId, workspaceId),
           eq(invites.status, 'pending'),
         ),
-      );
+      )
+      .returning();
+    if (!updatedRow) throw new NotFoundException('Pending invite not found');
 
-    return this.toResponse(invite);
+    return this.toResponse(updatedRow);
   }
 
   async cancelInvite(workspaceId: string, inviteId: string): Promise<void> {

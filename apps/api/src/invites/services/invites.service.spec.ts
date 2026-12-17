@@ -513,6 +513,7 @@ describe('InvitesService resendInvite', () => {
     linkError?: boolean;
     provisioningError?: boolean;
     reuseExistingUser?: boolean;
+    updateMatchesZeroRows?: boolean;
   }) {
     const inviteRow = {
       ...pendingInvite,
@@ -531,7 +532,10 @@ describe('InvitesService resendInvite', () => {
     const workspaceFrom = vi.fn().mockReturnValue({ where: workspaceWhere });
     const workspaceSelect = { from: workspaceFrom };
 
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
+    const updateReturning = vi
+      .fn()
+      .mockResolvedValue(options?.updateMatchesZeroRows ? [] : [inviteRow]);
+    const updateWhere = vi.fn().mockReturnValue({ returning: updateReturning });
     const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
 
     const db = {
@@ -588,6 +592,7 @@ describe('InvitesService resendInvite', () => {
         auth as never,
       ),
       auth,
+      updateReturning,
       updateSet,
       updateWhere,
     };
@@ -686,5 +691,31 @@ describe('InvitesService resendInvite', () => {
     expect(delivery.deliver).toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
     expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('returns not found when the invite is accepted concurrently so no dead link is masked as success', async () => {
+    const { service, delivery, updateReturning } = makeResendEnv({
+      updateMatchesZeroRows: true,
+    });
+
+    await expect(
+      service.resendInvite('workspace-1', 'invite-1'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(delivery.deliver).toHaveBeenCalledTimes(1);
+    expect(updateReturning).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns not found when the invite is cancelled concurrently so no dead link is masked as success', async () => {
+    const { service, delivery, updateReturning } = makeResendEnv({
+      updateMatchesZeroRows: true,
+    });
+
+    await expect(
+      service.resendInvite('workspace-1', 'invite-1'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(delivery.deliver).toHaveBeenCalledTimes(1);
+    expect(updateReturning).toHaveBeenCalledTimes(1);
   });
 });
