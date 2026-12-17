@@ -1215,6 +1215,29 @@ describe('Auth (e2e)', () => {
       expect(refreshed.status).toBe(401);
     });
 
+    it('rejects protected requests authorized with the throwaway duplicate-register access token', async () => {
+      const res = await postRegister(app, {
+        ...uniqueRegisterPayload(),
+        email: 'admin@example.com',
+      });
+
+      expect(res.status).toBe(201);
+      const throwawayClaims = tokens.verifyAccess(
+        res.body.accessToken as string,
+      );
+      const [tokenSubject] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, throwawayClaims.sub))
+        .limit(1);
+      expect(tokenSubject).toBeUndefined();
+
+      const me = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('Authorization', bearer(res.body.accessToken as string));
+      expect(me.status).toBe(401);
+    });
+
     it('answers trimmed and case-insensitive duplicate registrations neutrally', async () => {
       const payload = uniqueRegisterPayload();
 
