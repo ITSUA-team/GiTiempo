@@ -17,6 +17,7 @@ import {
 } from '../src/db/schema';
 import { InviteDeliveryService } from '../src/invites/services/invite-delivery.service';
 import { bearer, login } from './helpers/auth';
+import { sha256Hex } from './helpers/invite-token';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
 
 async function createResendTestApp(options?: {
@@ -124,25 +125,27 @@ describe('Invite negative paths (e2e)', () => {
     email: string,
     overrides?: Partial<typeof invites.$inferInsert>,
   ) {
+    const rawToken = `token-${randomUUID()}`;
     return db
       .insert(invites)
       .values({
         workspaceId,
         email,
-        token: `token-${randomUUID()}`,
+        token: sha256Hex(rawToken),
         invitedBy: adminUserId,
         role: 'member',
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
         ...overrides,
       })
-      .returning();
+      .returning()
+      .then((rows) => ({ row: rows[0]!, rawToken }));
   }
 
   describe('POST /invites — duplicate pending', () => {
     const dupEmail = `dup-${randomUUID()}@example.com`;
 
     it('creates first invite via DB and detects duplicate via API → 409', async () => {
-      const [row] = await insertInvite(dupEmail);
+      const { row } = await insertInvite(dupEmail);
       expect(row).toBeDefined();
 
       const res = await request(app.getHttpServer())
@@ -247,7 +250,7 @@ describe('Invite negative paths (e2e)', () => {
 
     it('rejects non-pending invite → 404', async () => {
       const email = `accepted-${randomUUID()}@example.com`;
-      const [row] = await insertInvite(email, { status: 'accepted' });
+      const { row } = await insertInvite(email, { status: 'accepted' });
 
       const res = await request(app.getHttpServer())
         .delete(`/invites/${row!.id}`)
@@ -257,16 +260,17 @@ describe('Invite negative paths (e2e)', () => {
   });
 
   describe('POST /invites/:id/resend', () => {
-    it('resends an existing pending invite without changing identity or creating membership', async () => {
+    it('delivers a fresh token, swaps the stored digest, and invalidates the old link', async () => {
       const resendApp = await createResendTestApp();
 
       try {
+        const rawToken = `token-${randomUUID()}`;
         const [row] = await resendApp.db
           .insert(invites)
           .values({
             workspaceId: resendApp.workspace.id,
             email: `resend-success-${randomUUID()}@example.com`,
-            token: `token-${randomUUID()}`,
+            token: sha256Hex(rawToken),
             invitedBy: resendApp.adminUserId,
             role: 'member',
             expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -294,6 +298,34 @@ describe('Invite negative paths (e2e)', () => {
         });
         expect(res.body).not.toHaveProperty('token');
 
+        const delivered = resendApp.delivery.deliver.mock.calls[0]?.[0] as
+          | { inviteUrl?: string }
+          | undefined;
+        const freshToken = delivered?.inviteUrl
+          ? new URL(delivered.inviteUrl).searchParams.get('token')
+          : null;
+        if (!freshToken) {
+          throw new Error('Expected fresh token in delivered invite URL');
+        }
+        expect(freshToken).not.toBe(rawToken);
+        expect(resendApp.firebase.createUnclaimedUser).toHaveBeenCalledWith(
+          expect.objectContaining({ email: row!.email }),
+        );
+        expect(
+          resendApp.firebase.generatePasswordSetupLink,
+        ).toHaveBeenCalledWith(
+          row!.email,
+          `http://localhost:5173/invites/accept?token=${freshToken}`,
+        );
+        expect(resendApp.delivery.deliver).toHaveBeenCalledWith(
+          expect.objectContaining({
+            email: row!.email,
+            inviteUrl: `http://localhost:5173/invites/accept?token=${freshToken}`,
+            passwordSetupUrl: 'https://firebase.test/reset',
+            workspaceName: resendApp.workspace.name,
+          }),
+        );
+
         const [persistedInvite] = await resendApp.db
           .select()
           .from(invites)
@@ -304,32 +336,23 @@ describe('Invite negative paths (e2e)', () => {
           .from(workspaceMembers)
           .where(eq(workspaceMembers.workspaceId, resendApp.workspace.id));
 
-        expect(resendApp.firebase.createUnclaimedUser).toHaveBeenCalledWith(
-          expect.objectContaining({ email: row!.email }),
-        );
-        expect(
-          resendApp.firebase.generatePasswordSetupLink,
-        ).toHaveBeenCalledWith(
-          row!.email,
-          `http://localhost:5173/invites/accept?token=${row!.token}`,
-        );
-        expect(resendApp.delivery.deliver).toHaveBeenCalledWith(
-          expect.objectContaining({
-            email: row!.email,
-            inviteUrl: `http://localhost:5173/invites/accept?token=${row!.token}`,
-            passwordSetupUrl: 'https://firebase.test/reset',
-            workspaceName: resendApp.workspace.name,
-          }),
-        );
         expect(after?.value ?? 0).toBe(before?.value ?? 0);
         expect(persistedInvite).toMatchObject({
           id: row!.id,
-          token: row!.token,
+          token: sha256Hex(freshToken),
           status: 'pending',
         });
         expect(persistedInvite?.expiresAt.toISOString()).toBe(
           row!.expiresAt.toISOString(),
         );
+
+        const staleAccept = await request(resendApp.app.getHttpServer())
+          .post('/invites/accept')
+          .send({
+            token: rawToken,
+            firebaseIdToken: 'test:stale:stale@example.com:Stale',
+          });
+        expect(staleAccept.status).toBe(404);
       } finally {
         await resendApp.app.close();
       }
@@ -349,13 +372,12 @@ describe('Invite negative paths (e2e)', () => {
 
     it('rejects accepted invite → 404', async () => {
       const email = `accepted-resend-${randomUUID()}@example.com`;
-      const [row] = await insertInvite(email, { status: 'accepted' });
+      const { row } = await insertInvite(email, { status: 'accepted' });
       const before = await memberCount();
 
       const res = await request(app.getHttpServer())
         .post(`/invites/${row!.id}/resend`)
         .set('Authorization', bearer(adminToken));
-
       expect(res.status).toBe(404);
       expect(res.body.message).toBe('Pending invite not found');
       expect(await memberCount()).toBe(before);
@@ -377,7 +399,7 @@ describe('Invite negative paths (e2e)', () => {
           .values({
             workspaceId: otherWorkspace.id,
             email: `cross-${randomUUID()}@example.com`,
-            token: `token-${randomUUID()}`,
+            token: sha256Hex(`token-${randomUUID()}`),
             invitedBy: adminUserId,
             role: 'member',
             expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -402,7 +424,7 @@ describe('Invite negative paths (e2e)', () => {
     });
 
     it('rejects expired pending invite → 410', async () => {
-      const [row] = await insertInvite(
+      const { row } = await insertInvite(
         `expired-resend-${randomUUID()}@example.com`,
         {
           expiresAt: new Date('2020-01-01T00:00:00Z'),
@@ -413,13 +435,12 @@ describe('Invite negative paths (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post(`/invites/${row!.id}/resend`)
         .set('Authorization', bearer(adminToken));
-
       expect(res.status).toBe(410);
       expect(res.body.message).toBe('Invite has expired');
       expect(await memberCount()).toBe(before);
     });
 
-    it('keeps membership count unchanged when resend delivery fails', async () => {
+    it('keeps membership count unchanged and preserves prior digest when resend delivery fails', async () => {
       const resendApp = await createResendTestApp({
         deliveryError: new Error('SMTP failed'),
       });
@@ -433,12 +454,13 @@ describe('Invite negative paths (e2e)', () => {
           return countRow?.value ?? 0;
         }
 
+        const rawToken = `token-${randomUUID()}`;
         const [row] = await resendApp.db
           .insert(invites)
           .values({
             workspaceId: resendApp.workspace.id,
             email: `delivery-failure-resend-${randomUUID()}@example.com`,
-            token: `token-${randomUUID()}`,
+            token: sha256Hex(rawToken),
             invitedBy: resendApp.adminUserId,
             role: 'member',
             expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -464,13 +486,21 @@ describe('Invite negative paths (e2e)', () => {
         expect(persistedInvite).toMatchObject({
           id: row!.id,
           workspaceId: resendApp.workspace.id,
-          token: row!.token,
+          token: sha256Hex(rawToken),
           role: row!.role,
           status: 'pending',
         });
         expect(persistedInvite?.expiresAt.toISOString()).toBe(
           row!.expiresAt.toISOString(),
         );
+
+        const stillAcceptable = await request(resendApp.app.getHttpServer())
+          .post('/invites/accept')
+          .send({
+            token: rawToken,
+            firebaseIdToken: 'test:wrong-identity:wrong@example.com:Wrong',
+          });
+        expect(stillAcceptable.status).toBe(403);
       } finally {
         await resendApp.app.close();
       }
@@ -479,26 +509,28 @@ describe('Invite negative paths (e2e)', () => {
 
   describe('POST /invites/accept', () => {
     it('rejects missing firebaseIdToken → 400', async () => {
-      const [row] = await insertInvite(
+      const { rawToken } = await insertInvite(
         `missing-token-${randomUUID()}@example.com`,
       );
 
       const res = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
         });
 
       expect(res.status).toBe(400);
     });
 
     it('rejects legacy password payload fields → 400', async () => {
-      const [row] = await insertInvite(`legacy-${randomUUID()}@example.com`);
+      const { rawToken } = await insertInvite(
+        `legacy-${randomUUID()}@example.com`,
+      );
 
       const res = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: 'test:legacy:legacy@example.com:Legacy User',
           password: 'password123',
         });
@@ -507,12 +539,14 @@ describe('Invite negative paths (e2e)', () => {
     });
 
     it('rejects legacy browser account-creation shaped payload → 400', async () => {
-      const [row] = await insertInvite(`signup-${randomUUID()}@example.com`);
+      const { rawToken } = await insertInvite(
+        `signup-${randomUUID()}@example.com`,
+      );
 
       const res = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: 'test:signup:signup@example.com:Signup User',
           email: 'signup@example.com',
           confirmPassword: 'password123',
@@ -534,7 +568,7 @@ describe('Invite negative paths (e2e)', () => {
     it('rejects expired invite → 410', async () => {
       const uid = `expired-${randomUUID()}`;
       const email = `${uid}@example.com`;
-      const [row] = await insertInvite(email, {
+      const { rawToken } = await insertInvite(email, {
         expiresAt: new Date('2020-01-01'),
       });
 
@@ -542,7 +576,7 @@ describe('Invite negative paths (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: `test:${uid}:${email}:Expired User`,
         });
       expect(res.status).toBe(410);
@@ -552,12 +586,12 @@ describe('Invite negative paths (e2e)', () => {
     it('rejects already-accepted invite → 409', async () => {
       const uid = `reaccept-${randomUUID()}`;
       const email = `${uid}@example.com`;
-      const [row] = await insertInvite(email);
+      const { rawToken } = await insertInvite(email);
 
       const accept1 = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: `test:${uid}:${email}:User`,
         });
       expect(accept1.status).toBe(204);
@@ -566,7 +600,7 @@ describe('Invite negative paths (e2e)', () => {
       const accept2 = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: `test:${uid}:${email}:User`,
         });
       expect(accept2.status).toBe(409);
@@ -577,13 +611,13 @@ describe('Invite negative paths (e2e)', () => {
       const inviteEmail = `mismatch-${randomUUID()}@example.com`;
       const otherEmail = `other-${randomUUID()}@example.com`;
       const otherUid = `other-${randomUUID()}`;
-      const [row] = await insertInvite(inviteEmail);
+      const { rawToken } = await insertInvite(inviteEmail);
 
       const before = await memberCount();
       const res = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: `test:${otherUid}:${otherEmail}:Other`,
         });
       expect(res.status).toBe(403);
@@ -610,13 +644,13 @@ describe('Invite negative paths (e2e)', () => {
         .limit(1);
       if (!membership) throw new Error('Expected bob membership');
 
-      const [row] = await insertInvite(bobRow.email);
+      const { rawToken } = await insertInvite(bobRow.email);
 
       const before = await memberCount();
       const res = await request(app.getHttpServer())
         .post('/invites/accept')
         .send({
-          token: row!.token,
+          token: rawToken,
           firebaseIdToken: `test:seed-user-2:${bobRow.email}:Bob`,
         });
       expect(res.status).toBe(409);

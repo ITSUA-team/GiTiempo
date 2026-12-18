@@ -24,6 +24,7 @@ services:
       E2E_DATABASE_NAME: gitiempo_e2e
       JWT_ACCESS_SECRET: test-access-secret-32-characters-min
       JWT_REFRESH_SECRET: test-refresh-secret-32-characters-min
+      OAUTH_STATE_SECRET: test-oauth-state-secret-32-chars-min
       INVITES_EMAIL_CONSOLE_FALLBACK: "true"
     depends_on:
       postgres:

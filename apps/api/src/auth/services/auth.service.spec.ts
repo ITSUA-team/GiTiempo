@@ -1,17 +1,19 @@
 import {
-  ConflictException,
+  BadRequestException,
   ForbiddenException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RegisterRequest } from '@gitiempo/shared';
+import type { CompleteRegistrationRequest } from '@gitiempo/shared';
 import { AuthService } from './auth.service';
 import { TokenService } from './token.service';
 import { FirebaseAdminAuthError } from './firebase-admin.interface';
 import { IdentityReservationCoordinator } from './identity-reservation-coordinator';
+import { RegistrationIdentityTakenError } from './registration-error-factories';
 import {
+  pendingEmailVerifications as pendingVerificationsTable,
   firebaseIdentityReservations as reservationsTable,
   firebaseSubjectBindings as bindingsTable,
   users as usersTable,
@@ -51,12 +53,18 @@ const seedMembership = {
   role: 'admin' as const,
 };
 
-const registerInput: RegisterRequest = {
-  email: 'owner@example.com',
+const completeInput: CompleteRegistrationRequest = {
+  token: 'verification-token',
   fullName: 'Owner Person',
-  ownerAcknowledgement: true,
-  password: 'password123',
   workspaceName: 'Acme Studio',
+  password: 'password123',
+  ownerAcknowledgement: true,
+};
+
+const basePendingRow = {
+  id: 'pending-1',
+  normalizedEmail: 'owner@example.com',
+  expiresAt: new Date('2026-12-18T00:00:00.000Z'),
 };
 
 function createActiveRefreshTokenRow(overrides: Record<string, unknown> = {}) {
@@ -188,6 +196,9 @@ describe('AuthService', () => {
     invalidatePendingAuthorizations: ReturnType<typeof vi.fn>;
   };
   let googleIdTokens: { verify: ReturnType<typeof vi.fn> };
+  let registrationEmailQueue: {
+    enqueue: ReturnType<typeof vi.fn>;
+  };
 
   beforeEach(() => {
     tokens = new TokenService(fakeConfig as never);
@@ -296,6 +307,7 @@ describe('AuthService', () => {
       invalidatePendingAuthorizations: vi.fn().mockResolvedValue(undefined),
     };
     googleIdTokens = { verify: vi.fn() };
+    registrationEmailQueue = { enqueue: vi.fn().mockResolvedValue(undefined) };
 
     service = new AuthService(
       fakeConfig as never,
@@ -307,6 +319,7 @@ describe('AuthService', () => {
       members as never,
       githubAccounts as never,
       googleIdTokens as never,
+      registrationEmailQueue as never,
     );
   });
 
@@ -577,8 +590,8 @@ describe('AuthService', () => {
     return { tx, recordedInserts, userRow, workspaceRow, membershipRow };
   }
 
-  /** Register transactions: reservation, then the Firebase + session commit. */
-  function setupRegisterHappyPath() {
+  /** Step-2 happy path: claimable pending row, committed reservation, and a claim transaction. */
+  function setupCompleteRegistrationHappyPath() {
     const reservationRow = {
       id: 'reservation-1',
       firebaseUid: 'firebase-register-1',
@@ -586,8 +599,9 @@ describe('AuthService', () => {
       purpose: 'registration',
       state: 'reserved',
     };
-    db.select = createSelectMock([[]]);
+    db.select = createSelectMock([[{ ...basePendingRow }]]);
     const recordedInserts: RecordedInsert[] = [];
+    const recordedUpdates: RecordedUpdate[] = [];
     const tx = {
       execute: vi.fn().mockResolvedValue(undefined),
       select: createSelectMock([[], [], [reservationRow], []]),
@@ -618,9 +632,9 @@ describe('AuthService', () => {
         ],
         recordedInserts,
       ),
-      update: vi.fn(() => ({
-        set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
-      })),
+      update: createTransactionUpdateMock(recordedUpdates, [
+        [{ email: basePendingRow.normalizedEmail }],
+      ]),
       delete: vi.fn(() => ({
         where: vi.fn().mockResolvedValue(undefined),
       })),
@@ -631,7 +645,19 @@ describe('AuthService', () => {
       email: 'owner@example.com',
       displayName: 'Owner Person',
     });
-    return { tx, recordedInserts };
+    return { tx, recordedInserts, recordedUpdates, reservationRow };
+  }
+
+  /** Serves each db.transaction call from a per-call transaction object. */
+  function queueTransactions(
+    transactions: Array<Record<string, unknown>>,
+  ): void {
+    const queue = [...transactions];
+    db.transaction.mockImplementation(async (callback) => {
+      const tx = queue.shift();
+      if (!tx) throw new Error('Unexpected extra db.transaction call');
+      return callback(tx as never);
+    });
   }
 
   describe('provisionSocialSession', () => {
@@ -853,10 +879,63 @@ describe('AuthService', () => {
   });
 
   describe('register', () => {
-    it('creates the Firebase identity, workspace owner session, and token pair', async () => {
-      const { tx, recordedInserts } = setupRegisterHappyPath();
+    it('enqueues the normalized email and answers without credentials', async () => {
+      await expect(
+        service.register({ email: ' owner@example.com ' }),
+      ).resolves.toBeUndefined();
 
-      const pair = await service.register(registerInput);
+      expect(registrationEmailQueue.enqueue).toHaveBeenCalledWith(
+        'owner@example.com',
+      );
+      expect(db.select).not.toHaveBeenCalled();
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts registered, still-pending, and new addresses identically', async () => {
+      for (const email of [
+        'new.owner@example.com',
+        'admin@example.com',
+        'pending.owner@example.com',
+      ]) {
+        await expect(service.register({ email })).resolves.toBeUndefined();
+        expect(registrationEmailQueue.enqueue).toHaveBeenLastCalledWith(email);
+      }
+
+      expect(db.select).not.toHaveBeenCalled();
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
+    });
+
+    it('answers enqueue failures with the uniform unavailable error across address states', async () => {
+      const failure = new ServiceUnavailableException({
+        code: 'registration_service_unavailable',
+        error: 'ServiceUnavailable',
+        message: 'Registration is temporarily unavailable.',
+      });
+      registrationEmailQueue.enqueue
+        .mockRejectedValueOnce(failure)
+        .mockRejectedValueOnce(failure);
+
+      await expect(
+        service.register({ email: 'new.owner@example.com' }),
+      ).rejects.toBe(failure);
+      await expect(
+        service.register({ email: 'admin@example.com' }),
+      ).rejects.toBe(failure);
+
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('completeRegistration', () => {
+    it('claims the token in the provisioning transaction and issues the owner session', async () => {
+      const { tx, recordedInserts, recordedUpdates } =
+        setupCompleteRegistrationHappyPath();
+
+      const pair = await service.completeRegistration(completeInput);
 
       expect(firebase.createEmailPasswordUser).toHaveBeenCalledWith({
         displayName: 'Owner Person',
@@ -866,6 +945,10 @@ describe('AuthService', () => {
       });
       expect(db.transaction).toHaveBeenCalledTimes(2);
       expect(tx.execute).toHaveBeenCalledTimes(3);
+      expect(recordedUpdates[0]?.table).toBe(pendingVerificationsTable);
+      expect(recordedUpdates[0]?.values).toMatchObject({
+        consumedAt: expect.any(Date),
+      });
       expect(recordedInserts.map(({ table }) => table)).toEqual([
         expect.anything(),
         usersTable,
@@ -881,9 +964,6 @@ describe('AuthService', () => {
       });
       expect(recordedInserts[2]?.values).toMatchObject({
         name: 'Acme Studio',
-      });
-      expect(recordedInserts[3]?.values).toMatchObject({
-        workspaceId: 'workspace-register-1',
       });
       expect(recordedInserts[4]?.values).toMatchObject({
         role: 'admin',
@@ -913,66 +993,283 @@ describe('AuthService', () => {
       expect(payload.email).toBe('owner@example.com');
     });
 
-    it('rejects duplicate local emails before Firebase provisioning', async () => {
-      db.transaction.mockImplementation(async (callback) =>
-        callback({
-          execute: vi.fn(),
-          select: createSelectMock([[seedUserRow]]),
-        }),
-      );
+    it('rejects unknown, expired, consumed, and malformed tokens identically before any account work', async () => {
+      db.select = createSelectMock([[], []]);
 
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(db.transaction).not.toHaveBeenCalled();
       expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
+      expect(firebase.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('answers a failing claimability lookup with the generic 503 before reserving anything', async () => {
+      db.select = createSelectMock([
+        Promise.reject(new Error('db down')) as unknown as unknown[],
+      ]);
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        (error as ServiceUnavailableException).getResponse(),
+      ).toMatchObject({
+        code: 'registration_service_unavailable',
+      });
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
+    });
+
+    it('maps a failing identity reservation database call to the generic 503', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      db.transaction = vi.fn(async () => {
+        throw new Error('db down mid-reservation');
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        (error as ServiceUnavailableException).getResponse(),
+      ).toMatchObject({
+        code: 'registration_service_unavailable',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('fails a taken identity whose token was consumed by the winning completion with the generic token error', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }], []]);
+      db.transaction = vi.fn(async () => {
+        throw new RegistrationIdentityTakenError();
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'invalid_verification_token',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('answers a taken identity with email_registered_elsewhere while the token is still claimable', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new RegistrationIdentityTakenError();
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
       expect(db.transaction).toHaveBeenCalledOnce();
     });
 
-    it('maps Firebase duplicate-email failures to a stable conflict', async () => {
-      db.select = createSelectMock([[]]);
-      firebase.createEmailPasswordUser.mockRejectedValueOnce(
-        new FirebaseAdminAuthError(
-          'auth/email-already-exists',
-          'duplicate email',
-        ),
-      );
+    it('answers the generic token error once a competing reservation resolves and consumes the token', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+        [],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new ServiceUnavailableException({
+          code: 'registration_service_unavailable',
+          error: 'ServiceUnavailable',
+          message: 'identity hold',
+        });
+      });
 
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'invalid_verification_token',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the generic 503 for a reservation hold while the token stays claimable', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+      ]);
+      const graceOwner = service as unknown as {
+        registrationConflictRecheckGraceMs: number;
+      };
+      const previousGrace = graceOwner.registrationConflictRecheckGraceMs;
+      graceOwner.registrationConflictRecheckGraceMs = 0;
+      try {
+        db.transaction = vi.fn(async () => {
+          throw new ServiceUnavailableException({
+            code: 'registration_service_unavailable',
+            error: 'ServiceUnavailable',
+            message: 'identity hold',
+          });
+        });
+
+        const error = await service
+          .completeRegistration(completeInput)
+          .catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(ServiceUnavailableException);
+        expect(
+          (error as ServiceUnavailableException).getResponse(),
+        ).toMatchObject({
+          code: 'registration_service_unavailable',
+        });
+        expect(repo.create).not.toHaveBeenCalled();
+      } finally {
+        graceOwner.registrationConflictRecheckGraceMs = previousGrace;
+      }
+    });
+
+    it('keeps email_registered_elsewhere when the taken-identity re-check query fails', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        Promise.reject(
+          new Error('db down during re-check'),
+        ) as unknown as unknown[],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new RegistrationIdentityTakenError();
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      // The re-check cannot observe whether the token was consumed, so the
+      // unobservable branch keeps the original failure mapping instead of
+      // reporting the loser's race as invalid_verification_token.
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the generic 503 when the hold re-check query fails', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        Promise.reject(
+          new Error('db down during re-check'),
+        ) as unknown as unknown[],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new ServiceUnavailableException({
+          code: 'registration_service_unavailable',
+          error: 'ServiceUnavailable',
+          message: 'identity hold',
+        });
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      // Same unobservable branch through the reservation-hold path: a failed
+      // re-check cannot confirm consumption, so the generic 503 stands.
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        (error as ServiceUnavailableException).getResponse(),
+      ).toMatchObject({
+        code: 'registration_service_unavailable',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+    });
+
+    it('answers a just-created duplicate account race with compensation and email_registered_elsewhere', async () => {
+      const reservationRow = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+        state: 'reserved',
+      };
+      queueTransactions([
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[], []]),
+          insert: createTransactionInsertMock([[reservationRow]]),
+          update: vi.fn(),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservationRow], [seedUserRow]]),
+          insert: vi.fn(),
+          update: createTransactionUpdateMock(
+            [],
+            [[{ email: 'owner@example.com' }]],
+          ),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservationRow], []]),
+          delete: vi.fn(() => ({
+            where: vi.fn().mockResolvedValue(undefined),
+          })),
+        },
+      ]);
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      firebase.createEmailPasswordUser.mockResolvedValueOnce({
+        uid: 'firebase-register-1',
+        email: 'owner@example.com',
+        displayName: 'Owner Person',
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
+      expect(firebase.deleteUser).toHaveBeenCalledWith('firebase-register-1');
+      expect(repo.create).not.toHaveBeenCalled();
       expect(db.transaction).toHaveBeenCalledTimes(3);
     });
 
-    it.each([['users_email_lookup_unique', 'duplicate_email']] as const)(
-      'maps database unique violations for %s back to the shared registration conflict',
-      async (constraint, code) => {
-        const tx = {
+    it('answers a users-table unique violation on the email lookup index with email_registered_elsewhere', async () => {
+      const reservationRow = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+        state: 'reserved',
+      };
+      queueTransactions([
+        {
           execute: vi.fn().mockResolvedValue(undefined),
-          select: createSelectMock([
-            [],
-            [],
-            [
-              {
-                id: 'reservation-1',
-                firebaseUid: 'firebase-register-1',
-                normalizedEmail: 'owner@example.com',
-                purpose: 'registration',
-                state: 'reserved',
-              },
-            ],
-            [],
-            [
-              {
-                id: 'reservation-1',
-                firebaseUid: 'firebase-register-1',
-                normalizedEmail: 'owner@example.com',
-                purpose: 'registration',
-                state: 'reserved',
-              },
-            ],
-            [],
-            [],
-          ]),
+          select: createSelectMock([[], []]),
+          insert: createTransactionInsertMock([[reservationRow]]),
+          update: vi.fn(),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservationRow], []]),
           insert: createTransactionInsertMock([
             [
               {
@@ -982,58 +1279,236 @@ describe('AuthService', () => {
                 state: 'reserved',
               },
             ],
-            { code: '23505', constraint },
+            { code: '23505', constraint: 'users_email_lookup_unique' },
           ]),
-          update: vi.fn(() => ({
-            set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
-          })),
+          update: createTransactionUpdateMock(
+            [],
+            [[{ email: 'owner@example.com' }]],
+          ),
+          delete: vi.fn(),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservationRow], []]),
           delete: vi.fn(() => ({
             where: vi.fn().mockResolvedValue(undefined),
           })),
-        };
-        db.transaction.mockImplementation(async (callback) => callback(tx));
-        firebase.createEmailPasswordUser.mockResolvedValueOnce({
-          uid: 'firebase-register-1',
-          email: 'owner@example.com',
-          displayName: 'Owner Person',
-        });
+        },
+      ]);
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      firebase.createEmailPasswordUser.mockResolvedValueOnce({
+        uid: 'firebase-register-1',
+        email: 'owner@example.com',
+        displayName: 'Owner Person',
+      });
 
-        const error = await service
-          .register(registerInput)
-          .catch((caught) => caught);
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
 
-        expect(error).toBeInstanceOf(ConflictException);
-        expect(error.getResponse()).toMatchObject({ code });
-        expect(firebase.deleteUser).toHaveBeenCalledWith('firebase-register-1');
-      },
-    );
-
-    it('returns service unavailable when Firebase provisioning fails unexpectedly', async () => {
-      db.select = createSelectMock([[]]);
-      firebase.createEmailPasswordUser.mockRejectedValueOnce(
-        new Error('firebase unavailable'),
-      );
-
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
-      expect(db.transaction).toHaveBeenCalledTimes(2);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
+      expect(firebase.deleteUser).toHaveBeenCalledWith('firebase-register-1');
+      expect(repo.create).not.toHaveBeenCalled();
     });
 
-    it('retains a registration reservation after an indeterminate Firebase error', async () => {
-      db.select = createSelectMock([[]]);
+    it('answers a firebase email-already-exists failure with email_registered_elsewhere and releases the reservation', async () => {
+      const reservationRow = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+        state: 'reserved',
+      };
+      queueTransactions([
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[], []]),
+          insert: createTransactionInsertMock([[reservationRow]]),
+          update: vi.fn(),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservationRow], []]),
+          insert: vi.fn(),
+          update: createTransactionUpdateMock(
+            [],
+            [[{ email: 'owner@example.com' }]],
+          ),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([]),
+          insert: vi.fn(),
+          update: vi.fn(),
+          delete: vi.fn(() => ({
+            where: vi.fn().mockResolvedValue(undefined),
+          })),
+        },
+      ]);
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      firebase.createEmailPasswordUser.mockRejectedValueOnce(
+        new FirebaseAdminAuthError('auth/email-already-exists', 'duplicate'),
+      );
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
+      expect(firebase.createEmailPasswordUser).toHaveBeenCalledOnce();
+      expect(firebase.deleteUser).not.toHaveBeenCalled();
+      expect(db.transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('maps a firebase weak-password rejection to weak_password and releases the reservation', async () => {
+      const reservationRow = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+        state: 'reserved',
+      };
+      queueTransactions([
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[], []]),
+          insert: createTransactionInsertMock([[reservationRow]]),
+          update: vi.fn(),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservationRow], []]),
+          insert: vi.fn(),
+          update: createTransactionUpdateMock(
+            [],
+            [[{ email: 'owner@example.com' }]],
+          ),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([]),
+          insert: vi.fn(),
+          update: vi.fn(),
+          delete: vi.fn(() => ({
+            where: vi.fn().mockResolvedValue(undefined),
+          })),
+        },
+      ]);
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      firebase.createEmailPasswordUser.mockRejectedValueOnce(
+        new FirebaseAdminAuthError(
+          'auth/password-does-not-meet-requirements',
+          'weak password',
+        ),
+      );
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'weak_password',
+      });
+      expect(db.transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('retains the reservation after an indeterminate firebase error and answers 503 without a release', async () => {
+      const reservationRow = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+      };
+      queueTransactions([
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[], []]),
+          insert: createTransactionInsertMock([
+            [{ ...reservationRow, state: 'reserved' }],
+          ]),
+          update: vi.fn(),
+        },
+        {
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([
+            [{ ...reservationRow, state: 'reserved' }],
+            [],
+          ]),
+          insert: vi.fn(),
+          update: createTransactionUpdateMock(
+            [],
+            [[{ email: 'owner@example.com' }]],
+          ),
+        },
+      ]);
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
       firebase.createEmailPasswordUser.mockRejectedValueOnce(
         new FirebaseAdminAuthError('auth/internal-error', 'provider failed'),
       );
 
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
       expect(firebase.deleteUser).not.toHaveBeenCalled();
       expect(db.transaction).toHaveBeenCalledTimes(2);
     });
 
-    it('cleans up Firebase users after persistence failures', async () => {
+    it('rolls back the claim after a firebase timeout and keeps the token reusable for a retry', async () => {
+      const authHook = service as unknown as {
+        registrationFirebaseCreationTimeoutMs: number;
+      };
+      const previousTimeout = authHook.registrationFirebaseCreationTimeoutMs;
+      authHook.registrationFirebaseCreationTimeoutMs = 20;
+      try {
+        const { recordedUpdates } = setupCompleteRegistrationHappyPath();
+        firebase.createEmailPasswordUser = vi.fn(
+          () => new Promise(() => undefined),
+        );
+
+        await expect(
+          service.completeRegistration(completeInput),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+        expect(recordedUpdates[0]?.table).toBe(pendingVerificationsTable);
+        expect(db.transaction).toHaveBeenCalledTimes(2);
+        expect(repo.create).not.toHaveBeenCalled();
+
+        setupCompleteRegistrationHappyPath();
+        const pair = await service.completeRegistration(completeInput);
+
+        expect(pair.refreshToken.length).toBeGreaterThan(20);
+        expect(tokens.verifyAccess(pair.accessToken).sub).toBe(
+          'user-register-1',
+        );
+      } finally {
+        authHook.registrationFirebaseCreationTimeoutMs = previousTimeout;
+      }
+    });
+
+    it('returns service unavailable when firebase provisioning fails unexpectedly and releases the reservation', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      firebase.createEmailPasswordUser.mockRejectedValueOnce(
+        new Error('firebase unavailable'),
+      );
+
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+      expect(db.transaction).toHaveBeenCalledTimes(3);
+      expect(firebase.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('cleans up firebase users after persistence failures', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
       const tx = {
         execute: vi.fn().mockResolvedValue(undefined),
         select: createSelectMock([
@@ -1072,9 +1547,10 @@ describe('AuthService', () => {
           ],
           new Error('db failed'),
         ]),
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
-        })),
+        update: createTransactionUpdateMock(
+          [],
+          [[{ email: 'owner@example.com' }]],
+        ),
         delete: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
       };
       db.transaction.mockImplementation(async (callback) => callback(tx));
@@ -1084,14 +1560,14 @@ describe('AuthService', () => {
         displayName: 'Owner Person',
       });
 
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(firebase.deleteUser).toHaveBeenCalledWith('firebase-register-1');
     });
 
     it('treats access-token signing failures as transactional registration failures', async () => {
-      db.select = createSelectMock([[]]);
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
       const txSelect = createSelectMock([
         [],
         [],
@@ -1153,9 +1629,10 @@ describe('AuthService', () => {
         execute: vi.fn().mockResolvedValue(undefined),
         insert: txInsert,
         select: txSelect,
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
-        })),
+        update: createTransactionUpdateMock(
+          [],
+          [[{ email: 'owner@example.com' }]],
+        ),
         delete: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
       };
       let committed = false;
@@ -1173,14 +1650,15 @@ describe('AuthService', () => {
         throw new Error('signing failed');
       });
 
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(committed).toBe(true);
       expect(firebase.deleteUser).toHaveBeenCalledWith('firebase-register-1');
     });
 
-    it('returns service unavailable when cleanup after persistence failure also fails', async () => {
+    it('returns service unavailable when cleanup after a persistence failure also fails', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
       const tx = {
         execute: vi.fn().mockResolvedValue(undefined),
         select: createSelectMock([
@@ -1208,9 +1686,10 @@ describe('AuthService', () => {
           ],
           new Error('db failed'),
         ]),
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
-        })),
+        update: createTransactionUpdateMock(
+          [],
+          [[{ email: 'owner@example.com' }]],
+        ),
       };
       db.transaction.mockImplementation(async (callback) => callback(tx));
       firebase.createEmailPasswordUser.mockResolvedValueOnce({
@@ -1220,67 +1699,49 @@ describe('AuthService', () => {
       });
       firebase.deleteUser.mockRejectedValueOnce(new Error('cleanup failed'));
 
-      await expect(service.register(registerInput)).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.completeRegistration(completeInput),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+  });
+
+  describe('getRegistrationVerification', () => {
+    it('previews the pending verification without consuming or touching any state', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+      ]);
+
+      const first =
+        await service.getRegistrationVerification('verification-token');
+      const second =
+        await service.getRegistrationVerification('verification-token');
+
+      expect(first).toEqual({
+        email: 'owner@example.com',
+        expiresAt: '2026-12-18T00:00:00.000Z',
+      });
+      expect(second).toEqual(first);
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(db.select).toHaveBeenCalledTimes(2);
+      expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
     });
 
-    it('never deletes a Firebase UID that was adopted before guarded compensation', async () => {
-      const reservation = {
-        id: 'reservation-1',
-        firebaseUid: 'firebase-register-1',
-        normalizedEmail: 'owner@example.com',
-        purpose: 'registration',
-        state: 'reserved',
-      };
-      db.transaction.mockImplementation(async (callback) =>
-        callback({
-          execute: vi.fn().mockResolvedValue(undefined),
-          select: createSelectMock([[reservation], [seedUserRow]]),
-          delete: vi.fn(),
-        }),
-      );
-      const { reservations } = service as unknown as {
-        reservations: IdentityReservationCoordinator;
-      };
+    it('answers an unknown token with the generic invalid_verification_token failure', async () => {
+      db.select = createSelectMock([[], []]);
 
-      const compensated = await reservations.compensateKnownRegistrationFailure(
-        reservation,
-        reservation.firebaseUid,
-      );
+      await expect(
+        service.getRegistrationVerification('verification-token'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.getRegistrationVerification('other-token'),
+      ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect(compensated).toBe(false);
-      expect(firebase.deleteUser).not.toHaveBeenCalled();
+      expect(db.transaction).not.toHaveBeenCalled();
     });
+  });
 
-    it('never deletes when a guarded registration reservation became bound', async () => {
-      const reservation = {
-        id: 'reservation-1',
-        firebaseUid: 'firebase-register-1',
-        normalizedEmail: 'owner@example.com',
-        purpose: 'registration',
-        state: 'reserved',
-      };
-      db.transaction.mockImplementation(async (callback) =>
-        callback({
-          execute: vi.fn().mockResolvedValue(undefined),
-          select: createSelectMock([[{ ...reservation, state: 'bound' }]]),
-          delete: vi.fn(),
-        }),
-      );
-      const { reservations } = service as unknown as {
-        reservations: IdentityReservationCoordinator;
-      };
-
-      const compensated = await reservations.compensateKnownRegistrationFailure(
-        reservation,
-        reservation.firebaseUid,
-      );
-
-      expect(compensated).toBe(false);
-      expect(firebase.deleteUser).not.toHaveBeenCalled();
-    });
-
+  describe('pending registration recovery', () => {
     it('does not recover a pending registration after the locked Firebase recheck fails', async () => {
       const reservation = {
         id: 'reservation-1',
@@ -1363,12 +1824,12 @@ describe('AuthService', () => {
       ).reservations;
     }
 
-    it('locks register transactions with email before uid keys on the caller tx', async () => {
-      setupRegisterHappyPath();
+    it('locks completion transactions with email before uid keys on the caller tx', async () => {
+      setupCompleteRegistrationHappyPath();
       const locking = vi.spyOn(reservations(), 'lockIdentityReservationKeys');
       const findByUid = vi.spyOn(reservations(), 'findReservationByUid');
 
-      await service.register(registerInput);
+      await service.completeRegistration(completeInput);
 
       expect(locking.mock.calls.map(([, keys]) => keys)).toEqual([
         ['email:owner@example.com'],
@@ -1376,6 +1837,58 @@ describe('AuthService', () => {
       ]);
       const mainTx = locking.mock.calls[1]![0];
       expect(findByUid).toHaveBeenCalledWith('firebase-register-1', mainTx);
+    });
+
+    it('never deletes a Firebase UID that was adopted before guarded compensation', async () => {
+      const reservation = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+        state: 'reserved',
+      };
+      db.transaction.mockImplementation(async (callback) =>
+        callback({
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[reservation], [seedUserRow]]),
+          delete: vi.fn(),
+        }),
+      );
+
+      const compensated =
+        await reservations().compensateKnownRegistrationFailure(
+          reservation,
+          reservation.firebaseUid,
+        );
+
+      expect(compensated).toBe(false);
+      expect(firebase.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('never deletes when a guarded registration reservation became bound', async () => {
+      const reservation = {
+        id: 'reservation-1',
+        firebaseUid: 'firebase-register-1',
+        normalizedEmail: 'owner@example.com',
+        purpose: 'registration',
+        state: 'reserved',
+      };
+      db.transaction.mockImplementation(async (callback) =>
+        callback({
+          execute: vi.fn().mockResolvedValue(undefined),
+          select: createSelectMock([[{ ...reservation, state: 'bound' }]]),
+          delete: vi.fn(),
+        }),
+      );
+
+      const compensated =
+        await reservations().compensateKnownRegistrationFailure(
+          reservation,
+          reservation.firebaseUid,
+        );
+
+      expect(compensated).toBe(false);
+      expect(firebase.deleteUser).not.toHaveBeenCalled();
     });
 
     it('locks recovery with email before uid and passes the caller tx through', async () => {

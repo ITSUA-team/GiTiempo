@@ -10,6 +10,7 @@ export const routeNames = {
   profile: "profile",
   project: "project",
   register: "register",
+  registerComplete: "register-complete",
   resetPassword: "reset-password",
   timeEntries: "time-entries",
 } as const;

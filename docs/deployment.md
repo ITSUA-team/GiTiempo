@@ -84,6 +84,40 @@ The landing uses GA4 only when a valid optional `PUBLIC_GA_MEASUREMENT_ID` is pr
 
 After an authorized non-production deployment, verify a non-personal test URL in Google Tag Assistant and GA4 DebugView: confirm no tag request before consent, then confirm one sanitized `page_view` and the fixed CTA event fields after consent. Record the result with the deployment. Do not use production visitor data for this check. To disable analytics, remove `PUBLIC_GA_MEASUREMENT_ID` from the GitHub Environment and redeploy the landing; alternatively redeploy the prior landing Worker version. Neither path changes the API or authenticated applications.
 
+### SPA Security Headers
+
+Both authenticated apps ship static security response headers with every served asset response, including the SPA fallback document for unknown routes. Each app owns a committed `public/_headers` file (`apps/user-web/public/_headers`, `apps/admin-web/public/_headers`): Vite copies it into `dist/`, and Cloudflare Workers Static Assets applies it at the edge. The file itself is not served, the landing and the API are unaffected, and both apps ship the same policy — a fail-closed union of the staging and production origins, so each environment's policy also lists the other environment's first-party origins. This is acceptable because every listed origin is GiTiempo-controlled.
+
+The origins are derived from committed configuration and deployed artifacts:
+
+- App origins (where `'self'` resolves): the Wrangler routes of each app — `gitiempo.itsua.dev` (staging) and `app.gitiempo.com` (production) for `user-web`; `gitiempo-admin.itsua.dev` (staging) and `admin.gitiempo.com` (production) for `admin-web`
+- API origins: `gitiempo-api.itsua.dev` (staging) and `api.gitiempo.com` (production), from `deploy/github-environment.staging.example.env` and `deploy/github-environment.production.example.env`
+- Firebase auth domains: `gitiempo.firebaseapp.com` (staging project) and `gitiempo-main.firebaseapp.com` (production project), confirmed from the deployed app bundles because the actual `VITE_FIREBASE_AUTH_DOMAIN` values live in GitHub Environment configuration, not in the repository
+
+The settled policy, identical in both `_headers` files:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://gitiempo-api.itsua.dev https://api.gitiempo.com https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com https://*.googleapis.com https://apis.google.com; frame-src 'self' https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+X-Frame-Options: DENY
+```
+
+Notable deliberate openings: `style-src 'unsafe-inline'` is required by the PrimeVue styled mode and Tailwind runtime style injection and cannot execute script; `img-src data: https:` keeps base64 invoice logos and provider- or user-set HTTPS avatar URLs (Google and GitHub avatar hosts included) working; the Google and Firebase endpoints (`apis.google.com`, `www.gstatic.com`, `*.googleapis.com`, and both Firebase auth domains) cover Firebase Auth script loading, REST calls, and the auth iframe. `frame-ancestors 'none'` together with `X-Frame-Options: DENY` forbids embedding either SPA in third-party frames.
+
+After any SPA deploy, verify the headers with `curl -sI` on all four hostnames:
+
+```bash
+curl -sI https://gitiempo.itsua.dev | grep -iE 'content-security-policy|x-frame-options'
+curl -sI https://gitiempo-admin.itsua.dev | grep -iE 'content-security-policy|x-frame-options'
+curl -sI https://app.gitiempo.com | grep -iE 'content-security-policy|x-frame-options'
+curl -sI https://admin.gitiempo.com | grep -iE 'content-security-policy|x-frame-options'
+```
+
+Each response must show `Content-Security-Policy` containing `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Repeat each check against an unknown route path (for example `/nonexistent`): the SPA fallback document must carry the same headers as the entry document.
+
+The headers ship inside each app's static asset deployment, so there is no separate header rollback: roll back by redeploying the previously published Cloudflare Worker version for the affected app only, as described in [Rollback](#rollback). Headers and application revert together, and one SPA's rollback never touches the other SPA, the landing, or the API.
+
+Related security decision: refresh tokens remain stored in browser `localStorage` (`packages/web-shared/src/session-storage.ts`), and this enforced CSP is the XSS mitigation for that storage choice. Migrating refresh-token transport to `HttpOnly` cookies is a separate future change spanning the API, the shared frontend session storage, and both SPAs; it does not ride along with these headers.
+
 ## API Deploys
 
 `@gitiempo/api` deploys to a VPS as a Docker image. GitHub Actions owns release orchestration; the VPS only runs Docker and Docker Compose.
@@ -131,6 +165,8 @@ The Compose stack passes `.env` to the `api` and one-shot `migrate` services wit
 
 `GITHUB_SIGNIN_CLIENT_ID` and `GITHUB_SIGNIN_CLIENT_SECRET` configure backend GitHub sign-in. They belong to a dedicated, identity-only GitHub **OAuth App** (not the GitHub App integration) whose authorization callback is `<APP_URL>/auth/github/callback`; the `user:email` scope is requested in code. They are independent of `GITHUB_APP_*`. The frontend button is gated by `VITE_GITHUB_SIGNIN_ENABLED`; keep that flag off in any environment where these two values are not set, so the button never shows a flow that cannot complete.
 
+`OAUTH_STATE_SECRET` is required and must be at least 32 characters. It is the dedicated secret signing GitHub sign-in state tokens; it must not be shared with the JWT secrets.
+
 `GITHUB_SIGNIN_EXTENSION_REDIRECT_URL` is optional and extends that same flow to the browser extension. It holds the extension's redirect URL (`https://<extension-id>.chromiumapp.org/`), which is where the callback returns the browser — carrying either the one-time handoff code or an error indicator — instead of a web app route. Three things to know before a release:
 
 - The value is **per-environment**, because the extension id of an unpacked development build differs from a published one. There is deliberately no localhost default: a stale default would silently misroute a handoff code rather than fail.
@@ -141,7 +177,11 @@ The extension's transaction is **not** bound by the `gh_oauth_state` cookie the 
 
 Seed users are optional runtime env values consumed only by the seed command. `SEED_ADMIN_EMAIL` and `SEED_ADMIN_FIREBASE_UID` create or update the initial admin membership. `SEED_MEMBER_EMAIL` and `SEED_MEMBER_FIREBASE_UID` create or update a member and assign that user to the seeded `Demo Client` project so the user app has visible project/task data. These values must match real Firebase Auth users; seed does not create Firebase Auth accounts or passwords.
 
-Staging defaults to `NODE_ENV=development` unless the environment overrides it.
+`deploy/api/.env.example` and the API Dockerfile default to `NODE_ENV=production`; staging deployments opt into development explicitly by setting `NODE_ENV=development` in the VPS runtime `.env`.
+
+`SWAGGER_ENABLED` defaults to `false` for production safety; enable it only transiently when a development environment needs the Swagger UI.
+
+The email-verified registration flow adds its own delivery keys next to the invite email settings: `REGISTRATION_VERIFICATION_TOKEN_TTL` (default `24h`; any duration string such as `24h`, `3600s`, or bare seconds) sets how long the single-use completion link stays valid, `REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS` (default `60`) is the per-address resend cooldown enforced by the delivery worker with no client-visible difference, and `REGISTRATION_VERIFICATION_RETENTION_DAYS` (default `30`) sets how long processed and failed registration email jobs and consumed or expired verification records survive before the worker's retention purge removes them. These keys complement the existing `SMTP_*` and `EMAIL_FROM` keys: registration verification email is sent through the same transport and sender configuration. `REGISTRATION_EMAIL_CONSOLE_FALLBACK` (default `false`) logs the token-redacted completion link to console instead of SMTP and, like `INVITES_EMAIL_CONSOLE_FALLBACK`, never wins over `NODE_ENV=production`.
 
 Run seed locally after migrations with:
 
@@ -221,6 +261,7 @@ GitHub Actions stores deploy credentials and environment-specific values.
 | `API_IMAGE` | VPS runtime env / workflow env | Selected GHCR image for Compose rollout and Compose interpolation |
 | `APP_URL` | VPS runtime env | Public API URL used by backend OAuth callback generation |
 | `USER_SPA_URL`, `ADMIN_SPA_URL` | VPS runtime env | Canonical SPA origins used by the API when generating app return links and cross-app redirects |
+| `OAUTH_STATE_SECRET` | VPS runtime env | Required dedicated secret (minimum 32 characters) signing GitHub sign-in state tokens; must not be shared with the JWT secrets |
 | Firebase Authorized Domains / action-code config | Firebase project settings | Must include each deployed `USER_SPA_URL` origin required by invite password setup/reset flows |
 | `INVITES_EMAIL_CONSOLE_FALLBACK_SHOW_SECRETS` | Development only | Optional debug flag for full invite/setup URLs in console fallback; rejected outside `NODE_ENV=development` |
 | Registry credentials | GitHub Actions / GHCR integration | The runner logs into GHCR to push and smoke-test images; the workflow also performs a temporary VPS GHCR login with an ephemeral Docker config only for `docker compose pull` |
@@ -228,6 +269,10 @@ GitHub Actions stores deploy credentials and environment-specific values.
 | API runtime env | VPS secret store or Compose `.env` on server | Not committed to git |
 | `DATABASE_URL` and `POSTGRES_*` | VPS secret store or Compose `.env` on server | `POSTGRES_*` initializes the database container on first start; `DATABASE_URL` connects API/migrations to that database |
 | `SEED_ADMIN_*`, `SEED_MEMBER_*` | VPS runtime env | Optional DB seed users matched to existing Firebase Auth UIDs |
+| `REGISTRATION_VERIFICATION_TOKEN_TTL` | VPS runtime env | Duration string (default `24h`) bounding the validity of single-use registration completion links |
+| `REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS` | VPS runtime env | Per-address resend cooldown in seconds (default `60`), enforced by the registration email worker with no client-visible difference |
+| `REGISTRATION_VERIFICATION_RETENTION_DAYS` | VPS runtime env | Days processed/failed registration email jobs and consumed/expired verification records survive the worker retention purge (default `30`) |
+| `REGISTRATION_EMAIL_CONSOLE_FALLBACK` | VPS runtime env | Default `false`; non-production console fallback that logs the token-redacted registration completion link instead of SMTP; complements `SMTP_*`/`EMAIL_FROM` |
 
 Repository `.env.example` files document names and safe placeholders only. They must not contain real credentials. The VPS runtime example lives in `deploy/api/.env.example`; the shared staging GitHub Environment example lives in `deploy/github-environment.staging.example.env`.
 
@@ -252,5 +297,7 @@ Docker Compose health checks and external deployment smoke checks should use `/c
 Rollback deploys should redeploy a previously published Docker image or Cloudflare Worker version.
 
 Database migrations are not automatically reversible. Any schema rollback requires an explicit migration plan before production rollout.
+
+Migration 0039 re-hashes stored invite tokens in place as SHA-256 digests and is not reversible: plaintext tokens cannot be recovered after it runs. The API shipped with this migration reads both hashed and plaintext tokens, so invites that the previous API instance creates during the deployment window stay resolvable. Rolling back the image keeps the digests, and the previous API cannot resolve hashed rows, so invite links created after the migration ran must be resent. Invite links sent before the migration keep working once the API is rolled forward again, because the new API matches their raw tokens against the stored digests.
 
 Frontend rollback is independent per app. Roll back `landing-web` by redeploying a previously published landing Cloudflare Worker version only; do not redeploy `user-web`, `admin-web`, or the API. Rolling back `user-web` must not roll back `admin-web` unless both were part of the same incident.

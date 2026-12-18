@@ -78,7 +78,12 @@ function createRuntimeMock(
       refreshToken: "refresh-token-next",
     }),
     logoutSession: async () => undefined,
-    registerWorkspaceOwner: async () => ({
+    requestRegistrationEmail: async () => undefined,
+    getRegistrationVerification: async () => ({
+      email: "owner@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }),
+    completeRegistration: async () => ({
       accessToken: "registered-access-token",
       accessTokenExpiresIn: 900,
       refreshToken: "registered-refresh-token",

@@ -2,6 +2,7 @@
  * Idempotent API dev seed script.
  * Run with `pnpm --filter @gitiempo/api db:seed`.
  */
+import { createHash } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
@@ -38,6 +39,9 @@ const CLIENT_ONBOARDING_TASK_ID = '00000000-0000-4000-8000-000000000103';
 const ARCHIVED_TASK_ID = '00000000-0000-4000-8000-000000000104';
 const DEV_INVITE_EMAIL = 'new.member@example.com';
 const DEV_INVITE_TOKEN = 'dev-invite-token';
+const DEV_INVITE_TOKEN_DIGEST = createHash('sha256')
+  .update(DEV_INVITE_TOKEN)
+  .digest('hex');
 
 interface SeedTimeEntry {
   id: string;
@@ -592,7 +596,7 @@ async function main(): Promise<void> {
         id: DEV_INVITE_ID,
         workspaceId: DEFAULT_WORKSPACE_ID,
         email: DEV_INVITE_EMAIL,
-        token: DEV_INVITE_TOKEN,
+        token: DEV_INVITE_TOKEN_DIGEST,
         invitedBy: adminUserId,
         role: 'member',
         status: 'pending',

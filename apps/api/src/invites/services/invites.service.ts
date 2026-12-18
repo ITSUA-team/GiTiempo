@@ -5,6 +5,7 @@ import {
   GoneException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -21,6 +22,7 @@ import {
   type FirebaseAdminService,
 } from '../../auth/services/firebase-admin.interface';
 import { AuthService } from '../../auth/services/auth.service';
+import { sha256Hex } from '../../commons/utils/crypto';
 import { normalizeEmail } from '../../commons/utils/normalize-email';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DrizzleDB } from '../../db/db.types';
@@ -32,12 +34,17 @@ import { InviteDeliveryService } from './invite-delivery.service';
 import { buildInviteAcceptUrl } from './invite-url.helper';
 
 type InviteRow = typeof invites.$inferSelect;
-type InviteWorkspaceRow = Pick<InviteRow, 'email' | 'token'> & {
+
+interface InviteDeliveryDetails {
+  email: string;
+  token: string;
   workspaceName: string;
-};
+}
 
 @Injectable()
 export class InvitesService {
+  private readonly logger = new Logger(InvitesService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(FIREBASE_ADMIN) private readonly firebase: FirebaseAdminService,
@@ -86,14 +93,14 @@ export class InvitesService {
       .limit(1);
     if (!workspace) throw new UnauthorizedException('Unauthorized');
 
-    const token = randomBytes(32).toString('base64url');
+    const inviteToken = randomBytes(32).toString('base64url');
     const row = (
       await this.db
         .insert(invites)
         .values({
           workspaceId,
           email,
-          token,
+          token: sha256Hex(inviteToken),
           invitedBy,
           role: input.role,
           expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -104,7 +111,7 @@ export class InvitesService {
     try {
       await this.deliverInvite({
         email,
-        token: row.token,
+        token: inviteToken,
         workspaceName: workspace.name,
       });
     } catch (error) {
@@ -122,12 +129,6 @@ export class InvitesService {
     workspaceId: string,
     inviteId: string,
   ): Promise<WorkspaceInviteResponse> {
-    const invite = await this.findPendingInviteForWorkspace(
-      workspaceId,
-      inviteId,
-    );
-    this.assertInviteCanBeResent(invite);
-
     const [workspace] = await this.db
       .select({ name: workspaces.name })
       .from(workspaces)
@@ -135,19 +136,71 @@ export class InvitesService {
       .limit(1);
     if (!workspace) throw new UnauthorizedException('Unauthorized');
 
+    const inviteToken = randomBytes(32).toString('base64url');
+    const newTokenHash = sha256Hex(inviteToken);
+
+    // Rotate the digest under the row lock so concurrent resends serialize
+    // and delivery only happens for a committed rotation. The previous digest
+    // is kept so a failed delivery can restore the still-working link.
+    const { previousTokenHash, rotatedRow } = await this.db.transaction(
+      async (tx) => {
+        const [locked] = await tx
+          .select(inviteRowSelection)
+          .from(invites)
+          .where(
+            and(eq(invites.id, inviteId), eq(invites.workspaceId, workspaceId)),
+          )
+          .for('update')
+          .limit(1);
+        if (!locked || locked.status !== 'pending') {
+          throw new NotFoundException('Pending invite not found');
+        }
+        this.assertInviteCanBeResent(locked);
+
+        const previousTokenHash = locked.token;
+        const [rotatedRow] = await tx
+          .update(invites)
+          .set({ token: newTokenHash })
+          .where(eq(invites.id, inviteId))
+          .returning();
+        if (!rotatedRow) {
+          throw new NotFoundException('Pending invite not found');
+        }
+        return { previousTokenHash, rotatedRow };
+      },
+    );
+
     try {
       await this.deliverInvite({
-        email: invite.email,
-        token: invite.token,
+        email: rotatedRow.email,
+        token: inviteToken,
         workspaceName: workspace.name,
       });
     } catch (error) {
+      // Restore only if no later resend has rotated the token again, so the
+      // previous link keeps working and the resend can be retried safely.
+      try {
+        await this.db
+          .update(invites)
+          .set({ token: previousTokenHash })
+          .where(
+            and(eq(invites.id, inviteId), eq(invites.token, newTokenHash)),
+          );
+      } catch (restoreError) {
+        this.logger.error({
+          event: 'invite.resend_restore_failed',
+          error:
+            restoreError instanceof Error
+              ? restoreError.message
+              : String(restoreError),
+        });
+      }
       throw new ServiceUnavailableException(
         error instanceof Error ? error.message : 'Invite delivery failed',
       );
     }
 
-    return this.toResponse(invite);
+    return this.toResponse(rotatedRow);
   }
 
   async cancelInvite(workspaceId: string, inviteId: string): Promise<void> {
@@ -220,33 +273,24 @@ export class InvitesService {
     );
   }
 
-  private async findInviteByToken(token: string): Promise<InviteRow> {
+  private async findInviteByToken(presentedToken: string): Promise<InviteRow> {
     const [row] = await this.db
       .select(inviteRowSelection)
       .from(invites)
-      .where(eq(invites.token, token))
+      .where(eq(invites.token, sha256Hex(presentedToken)))
       .limit(1);
-    if (!row) throw new NotFoundException('Invite not found');
-    return row;
-  }
+    if (row) return row;
 
-  private async findPendingInviteForWorkspace(
-    workspaceId: string,
-    inviteId: string,
-  ): Promise<InviteRow> {
-    const [row] = await this.db
+    // 0039 rollout window: the API instance running before the image swap can
+    // still create invites whose tokens are not hashed yet, so fall back to
+    // the raw token lookup before reporting the invite as missing.
+    const [plainRow] = await this.db
       .select(inviteRowSelection)
       .from(invites)
-      .where(
-        and(eq(invites.id, inviteId), eq(invites.workspaceId, workspaceId)),
-      )
+      .where(eq(invites.token, presentedToken))
       .limit(1);
-
-    if (!row || row.status !== 'pending') {
-      throw new NotFoundException('Pending invite not found');
-    }
-
-    return row;
+    if (!plainRow) throw new NotFoundException('Invite not found');
+    return plainRow;
   }
 
   private assertInviteCanBeAccepted(invite: InviteRow): void {
@@ -264,7 +308,7 @@ export class InvitesService {
     }
   }
 
-  private async deliverInvite(input: InviteWorkspaceRow): Promise<void> {
+  private async deliverInvite(input: InviteDeliveryDetails): Promise<void> {
     const inviteUrl = buildInviteAcceptUrl(this.config, input.token);
     await this.auth.prepareInvitationIdentity(input.email);
     const passwordSetupUrl = await this.firebase.generatePasswordSetupLink(

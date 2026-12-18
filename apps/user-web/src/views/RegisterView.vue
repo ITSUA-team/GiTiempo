@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { StandaloneSplitPage, SurfaceCard } from "@gitiempo/web-shared";
 
+import RegisterEmailSentPanel from "@/components/auth/RegisterEmailSentPanel.vue";
 import RegisterFormPanel from "@/components/auth/RegisterFormPanel.vue";
 import RegisterIntroPanel from "@/components/auth/RegisterIntroPanel.vue";
 import { useRegisterForm } from "@/composables/auth/useRegisterForm";
 
 const {
-  fieldErrors,
+  confirmedEmail,
   handleRegister,
+  handleResend,
   inlineErrorMessage,
+  isResendCooldownActive,
+  isResending,
   isSubmitting,
+  resetToForm,
 } = useRegisterForm();
 </script>
 
@@ -29,8 +34,18 @@ const {
             padding-class="p-6"
             class="w-full max-w-[500px]"
           >
+            <RegisterEmailSentPanel
+              v-if="confirmedEmail"
+              :email="confirmedEmail"
+              :inline-error-message="inlineErrorMessage"
+              :is-resend-cooldown-active="isResendCooldownActive"
+              :is-resending="isResending"
+              @edit-email="resetToForm"
+              @resend="handleResend"
+            />
+
             <RegisterFormPanel
-              :field-errors="fieldErrors"
+              v-else
               :inline-error-message="inlineErrorMessage"
               :is-submitting="isSubmitting"
               @submit="handleRegister"

@@ -15,6 +15,7 @@ import {
   IdentityReservationCoordinator,
   type IdentityReservationUserLookups,
 } from './identity-reservation-coordinator';
+import { RegistrationIdentityTakenError } from './registration-error-factories';
 
 const pgDialect = new PgDialect();
 
@@ -148,7 +149,7 @@ describe('IdentityReservationCoordinator', () => {
   });
 
   describe('reserveRegistrationIdentity', () => {
-    it('refuses when the email already has a local user', async () => {
+    it('signals a taken identity when the email already has a local user', async () => {
       lookups.findUserByEmail.mockResolvedValueOnce({ id: 'user-1' });
       db.transaction.mockImplementation(async (callback) =>
         callback({
@@ -163,11 +164,32 @@ describe('IdentityReservationCoordinator', () => {
           workspaceName: 'Acme',
           ownerAcknowledgement: true,
         }),
-      ).rejects.toBeInstanceOf(ConflictException);
+      ).rejects.toBeInstanceOf(RegistrationIdentityTakenError);
       expect(lookups.findUserByEmail).toHaveBeenCalledWith(
         'user@example.com',
         expect.anything(),
       );
+    });
+
+    it('refuses while another purpose already reserves the email', async () => {
+      const tx = {
+        execute: vi.fn().mockResolvedValue(undefined),
+        select: createSelectMock([
+          [{ ...reservationRow, purpose: 'invitation', state: 'reserved' }],
+        ]),
+      };
+      db.transaction.mockImplementation(async (callback) =>
+        callback(tx as never),
+      );
+
+      await expect(
+        coordinator.reserveRegistrationIdentity({
+          email: 'user@example.com',
+          displayName: 'User',
+          workspaceName: 'Acme',
+          ownerAcknowledgement: true,
+        }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
 
     it.each([{ state: 'reserved' }, { state: 'confirmed' }])(

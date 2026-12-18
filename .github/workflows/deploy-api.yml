@@ -267,6 +267,20 @@ jobs:
              ' .env > \"\$tmp_env\"
              mv \"\$tmp_env\" .env"
 
+          if [ "$DEPLOY_ENV" = "production" ]; then
+            resolved_node_env="$(ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
+              "cd $remote_api_deploy_path && API_IMAGE=$remote_deploy_image docker compose config 2>/dev/null | \
+               awk '
+                 /^ {2}[^ ]/ { in_api = (\$0 ~ /^  api:/) ? 1 : 0; in_env = 0; next }
+                 in_api && /^ {4}environment:\$/ { in_env = 1; next }
+                 in_api && in_env && /^ {6}NODE_ENV:/ { sub(/^ {6}NODE_ENV:[[:space:]]*/, \"\"); sub(/^\"|\\\"\$/, \"\"); print; exit }
+               '")"
+            if [ "$resolved_node_env" != "production" ]; then
+              printf '::error::Production deploy requires the resolved NODE_ENV=production in the Docker Compose service environment on the VPS (docker compose config must resolve it; edit %s/.env on the VPS and rerun the workflow)\n' "$API_DEPLOY_PATH"
+              exit 1
+            fi
+          fi
+
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
             "set -eu
              tmp_docker_config=\$(mktemp -d)

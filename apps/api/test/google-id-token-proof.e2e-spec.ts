@@ -31,6 +31,7 @@ import {
   workspaces,
 } from '../src/db/schema';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
+import { sha256Hex } from './helpers/invite-token';
 
 type GoogleProof = { email: string; subject: string };
 
@@ -187,7 +188,7 @@ describe('Google ID-token login proof (e2e)', () => {
         email,
         invitedBy: admin.id,
         role: 'member',
-        token,
+        token: sha256Hex(token),
         expiresAt: new Date(Date.now() + 60 * 60 * 1_000),
       })
       .returning();
@@ -266,7 +267,7 @@ describe('Google ID-token login proof (e2e)', () => {
         email,
         invitedBy: admin.id,
         role: 'member',
-        token,
+        token: sha256Hex(token),
         expiresAt: new Date(Date.now() + 60 * 60 * 1_000),
       })
       .returning();
@@ -326,7 +327,7 @@ describe('Google ID-token login proof (e2e)', () => {
         email: foundation.email,
         invitedBy: admin.id,
         role: 'member',
-        token,
+        token: sha256Hex(token),
         expiresAt: new Date(Date.now() + 60 * 60 * 1_000),
       })
       .returning();
