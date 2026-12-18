@@ -92,7 +92,7 @@ export function useTopBarTimer(options: UseTopBarTimerOptions = {}) {
     isAuthenticated,
     (authenticated) => {
       if (authenticated) {
-        void prefetchTimerOptions({ client, queryClient, scope: scope.value });
+        void prefetchTimerOptions({ client, queryClient, scope: scope.value, isCurrentScope: taskOptions.captureScopeContext() });
       }
     },
     { immediate: true },

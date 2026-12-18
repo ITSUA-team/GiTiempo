@@ -5,15 +5,16 @@ import {
 } from "@gitiempo/shared";
 import type { ConfirmLike, ToastLike } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
-import { computed, ref, watch, type ComputedRef } from "vue";
+import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 
-import type { UserServerStateScope } from "@/lib/query-keys";
+import { getScopeKey, type UserServerStateScope } from "@/lib/query-keys";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
 
 import {
   isGitHubIssueTaskLookupOption,
   isNewTaskLookupOption,
   isTaskLookupOption,
+  toEntryTaskOption,
   toTaskLookupOption,
   type TaskLookupValue,
 } from "./time-entry-task-lookup";
@@ -32,6 +33,7 @@ interface UseTimeEntryDialogWorkflowOptions {
   dialog: ReturnType<typeof useTimeEntryDialog>;
   ensureProjectsLoaded(force?: boolean): Promise<ProjectResponse[]>;
   mutations: ReturnType<typeof useTimeEntryMutations>;
+  projectsError: Ref<unknown>;
   scope: ComputedRef<UserServerStateScope>;
   taskOptions: ReturnType<typeof useTimeEntryTaskOptions>;
   toast: ToastLike;
@@ -44,6 +46,7 @@ export function useTimeEntryDialogWorkflow({
   dialog,
   ensureProjectsLoaded,
   mutations,
+  projectsError,
   scope,
   taskOptions,
   toast,
@@ -67,6 +70,15 @@ export function useTimeEntryDialogWorkflow({
   );
   const isReconcilingDialogTarget = ref(false);
   let dialogScopeRefreshId = 0;
+  watch(
+    [dialog.isDialogOpen, dialog.dialogMode, dialog.dialogProjectId,
+      () => dialog.editingEntry.value?.id, () => getScopeKey(scope.value)],
+    () => {
+      dialogScopeRefreshId += 1;
+      isReconcilingDialogTarget.value = false;
+    },
+    { flush: "sync" },
+  );
   const canCreateDialogTask = computed(() => {
     const projectId = dialog.dialogProjectId.value;
 
@@ -77,9 +89,15 @@ export function useTimeEntryDialogWorkflow({
   });
 
   function refreshDialogTaskSuggestions(query = ""): void {
+    const entry = dialog.editingEntry.value;
+    const options = dialog.dialogTaskOptions.value;
+    const suggestions = entry && entry.projectId === dialog.dialogProjectId.value &&
+      !isProjectCollectionDenied() && !options.some((task) => task.id === entry.taskId)
+      ? [...options, toEntryTaskOption(entry)]
+      : options;
     dialog.updateTaskSuggestions(
       query,
-      undefined,
+      suggestions,
       canCreateDialogTask.value,
     );
   }
@@ -93,6 +111,20 @@ export function useTimeEntryDialogWorkflow({
     dialog.setNewTaskTitle("");
   }
 
+  function isOriginalEntryTask(task: TaskLookupValue): boolean {
+    const entry = dialog.editingEntry.value;
+    return entry !== null && dialog.dialogMode.value === "edit" &&
+      entry.projectId === dialog.dialogProjectId.value &&
+      isTaskLookupOption(task) && task.id === entry.taskId;
+  }
+
+  function isProjectCollectionDenied(): boolean {
+    return isApiErrorStatus(projectsError.value, [403, 404]);
+  }
+  watch([projectsError, dialog.isDialogOpen], () => {
+    if (dialog.isDialogOpen.value && isProjectCollectionDenied()) dialog.setProjectId(null);
+  });
+
   async function reconcileDialogTargetAfterProjectRefresh(
     nextProjects: ProjectResponse[],
     previousProjects: ProjectResponse[],
@@ -104,15 +136,19 @@ export function useTimeEntryDialogWorkflow({
     if (!dialog.isDialogOpen.value || !projectId) {
       return;
     }
+    if (isProjectCollectionDenied()) {
+      dialog.setProjectId(null);
+      return;
+    }
 
-    const wasVisible = previousProjects.some((project) => project.id === projectId);
-    const isVisible = nextProjects.some((project) => project.id === projectId);
+    const previousProject = previousProjects.find((project) => project.id === projectId);
+    const nextProject = nextProjects.find((project) => project.id === projectId);
 
     // Only clear a current selection after an authoritative visible-projects
     // update removes it. This keeps edit/create state during an ordinary
     // refetch while preventing a dialog from retaining a target after access
     // to its workspace or project is revoked.
-    if (wasVisible && !isVisible) {
+    if (previousProject && !nextProject) {
       if (dialog.dialogMode.value === "create") {
         dialog.setProjectId(null);
         return;
@@ -140,13 +176,14 @@ export function useTimeEntryDialogWorkflow({
       return;
     }
 
-    if (!wasVisible || !isVisible || dialog.dialogMode.value !== "create") {
+    if (!previousProject || !nextProject ||
+        (dialog.dialogMode.value === "edit" && previousProject === nextProject)) {
       return;
     }
 
     // A project can remain visible while one formerly owned task stops being
-    // eligible. Drop the cache before reloading so a successful scope refresh
-    // cannot leave that task selectable in an already-open create dialog.
+    // eligible. Refresh both create and edit targets; the original owned entry
+    // can still be edited without replacing its historical task.
     isReconcilingDialogTarget.value = true;
     taskOptions.invalidateProjectTaskOptions(projectId);
 
@@ -156,24 +193,29 @@ export function useTimeEntryDialogWorkflow({
 
       if (
         refreshId === dialogScopeRefreshId &&
-        dialog.dialogMode.value === "create" &&
+        dialog.isDialogOpen.value &&
         dialog.dialogProjectId.value === projectId &&
         visibleProjects.value.some((project) => project.id === projectId) &&
         isTaskLookupOption(selectedTask) &&
+        !isOriginalEntryTask(selectedTask) &&
         !options.some((task) => task.id === selectedTask.id)
       ) {
         dialog.setTaskValue(null);
+      }
+      if (refreshId === dialogScopeRefreshId && dialog.isDialogOpen.value &&
+          dialog.dialogProjectId.value === projectId) {
+        refreshDialogTaskSuggestions();
       }
     } catch (error) {
       if (
         isApiErrorStatus(error, [403, 404]) &&
         refreshId === dialogScopeRefreshId &&
         dialog.isDialogOpen.value &&
-        dialog.dialogMode.value === "create" &&
         dialog.dialogProjectId.value === projectId
       ) {
-        dialog.setTaskValue(null);
+        if (!isOriginalEntryTask(dialog.dialogTaskValue.value)) dialog.setTaskValue(null);
         dialog.setNewTaskTitle("");
+        refreshDialogTaskSuggestions();
       }
       // Transient failures do not prove that an existing selection is unauthorized.
     } finally {
@@ -211,11 +253,12 @@ export function useTimeEntryDialogWorkflow({
       return;
     }
 
+    const refreshId = dialogScopeRefreshId;
     try {
-      const tasks = await loadDialogProjectTasks(projectId);
+      await loadDialogProjectTasks(projectId);
 
-      if (dialog.dialogProjectId.value === projectId) {
-        dialog.updateTaskSuggestions("", tasks, canCreateDialogTask.value);
+      if (refreshId === dialogScopeRefreshId && dialog.dialogProjectId.value === projectId) {
+        refreshDialogTaskSuggestions();
       }
     } catch {
       // Dialog keeps the request error visible for retryable correction.
@@ -255,11 +298,13 @@ export function useTimeEntryDialogWorkflow({
 
   async function openEditDialog(entry: TimeEntryResponse): Promise<void> {
     dialog.openEditDialogState(entry);
+    let refreshId = dialogScopeRefreshId;
 
     try {
       const projects = await ensureProjectsLoaded();
 
-      if (dialog.editingEntry.value?.id !== entry.id) {
+      if (!dialog.isDialogOpen.value || dialog.editingEntry.value?.id !== entry.id ||
+          dialog.dialogProjectId.value !== entry.projectId) {
         return;
       }
 
@@ -268,10 +313,11 @@ export function useTimeEntryDialogWorkflow({
         return;
       }
 
+      refreshId = dialogScopeRefreshId;
       const options = await loadDialogProjectTasks(entry.projectId);
 
       if (
-        dialog.editingEntry.value?.id === entry.id &&
+        refreshId === dialogScopeRefreshId && dialog.editingEntry.value?.id === entry.id &&
         dialog.dialogProjectId.value === entry.projectId
       ) {
         dialog.setTaskValue(
@@ -282,11 +328,11 @@ export function useTimeEntryDialogWorkflow({
             title: entry.task.title,
           },
         );
-        dialog.updateTaskSuggestions("", options, canCreateDialogTask.value);
+        refreshDialogTaskSuggestions();
       }
     } catch {
       if (
-        dialog.editingEntry.value?.id === entry.id &&
+        refreshId === dialogScopeRefreshId && dialog.editingEntry.value?.id === entry.id &&
         dialog.dialogProjectId.value === entry.projectId
       ) {
         dialog.setTaskFromEntryFallback(entry);
@@ -305,12 +351,9 @@ export function useTimeEntryDialogWorkflow({
       return;
     }
 
-    if (
-      dialog.dialogMode.value === "create" &&
-      !visibleProjects.value.some(
-        (project) => project.id === dialog.dialogProjectId.value,
-      )
-    ) {
+    if (isProjectCollectionDenied() ||
+      (!isOriginalEntryTask(dialog.dialogTaskValue.value) &&
+        !visibleProjects.value.some((project) => project.id === dialog.dialogProjectId.value))) {
       dialog.setProjectId(null);
       return;
     }

@@ -134,7 +134,12 @@ export const useAuthStore = defineStore("auth", () => {
       return [];
     }
     const version = membershipReadVersion;
-    const response = await readMemberships(token);
+    let result: { response: CurrentUserWorkspaceMembershipListResponse } | { error: unknown };
+    try {
+      result = { response: await readMemberships(token) };
+    } catch (error) {
+      result = { error };
+    }
     if (version !== membershipReadVersion || token !== session.accessToken.value) {
       throw new SessionContextChangedError();
     }
@@ -142,12 +147,14 @@ export const useAuthStore = defineStore("auth", () => {
       session.invalidateLocalSession();
       throw new SessionContextChangedError(true);
     }
-    // Focus may have joined the pending shell read. The complete check owns
-    // both the authorization comparison and its resulting cache changes.
+    // Focus may have joined the pending shell read. It owns both outcomes,
+    // including an expired-token retry or error feedback.
     if (focusCheck?.token === token) {
       await focusCheck.promise;
       return workspaceSession.workspaceMemberships.value;
     }
+    if ("error" in result) throw result.error;
+    const { response } = result;
     const previousMemberships = workspaceSession.workspaceMemberships.value;
     if (previousMemberships.length && !sameMembershipAccess(previousMemberships, response.items)) {
       lastAuthorizationCheck = null;
@@ -416,7 +423,8 @@ export const useAuthStore = defineStore("auth", () => {
         previousProfile?.id !== profile.id ||
         previousProfile?.role !== profile.role ||
         previousProfile?.canViewInvoices !== profile.canViewInvoices ||
-        !sameMembershipAccess(previousMemberships, membershipsResponse.items);
+        // The initial empty list is not an established membership context.
+        (previousMemberships.length > 0 && !sameMembershipAccess(previousMemberships, membershipsResponse.items));
 
       if (authorizationChanged) clearAuthenticatedQueryCache();
       setAuthorizationContext(context);

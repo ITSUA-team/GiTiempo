@@ -58,6 +58,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+export function readVisibleProjectsQueryKey(queryKey: QueryKey): UserServerStateScope | null {
+  const [app, scope, feature, resource] = queryKey;
+  if (
+    queryKey.length !== 4 ||
+    app !== "user-web" || feature !== "projects" || resource !== "visible-projects" ||
+    !isRecord(scope)
+  ) return null;
+
+  return scope as UserServerStateScope;
+}
+
 export function readProjectTasksQueryKey(queryKey: QueryKey) {
   const [app, scope, feature, resource, projectId] = queryKey;
   if (
@@ -198,6 +209,8 @@ export const userProjectsKeys = {
     ["user-web", normalizeScope(scope), "project-visibility-history"] as const,
   all: (scope?: UserServerStateScope) =>
     ["user-web", normalizeScope(scope), "projects"] as const,
+  taskLookupAccess: (scope: UserServerStateScope) =>
+    ["user-web", normalizeScope(scope), "task-lookup-access"] as const,
   projectTasks: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,

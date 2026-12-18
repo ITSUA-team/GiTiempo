@@ -48,7 +48,7 @@ const visibleProjectsQuery = useVisibleProjectsQuery({
 });
 const visibleProjects = computed(() => visibleProjectsQuery.data.value ?? []);
 const activeProjects = computed(() => visibleProjects.value.filter((project) => project.isActive));
-const isLoadingProjects = computed(() => visibleProjectsQuery.isPending.value);
+const isLoadingProjects = computed(() => visibleProjectsQuery.isFetching.value);
 const projectsErrorMessage = computed(() =>
   visibleProjectsQuery.error.value
     ? getErrorMessage(visibleProjectsQuery.error.value)
@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
 });
 
 async function ensureProjectsLoaded(force = false): Promise<ProjectResponse[]> {
-  if (!force && visibleProjects.value.length > 0) {
+  if (!force && visibleProjectsQuery.data.value !== undefined) {
     return visibleProjects.value;
   }
 
@@ -98,6 +98,14 @@ async function ensureProjectsLoaded(force = false): Promise<ProjectResponse[]> {
   }
 
   return result.data;
+}
+
+async function refreshVisibleProjects(): Promise<void> {
+  try {
+    await ensureProjectsLoaded(true);
+  } catch {
+    // The query error is rendered in the dialog.
+  }
 }
 
 const dialog = useTimeEntryDialog();
@@ -119,6 +127,7 @@ const dialogWorkflow = useTimeEntryDialogWorkflow({
   dialog,
   ensureProjectsLoaded,
   mutations,
+  projectsError: visibleProjectsQuery.error,
   scope,
   taskOptions,
   toast,
@@ -374,6 +383,7 @@ watch(isDialogOpen, (open) => {
       :projects="activeProjects"
       :projects-error-message="projectsErrorMessage"
       @delete-entry="requestDeleteDialogEntry"
+      @refresh-projects="void refreshVisibleProjects()"
     />
   </section>
 </template>

@@ -98,7 +98,7 @@ function createTask(
   };
 }
 
-function createAccessToken(workspaceId = TEST_IDS.workspace): string {
+function createAccessToken(workspaceId: string = TEST_IDS.workspace): string {
   const payload = globalThis
     .btoa(JSON.stringify({ role: 'member', sub: TEST_IDS.user, workspaceId }))
     .replace(/\+/g, '-')
@@ -185,11 +185,13 @@ function createOwnEntriesResponse(
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((nextResolve) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
     resolve = nextResolve;
+    reject = nextReject;
   });
 
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function createClientMock(): TimeEntriesClient & {
@@ -1339,6 +1341,107 @@ describe('useTopBarTimer', () => {
     );
   });
 
+  it.each([false, true])('ignores delayed task creation from a previous workspace (returned: %s)', async (returnToOriginal) => {
+    const client = createClientMock();
+    const oldProject = createProject(TEST_IDS.project, 'Workspace A project');
+    const newProject = { ...createProject(TEST_IDS.hiddenProject, 'Workspace B project'), workspaceId: TEST_IDS.workspaceOther };
+    const oldTask = createTask(TEST_IDS.task, oldProject.id, 'A task');
+    const newTask = { ...createTask(TEST_IDS.hiddenTask, newProject.id, 'B task'), workspaceId: TEST_IDS.workspaceOther };
+    const createdTask = createTask(TEST_IDS.taskNew, oldProject.id, 'Created in A');
+    const delayedCreation = createDeferred<TaskResponse>();
+    client.listVisibleProjects.mockResolvedValue([oldProject]);
+    client.listGitHubOwners.mockResolvedValue({ items: [] });
+    client.listProjectTasks.mockResolvedValue([oldTask]);
+    client.createTask.mockReturnValueOnce(delayedCreation.promise);
+    const mounted = mountTopBarTimer({ accessToken: createAccessToken(), client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer, toast } = mounted;
+    const authStore = useAuthStore();
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(oldProject.id);
+    topBarTimer.setSelectedTaskId(TOP_BAR_TIMER_NEW_TASK_ID);
+    topBarTimer.setCreateTaskTitle(createdTask.title);
+    await flushPromises();
+    const creation = topBarTimer.createTaskFromDialog();
+    await flushPromises();
+    expect(client.createTask).toHaveBeenCalledTimes(1);
+    expect(topBarTimer.isCreatingTask.value).toBe(true);
+
+    authStore.accessToken = createAccessToken(TEST_IDS.workspaceOther);
+    queryClient.clear();
+    client.listVisibleProjects.mockResolvedValue([newProject]);
+    client.listProjectTasks.mockResolvedValue([newTask]);
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(newProject.id);
+    await flushPromises();
+    topBarTimer.setSelectedTaskId(newTask.id);
+    if (returnToOriginal) {
+      authStore.accessToken = createAccessToken();
+      queryClient.clear();
+      client.listVisibleProjects.mockResolvedValue([oldProject]);
+      client.listProjectTasks.mockResolvedValue([oldTask]);
+      await topBarTimer.openDialog();
+      topBarTimer.setSelectedProjectId(oldProject.id);
+      await flushPromises();
+      topBarTimer.setSelectedTaskId(oldTask.id);
+    }
+    topBarTimer.setCreateTaskTitle('New draft');
+    expect(topBarTimer.isCreatingTask.value).toBe(false);
+    await flushPromises();
+    delayedCreation.resolve(createdTask);
+    await expect(creation).resolves.toBe(false);
+    await flushPromises();
+
+    expect(topBarTimer.selectedTaskId.value).toBe(returnToOriginal ? oldTask.id : newTask.id);
+    expect(topBarTimer.createTaskTitle.value).toBe('New draft');
+    expect(topBarTimer.taskOptions.value).not.toContainEqual(createdTask);
+    const otherScope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspaceOther };
+    expect(queryClient.getQueryData(timerKeys.projectTaskOptions(otherScope, oldProject.id, null))).toBeUndefined();
+    expect(queryClient.getQueryData(timerKeys.projectTaskOptions(otherScope, oldProject.id, 'project'))).toBeUndefined();
+    expect(toast.add).not.toHaveBeenCalledWith(expect.objectContaining({ summary: 'Could not create the task' }));
+  });
+
+  it('does not replace a newer local task creation or expose a stale rejection', async () => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Project');
+    const previous = createDeferred<TaskResponse>();
+    const next = createDeferred<TaskResponse>();
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listGitHubOwners.mockResolvedValue({ items: [] });
+    client.createTask.mockReturnValueOnce(previous.promise).mockReturnValueOnce(next.promise);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { topBarTimer, toast } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    topBarTimer.setSelectedTaskId(TOP_BAR_TIMER_NEW_TASK_ID);
+    topBarTimer.setCreateTaskTitle('First');
+    await flushPromises();
+    const first = topBarTimer.createTaskFromDialog();
+    await flushPromises();
+    topBarTimer.closeDialog();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    topBarTimer.setSelectedTaskId(TOP_BAR_TIMER_NEW_TASK_ID);
+    topBarTimer.setCreateTaskTitle('Second');
+    await flushPromises();
+    const second = topBarTimer.createTaskFromDialog();
+    await flushPromises();
+    previous.reject(new Error('Stale creation'));
+    await expect(first).resolves.toBe(false);
+    expect(topBarTimer.isCreatingTask.value).toBe(true);
+    expect(topBarTimer.createTaskErrorMessage.value).toBeNull();
+    expect(topBarTimer.createTaskTitle.value).toBe('Second');
+    expect(toast.add).not.toHaveBeenCalledWith(expect.objectContaining({ summary: 'Could not create the task' }));
+    const task = createTask(TEST_IDS.taskNew, project.id, 'Second');
+    next.resolve(task);
+    await expect(second).resolves.toBe(true);
+    expect(topBarTimer.selectedTaskId.value).toBe(task.id);
+    expect(topBarTimer.isCreatingTask.value).toBe(false);
+  });
+
   it.each([false, true])('blocks task creation without permission, including revoked access (%s)', async (revokePermission) => {
     const client = createClientMock();
     client.listVisibleProjects.mockResolvedValue([{
@@ -1662,6 +1765,197 @@ describe('useTopBarTimer', () => {
       limit: 30,
       state: 'open',
     });
+  });
+
+  it.each([false, true])('ignores superseded project and GitHub board option loads (cancelled: %s)', async (cancelled) => {
+    const client = createClientMock();
+    const oldProjects = createDeferred<ProjectResponse[]>();
+    const nextProjects = createDeferred<ProjectResponse[]>();
+    const oldBoards = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubProjects']>>>();
+    const nextBoards = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubProjects']>>>();
+    const board = {
+      id: 'PVT_board', number: 7, title: 'Board A', owner: 'org', state: 'open' as const,
+      description: null, url: 'https://github.com/orgs/org/projects/7', updatedAt: '2026-04-21T10:00:00.000Z',
+    };
+    const pagination = { hasNextPage: false, limit: 50, nextPageToken: null };
+    const nextProject = { ...createProject(TEST_IDS.hiddenProject, 'B project'), workspaceId: TEST_IDS.workspaceOther };
+    client.listVisibleProjects.mockReturnValueOnce(oldProjects.promise).mockReturnValueOnce(nextProjects.promise);
+    client.listGitHubOwners.mockResolvedValue({ items: [{ login: 'org', label: 'org', type: 'organization', avatarUrl: null, url: null }] });
+    client.listGitHubProjects.mockReturnValueOnce(oldBoards.promise).mockReturnValueOnce(nextBoards.promise);
+    const mounted = mountTopBarTimer({ accessToken: createAccessToken(), client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer, toast } = mounted;
+    const authStore = useAuthStore();
+    await flushPromises();
+    const oldDialog = topBarTimer.openDialog();
+    await flushPromises();
+    expect(topBarTimer.isLoadingProjects.value).toBe(true);
+    expect(topBarTimer.isLoadingGitHubProjects.value).toBe(true);
+    authStore.accessToken = createAccessToken(TEST_IDS.workspaceOther);
+    const nextDialog = topBarTimer.openDialog();
+    await flushPromises();
+    const oldScope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace };
+    if (cancelled) {
+      await queryClient.cancelQueries({ queryKey: userProjectsKeys.visibleProjects(oldScope) });
+      await queryClient.cancelQueries({ queryKey: timerGithubKeys.boards(oldScope) });
+    }
+    oldProjects.resolve([createProject(TEST_IDS.project, 'A project')]);
+    oldBoards.resolve({ items: [board], pagination: { ...pagination, hasNextPage: true, nextPageToken: 'stale-page' } });
+    await oldDialog;
+    await flushPromises();
+    expect(topBarTimer.isLoadingProjects.value).toBe(true);
+    expect(topBarTimer.isLoadingGitHubProjects.value).toBe(true);
+    expect(topBarTimer.projectOptions.value).toEqual([]);
+    expect(topBarTimer.githubProjectOptions.value).toEqual([]);
+    expect(topBarTimer.projectsErrorMessage.value).toBeNull();
+    expect(topBarTimer.githubProjectsErrorMessage.value).toBeNull();
+    expect(toast.add).not.toHaveBeenCalledWith(expect.objectContaining({ summary: 'Could not load timer task options' }));
+    nextProjects.resolve([nextProject]);
+    nextBoards.resolve({ items: [{ ...board, id: 'PVT_new', title: 'Board B' }], pagination });
+    await nextDialog;
+    expect(topBarTimer.isLoadingProjects.value).toBe(false);
+    expect(topBarTimer.isLoadingGitHubProjects.value).toBe(false);
+    expect(topBarTimer.projectOptions.value).toEqual([nextProject]);
+    expect(topBarTimer.githubProjectOptions.value.map((option) => option.id)).toEqual(['PVT_new']);
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(2);
+    expect(client.listGitHubProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('does not fetch organization boards from old owners after a scope change (cancelled: %s)', async (cancelled) => {
+    const client = createClientMock();
+    const previous = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubOwners']>>>();
+    client.listGitHubOwners.mockReturnValueOnce(previous.promise).mockResolvedValue({ items: [] });
+    const mounted = mountTopBarTimer({ accessToken: createAccessToken(), client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    const oldDialog = topBarTimer.openDialog();
+    await flushPromises();
+    expect(client.listGitHubOwners).toHaveBeenCalledTimes(1);
+    useAuthStore().accessToken = createAccessToken(TEST_IDS.workspaceOther);
+    const newDialog = topBarTimer.openDialog();
+    if (cancelled) {
+      await queryClient.cancelQueries({ queryKey: timerGithubKeys.boards({ userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace }) });
+    }
+    previous.resolve({ items: [{ login: 'org-old', label: 'org-old', type: 'organization', avatarUrl: null, url: null }] });
+    await Promise.all([oldDialog, newDialog]);
+    await flushPromises();
+    expect(client.listGitHubOwners).toHaveBeenCalledTimes(2);
+    expect(client.listGitHubProjects).not.toHaveBeenCalled();
+    expect(topBarTimer.githubProjectAvailability.value).toBe('no-organization');
+    expect(topBarTimer.githubProjectsErrorMessage.value).toBeNull();
+  });
+
+  it('continues shared board pages if only the dialog is closed and reopened', async () => {
+    const client = createClientMock();
+    const previous = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubProjects']>>>();
+    const board = {
+      id: 'PVT_board', number: 7, title: 'Board', owner: 'org', state: 'open' as const,
+      description: null, url: 'https://github.com/orgs/org/projects/7', updatedAt: '2026-04-21T10:00:00.000Z',
+    };
+    client.listGitHubOwners.mockResolvedValue({ items: [{ login: 'org', label: 'org', type: 'organization', avatarUrl: null, url: null }] });
+    client.listGitHubProjects.mockReturnValueOnce(previous.promise).mockResolvedValue({
+      items: [board], pagination: { hasNextPage: false, limit: 50, nextPageToken: null },
+    });
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { topBarTimer } = mounted;
+    await flushPromises();
+    const oldDialog = topBarTimer.openDialog();
+    await flushPromises();
+    expect(client.listGitHubProjects).toHaveBeenCalledTimes(1);
+    topBarTimer.closeDialog();
+    const newDialog = topBarTimer.openDialog();
+    previous.resolve({ items: [], pagination: { hasNextPage: true, limit: 50, nextPageToken: 'next' } });
+    await Promise.all([oldDialog, newDialog]);
+    expect(client.listGitHubOwners).toHaveBeenCalledTimes(1);
+    expect(client.listGitHubProjects).toHaveBeenCalledTimes(2);
+    expect(client.listGitHubProjects).toHaveBeenLastCalledWith('org', { limit: 50, pageToken: 'next' });
+    expect(topBarTimer.githubProjectOptions.value.map((option) => option.id)).toEqual([board.id]);
+  });
+
+  it('does not request the next board-issue page from an old workspace', async () => {
+    const client = createClientMock();
+    const previous = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubProjectIssues']>>>();
+    client.listGitHubOwners.mockResolvedValue({ items: [] });
+    client.listGitHubProjectIssues.mockReturnValueOnce(previous.promise).mockResolvedValue({
+      items: [], pagination: { hasNextPage: false, limit: 30, nextPageToken: null }, skipped: { pullRequests: 0, draftIssues: 0, redacted: 0, unknown: 0 },
+    });
+    const mounted = mountTopBarTimer({ accessToken: createAccessToken(), client });
+    wrappers.push(mounted.wrapper);
+    const { topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedGitHubProjectId('PVT_old');
+    await flushPromises();
+    expect(client.listGitHubProjectIssues).toHaveBeenCalledTimes(1);
+    useAuthStore().accessToken = createAccessToken(TEST_IDS.workspaceOther);
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedGitHubProjectId('PVT_new');
+    await flushPromises();
+    previous.resolve({ items: [], pagination: { hasNextPage: true, limit: 30, nextPageToken: 'stale-page' }, skipped: { pullRequests: 0, draftIssues: 7, redacted: 0, unknown: 0 } });
+    await flushPromises();
+    expect(client.listGitHubProjectIssues).toHaveBeenCalledTimes(2);
+    expect(client.listGitHubProjectIssues).toHaveBeenLastCalledWith('PVT_new', { limit: 30, state: 'open' });
+    expect(topBarTimer.githubProjectDraftCount.value).toBe(0);
+    expect(topBarTimer.tasksErrorMessage.value).toBeNull();
+  });
+
+  it('does not request or cache the next repository-issue page from an old workspace', async () => {
+    const client = createClientMock();
+    const previous = createDeferred<Awaited<ReturnType<TimeEntriesClient['listProjectGitHubIssues']>>>();
+    const oldProject = { ...createProject(TEST_IDS.project, 'Old GitHub project'), source: 'github' as const };
+    const newProject = { ...createProject(TEST_IDS.hiddenProject, 'New project'), workspaceId: TEST_IDS.workspaceOther };
+    client.listGitHubOwners.mockResolvedValue({ items: [] });
+    client.listVisibleProjects.mockResolvedValueOnce([oldProject]).mockResolvedValue([newProject]);
+    client.listProjectGitHubIssues.mockReturnValueOnce(previous.promise);
+    const mounted = mountTopBarTimer({ accessToken: createAccessToken(), client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(oldProject.id);
+    await flushPromises();
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    useAuthStore().accessToken = createAccessToken(TEST_IDS.workspaceOther);
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(newProject.id);
+    await flushPromises();
+    previous.resolve({ items: [], pagination: { hasNextPage: true, limit: 30, nextPageToken: 'stale-page' } });
+    await flushPromises();
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    const oldScope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace };
+    expect(queryClient.getQueryData(timerGithubKeys.repositoryIssuePage(oldScope, oldProject.id, 'stale-page'))).toBeUndefined();
+    expect(queryClient.getQueryData(timerKeys.projectTaskOptions(oldScope, oldProject.id, 'project'))).toBeUndefined();
+    expect(topBarTimer.tasksErrorMessage.value).toBeNull();
+    expect(topBarTimer.selectedProjectId.value).toBe(newProject.id);
+  });
+
+  it('ignores stale GitHub board issue loading after selection changes', async () => {
+    const client = createClientMock();
+    const previous = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubProjectIssues']>>>();
+    const next = createDeferred<Awaited<ReturnType<TimeEntriesClient['listGitHubProjectIssues']>>>();
+    client.listGitHubOwners.mockResolvedValue({ items: [] });
+    client.listGitHubProjectIssues.mockReturnValueOnce(previous.promise).mockReturnValueOnce(next.promise);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer, toast } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedGitHubProjectId('PVT_old');
+    await flushPromises();
+    topBarTimer.setSelectedGitHubProjectId('PVT_new');
+    await flushPromises();
+    await queryClient.cancelQueries({ queryKey: timerGithubKeys.boardIssues(TEST_SCOPE, 'PVT_old') });
+    previous.reject(new Error('Old board error'));
+    await flushPromises();
+    expect(topBarTimer.isLoadingTasks.value).toBe(true);
+    expect(topBarTimer.tasksErrorMessage.value).toBeNull();
+    expect(toast.add).not.toHaveBeenCalledWith(expect.objectContaining({ summary: 'Could not load GitHub project issues' }));
+    next.resolve({ items: [], pagination: { hasNextPage: false, limit: 30, nextPageToken: null }, skipped: { pullRequests: 0, draftIssues: 2, redacted: 0, unknown: 0 } });
+    await flushPromises();
+    expect(topBarTimer.isLoadingTasks.value).toBe(false);
+    expect(topBarTimer.githubProjectDraftCount.value).toBe(2);
   });
 
   it('keeps the GitHub board cache across a timer start', async () => {
@@ -3080,6 +3374,54 @@ describe('useTopBarTimer', () => {
     expect(topBarTimer.tasksErrorMessage.value).toBe('Denied');
   });
 
+  it('does not clear currently authorized task options on denial of an old access-scope read', async () => {
+    const client = createClientMock();
+    const project: ProjectResponse = { ...createProject(TEST_IDS.project, 'Own-time project'), accessScope: 'own-time', capabilities: { canManageTasks: false } };
+    const task: TaskResponse = { ...createTask(TEST_IDS.task, project.id, 'My task'), accessScope: 'own-time', capabilities: { canManageTasks: false } };
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([task]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    topBarTimer.setSelectedTaskId(task.id);
+    await expect(queryClient.fetchQuery({
+      queryKey: userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project'),
+      queryFn: async () => { throw new ApiError('Old denial', { status: 403 }); },
+    })).rejects.toThrow('Old denial');
+    expect(topBarTimer.taskOptions.value).toEqual([task]);
+    expect(topBarTimer.selectedTaskId.value).toBe(task.id);
+    expect(topBarTimer.tasksErrorMessage.value).toBeNull();
+  });
+
+  it('clears locally selectable project/task options on authoritative visible project denial', async () => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Former project');
+    const task = createTask(TEST_IDS.task, project.id, 'Former task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([task]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    topBarTimer.setSelectedTaskId(task.id);
+    await expect(queryClient.fetchQuery({
+      queryKey: userProjectsKeys.visibleProjects(TEST_SCOPE), staleTime: 0,
+      queryFn: async () => { throw new ApiError('Projects denied', { status: 403 }); },
+    })).rejects.toThrow('Projects denied');
+    expect(topBarTimer.projectOptions.value).toEqual([]);
+    expect(topBarTimer.taskOptions.value).toEqual([]);
+    expect(topBarTimer.selectedProjectId.value).toBeNull();
+    expect(topBarTimer.selectedTaskId.value).toBeNull();
+    expect(topBarTimer.projectsErrorMessage.value).toBe('Projects denied');
+  });
+
   it('does not discard a cached open timer picker after a transient task failure', async () => {
     const client = createClientMock();
     const project = createProject(TEST_IDS.project, 'Project Orion');
@@ -3183,5 +3525,266 @@ describe('useTopBarTimer', () => {
 
     expect(topBarTimer.taskOptions.value).toEqual([remainingTask]);
     expect(topBarTimer.isDialogPrimaryActionDisabled.value).toBe(true);
+  });
+
+  it('reuses picker options until the original task freshness deadline, then performs one new read', async () => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Manual project');
+    const oldTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const remainingTask = createTask(TEST_IDS.taskAlt, project.id, 'Remaining task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([oldTask, remainingTask]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { topBarTimer } = mounted;
+    await flushPromises();
+
+    async function openProject() {
+      await topBarTimer.openDialog();
+      topBarTimer.setSelectedProjectId(project.id);
+      await flushPromises();
+    }
+    await openProject();
+    expect(topBarTimer.taskOptions.value).toEqual([oldTask, remainingTask]);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+
+    topBarTimer.closeDialog();
+    await vi.advanceTimersByTimeAsync(29_999);
+    await openProject();
+    expect(topBarTimer.taskOptions.value).toEqual([oldTask, remainingTask]);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+
+    topBarTimer.closeDialog();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    client.listProjectTasks.mockResolvedValue([remainingTask]);
+    await openProject();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(topBarTimer.taskOptions.value).toEqual([remainingTask]);
+  });
+
+  it.each([
+    { closed: false, removed: true },
+    { closed: true, removed: true },
+    { closed: false, removed: false },
+    { closed: true, removed: false },
+  ])('reconciles successful authoritative task changes ($closed closed, $removed omitted)', async ({ closed, removed }) => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Project Orion');
+    const oldTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const remainingTask = createTask(TEST_IDS.taskAlt, project.id, 'Remaining task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listOwnEntries.mockResolvedValue(createOwnEntriesResponse([createCompletedEntry()]));
+    client.listProjectTasks.mockResolvedValue([oldTask, remainingTask]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { topBarTimer, queryClient } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    expect(topBarTimer.taskOptions.value).toEqual([oldTask, remainingTask]);
+    expect(topBarTimer.selectedTaskId.value).toBe(oldTask.id);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    if (closed) topBarTimer.closeDialog();
+
+    const optionsKey = timerKeys.projectTaskOptions(TEST_SCOPE, project.id, 'project');
+    expect(queryClient.getQueryData(optionsKey)).toBeDefined();
+    client.listProjectTasks.mockResolvedValue(
+      removed ? [remainingTask] : [{ ...oldTask, status: 'closed' }, remainingTask],
+    );
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await flushPromises();
+
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(queryClient.getQueryData(optionsKey)).toBeUndefined();
+    expect(topBarTimer.selectedContext.value).toBeNull();
+    expect(topBarTimer.taskOptions.value).toEqual([remainingTask]);
+    expect(topBarTimer.selectedTaskId.value).toBeNull();
+    if (!closed) topBarTimer.closeDialog();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(topBarTimer.taskOptions.value).toEqual([remainingTask]);
+  });
+
+  it('waits for an authoritative task read already running even with fresh picker options', async () => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Project Orion');
+    const oldTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const remainingTask = createTask(TEST_IDS.taskAlt, project.id, 'Remaining task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([oldTask]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    topBarTimer.closeDialog();
+
+    const pending = createDeferred<TaskResponse[]>();
+    client.listProjectTasks.mockReturnValue(pending.promise);
+    const externalRead = queryClient.fetchQuery({
+      queryKey: userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project'),
+      queryFn: () => client.listProjectTasks(project.id),
+      staleTime: 0,
+    });
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(topBarTimer.isLoadingTasks.value).toBe(true);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    pending.resolve([remainingTask]);
+    await externalRead;
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(topBarTimer.taskOptions.value).toEqual([remainingTask]);
+    expect(topBarTimer.isLoadingTasks.value).toBe(false);
+  });
+
+  it('retries a failed task read instead of returning formerly successful picker data', async () => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Project Orion');
+    const oldTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const remainingTask = createTask(TEST_IDS.taskAlt, project.id, 'Remaining task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([oldTask]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    const rawKey = userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project');
+    await expect(queryClient.fetchQuery({
+      queryKey: rawKey,
+      queryFn: async () => { throw new ApiError('Unavailable', { status: 503 }); },
+      staleTime: 0,
+    })).rejects.toThrow('Unavailable');
+    expect(topBarTimer.taskOptions.value).toEqual([oldTask]);
+    client.listProjectTasks.mockResolvedValue([remainingTask]);
+    topBarTimer.closeDialog();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(topBarTimer.taskOptions.value).toEqual([remainingTask]);
+  });
+
+  it.each([404, 503])('does not repeat a GitHub page GET when refreshed local tasks are structurally unchanged (%s)', async (status) => {
+    const client = createClientMock();
+    const project = { ...createProject(TEST_IDS.project, 'GitHub project'), source: 'github' as const };
+    const task = createTask(TEST_IDS.task, project.id, 'Unchanged task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([{ ...task }]);
+    client.listProjectGitHubIssues.mockRejectedValue(new ApiError('GitHub error', { status }));
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    const rawKey = userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project');
+    queryClient.setQueryData(rawKey, [task]);
+    vi.setSystemTime(new Date(Date.now() + 30_001));
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    expect(topBarTimer.taskOptions.value).toEqual([task]);
+    expect(topBarTimer.tasksErrorMessage.value).toBe(status === 404 ? null : 'GitHub error');
+  });
+
+  it('rebuilds a delayed GitHub issue append from the newest successful local tasks without extra reads', async () => {
+    const client = createClientMock();
+    const project = { ...createProject(TEST_IDS.project, 'GitHub project'), source: 'github' as const };
+    const formerTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const remainingTask = createTask(TEST_IDS.taskAlt, project.id, 'Remaining task');
+    const issues = createDeferred<Awaited<ReturnType<TimeEntriesClient['listProjectGitHubIssues']>>>();
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([formerTask]);
+    client.listProjectGitHubIssues.mockReturnValue(issues.promise);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    expect(topBarTimer.isLoadingTasks.value).toBe(true);
+
+    client.listProjectTasks.mockResolvedValue([remainingTask]);
+    await queryClient.fetchQuery({
+      queryKey: userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project'),
+      queryFn: () => client.listProjectTasks(project.id),
+      staleTime: 0,
+    });
+    issues.resolve({
+      items: [{
+        id: 'issue-2', nodeId: 'node-2', number: 2,
+        repository: { fullName: 'octo/repo', name: 'repo', owner: 'octo' },
+        state: 'open', title: 'Visible issue',
+        updatedAt: '2026-04-21T10:00:00.000Z',
+        url: 'https://github.com/octo/repo/issues/2',
+      }],
+      pagination: { hasNextPage: false, limit: 30, nextPageToken: null },
+    });
+    await flushPromises();
+    expect(topBarTimer.taskOptions.value.map((task) => task.title)).toEqual([
+      remainingTask.title, 'Visible issue',
+    ]);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+    expect(topBarTimer.isLoadingTasks.value).toBe(false);
+    expect(queryClient.getQueryData(timerKeys.projectTaskOptions(TEST_SCOPE, project.id, 'project')))
+      .toEqual({ errorMessage: null, taskOptions: topBarTimer.taskOptions.value });
+  });
+
+  it('preserves the valid GitHub issue selection while local tasks are reconciled', async () => {
+    const client = createClientMock();
+    const project = { ...createProject(TEST_IDS.project, 'GitHub project'), source: 'github' as const };
+    const formerTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const materializedTask = {
+      ...createTask(TEST_IDS.taskAlt, project.id, 'Visible issue'),
+      githubIssue: { githubRepo: 'octo/repo', issueNumber: 2 },
+    };
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([formerTask]);
+    client.listProjectGitHubIssues.mockResolvedValue({
+      items: [{
+        id: 'issue-2', nodeId: 'node-2', number: 2,
+        repository: { fullName: 'octo/repo', name: 'repo', owner: 'octo' },
+        state: 'open', title: materializedTask.title,
+        updatedAt: '2026-04-21T10:00:00.000Z',
+        url: 'https://github.com/octo/repo/issues/2',
+      }],
+      pagination: { hasNextPage: false, limit: 30, nextPageToken: null },
+    });
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    const issueOption = topBarTimer.taskOptions.value.find((task) => task.title === materializedTask.title)!;
+    topBarTimer.setSelectedTaskId(issueOption.id);
+    const key = userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project');
+    client.listProjectTasks.mockResolvedValue([]);
+    await queryClient.fetchQuery({ queryKey: key, queryFn: () => client.listProjectTasks(project.id), staleTime: 0 });
+    await flushPromises();
+    expect(topBarTimer.taskOptions.value).toEqual([issueOption]);
+    expect(topBarTimer.selectedTaskId.value).toBe(issueOption.id);
+
+    client.listProjectTasks.mockResolvedValue([materializedTask]);
+    await queryClient.fetchQuery({ queryKey: key, queryFn: () => client.listProjectTasks(project.id), staleTime: 0 });
+    await flushPromises();
+    expect(topBarTimer.taskOptions.value).toEqual([materializedTask]);
+    expect(topBarTimer.selectedTaskId.value).toBe(materializedTask.id);
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
   });
 });

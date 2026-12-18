@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ProjectResponse, TimeEntryResponse } from "@gitiempo/shared";
+import type { ProjectResponse, TaskResponse, TimeEntryResponse } from "@gitiempo/shared";
 import {
   createAppToast,
   EntryActionButton,
@@ -8,7 +8,7 @@ import {
   filterAutocompleteOptions,
 } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
-import { skipToken, useQuery } from "@tanstack/vue-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useConfirm } from "primevue/useconfirm";
 import { useToast } from "primevue/usetoast";
@@ -46,9 +46,11 @@ import { createDefaultTimeEntriesClient } from "@/config/clients";
 import { getScopeKey, userProjectsKeys } from "@/lib/query-keys";
 import { USER_LIST_QUERY_POLICY } from "@/lib/query-policy";
 import { getUserServerStateScope } from "@/lib/server-state-scope";
+import { maySuggestHistoricalTask, recordTaskLookupOmission, type TaskLookupAccess } from "@/lib/task-lookup-access";
 import { useAuthStore } from "@/stores/auth";
 
 const authStore = useAuthStore();
+const queryClient = useQueryClient();
 const client = createDefaultTimeEntriesClient();
 const confirm = useConfirm();
 const toast = useToast();
@@ -136,6 +138,7 @@ const dialogWorkflow = useTimeEntryDialogWorkflow({
   dialog,
   ensureProjectsLoaded: data.ensureProjectsLoaded,
   mutations,
+  projectsError: data.projectsError,
   scope,
   taskOptions,
   toast,
@@ -236,12 +239,20 @@ const selectedTaskProject = computed(
 const selectedProjectTasksQuery = useQuery(
   computed(() => {
     const project = selectedTaskProject.value;
+    const selectedTask = selectedTaskOption.value;
+    const queryKey = userProjectsKeys.projectTasks(scope.value, project?.id, project?.accessScope);
+    const cachedTasks = queryClient.getQueryData<TaskResponse[]>(queryKey);
+    const needsLookup = selectedTask && cachedTasks &&
+      !cachedTasks.some((task) => task.id === selectedTask.id);
 
     return {
       ...USER_LIST_QUERY_POLICY,
+      // A new history entry can refer to a task absent from an older list.
+      // Validate that selection instead of treating the older list as final.
+      ...(needsLookup ? { staleTime: 0 } : {}),
       enabled: isAuthenticated.value,
-      queryKey: userProjectsKeys.projectTasks(scope.value, project?.id, project?.accessScope),
-      queryFn: project && selectedTaskOption.value
+      queryKey,
+      queryFn: project && selectedTask
         ? () => client.listProjectTasks(project.id)
         : skipToken,
     };
@@ -277,12 +288,17 @@ const resolvedSelectedTaskFilter = computed<TaskLookupValue>(() => {
 
   return null;
 });
+const taskLookupAccess = useQuery<TaskLookupAccess>({
+  queryKey: computed(() => userProjectsKeys.taskLookupAccess(scope.value)),
+  queryFn: skipToken,
+});
 const filteredEntryTaskOptions = computed<TaskLookupOption[]>(() => {
   const optionsByTaskId = new Map<string, TaskLookupOption>();
-  const visibleProjectIds = new Set(visibleProjects.value.map((project) => project.id));
+  const visibleById = new Map(visibleProjects.value.map((project) => [project.id, project]));
 
   for (const entry of entries.value) {
-    if (visibleProjectIds.has(entry.projectId) && !optionsByTaskId.has(entry.task.id)) {
+    const project = visibleById.get(entry.projectId);
+    if (project && maySuggestHistoricalTask(taskLookupAccess.data.value, project, entry.task.id, entry.createdAt) && !optionsByTaskId.has(entry.task.id)) {
       optionsByTaskId.set(entry.task.id, toEntryTaskOption(entry));
     }
   }
@@ -336,9 +352,10 @@ watch(visibleProjects, (nextProjects) => {
   projectFilterSuggestions.value = projectFilterSuggestions.value.filter((project) =>
     nextProjectIds.has(project.id),
   );
-  filterTaskSuggestions.value = filterTaskSuggestions.value.filter((task) =>
-    nextProjectIds.has(task.projectId),
-  );
+});
+watch(filteredEntryTaskOptions, (options) => {
+  const allowedIds = new Set(options.map((task) => task.id));
+  filterTaskSuggestions.value = filterTaskSuggestions.value.filter((task) => allowedIds.has(task.id));
 });
 watch(
   [
@@ -357,9 +374,17 @@ watch(
     confirmedSelectedTask,
   ],
   () => {
-    if (!isAuthenticated.value || projectsErrorMessage.value || isLoadingProjects.value) {
+    if (!isAuthenticated.value || isLoadingProjects.value) {
       return;
     }
+
+    if (isApiErrorStatus(data.projectsError.value, [403, 404])) {
+      if (selectedProjectId.value) filters.setProjectValue(null);
+      if (selectedTaskOption.value) filters.setTaskValue(null);
+      return;
+    }
+
+    if (projectsErrorMessage.value) return;
 
     if (selectedProjectId.value && !selectedProjectFilterOption.value) {
       filters.setProjectValue(null);
@@ -376,6 +401,10 @@ watch(
       isApiErrorStatus(selectedProjectTasksQuery.error.value, [403, 404]);
     const taskMissingFromProject = selectedProjectTasksQuery.isSuccess.value &&
       !selectedProjectTasksQuery.isFetching.value && !confirmedSelectedTask.value;
+
+    if (taskMissingFromProject && selectedTaskProject.value) {
+      recordTaskLookupOmission(queryClient, scope.value, selectedTaskProject.value, selectedTaskOption.value.id);
+    }
 
     if (taskProjectUnavailable || taskLookupRejected || taskMissingFromProject) {
       filters.setTaskValue(null);
@@ -406,6 +435,14 @@ function goToActiveTimer(): void {
 
 async function retryLoadEntries(): Promise<void> {
   await data.loadEntries();
+}
+
+async function refreshVisibleProjects(): Promise<void> {
+  try {
+    await data.ensureProjectsLoaded(true);
+  } catch {
+    // The existing project query error watcher owns the feedback.
+  }
 }
 
 function openCreateDialog(day?: string | null): void {
@@ -448,6 +485,7 @@ async function stopTimerForEntry(entry: TimeEntryResponse): Promise<void> {
     <TimeEntriesFilters
       :is-initial-loading-projects="isInitialLoadingProjects"
       :is-loading-projects="isLoadingProjects"
+      :has-visible-projects="visibleProjects.length > 0"
       :project-suggestions="projectFilterSuggestions"
       :projects-error-message="projectsErrorMessage"
       :selected-date-range="selectedDateRange"
@@ -455,6 +493,7 @@ async function stopTimerForEntry(entry: TimeEntryResponse): Promise<void> {
       :selected-task="resolvedSelectedTaskFilter"
       :task-suggestions="filterTaskSuggestions"
       @project-complete="handleProjectFilterComplete"
+      @refresh-projects="void refreshVisibleProjects()"
       @task-search="handleFilterTaskSearch"
       @update:date-range="(value) => void setDateRange(value)"
       @update:project-value="(value) => void setSelectedProjectFilterValue(value)"
@@ -543,6 +582,7 @@ async function stopTimerForEntry(entry: TimeEntryResponse): Promise<void> {
       :projects="visibleProjects"
       :projects-error-message="projectsErrorMessage"
       @delete-entry="requestDeleteDialogEntry"
+      @refresh-projects="void refreshVisibleProjects()"
     />
   </section>
 </template>

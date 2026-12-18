@@ -51,15 +51,23 @@ export function createAuthSessionCore({
   let bootstrapPromise: Promise<void> | null = null;
   let refreshAccessPromise: Promise<string> | null = null;
   let pendingWorkspaceSwitch: symbol | null = null;
+  let activeLogin: symbol | null = null;
 
   let sessionGeneration = 0;
   let appliedRefreshToken: string | null = null;
   let localSessionInvalidated = false;
 
-  function changeSessionContext(preserveWorkspaceSwitch = false): void {
+  function changeSessionContext({
+    preserveWorkspaceSwitch = false,
+    preserveLogin = false,
+  } = {}): void {
     sessionGeneration += 1;
     refreshAccessPromise = null;
     if (!preserveWorkspaceSwitch) pendingWorkspaceSwitch = null;
+    if (!preserveLogin && activeLogin) {
+      activeLogin = null;
+      isSubmitting.value = false;
+    }
   }
 
   function assertSessionContext(generation: number): void {
@@ -192,7 +200,9 @@ export function createAuthSessionCore({
   }
 
   async function refreshStoredAccessToken(): Promise<string> {
-    if (localSessionInvalidated) throw new SessionContextChangedError();
+    if (localSessionInvalidated || (activeLogin && !accessToken.value)) {
+      throw new SessionContextChangedError();
+    }
     if (storedSessionChanged()) rejectReplacedCredential();
     const refreshToken = getRefreshToken();
 
@@ -231,37 +241,30 @@ export function createAuthSessionCore({
     return refreshAccessPromise;
   }
 
-  async function exchangeFirebaseIdToken(
+  function exchangeFirebaseIdToken(
     signInResult: FirebaseSignInResult,
-  ): Promise<void> {
+  ): Promise<TokenPairResponse> {
     const { firebaseIdToken, googleIdToken } = getFirebaseSignInTokens(signInResult);
-    const generation = sessionGeneration;
-    const tokenPair = googleIdToken
-      ? await getAuthRuntime().loginWithFirebaseToken(firebaseIdToken, googleIdToken)
-      : await getAuthRuntime().loginWithFirebaseToken(firebaseIdToken);
-    assertSessionContext(generation);
-
-    await establishSessionFromTokenPair(tokenPair);
+    return googleIdToken
+      ? getAuthRuntime().loginWithFirebaseToken(firebaseIdToken, googleIdToken)
+      : getAuthRuntime().loginWithFirebaseToken(firebaseIdToken);
   }
 
-  // Backend GitHub sign-in returns a one-time handoff code (not a Firebase
-  // token); exchange it for the normal session token pair.
-  async function exchangeGithubHandoff(code: string): Promise<void> {
-    const generation = sessionGeneration;
-    const tokenPair = await getAuthRuntime().exchangeGithubSession(code);
-    assertSessionContext(generation);
-
-    await establishSessionFromTokenPair(tokenPair);
-  }
-
-  async function establishSessionFromTokenPair(
+  async function establishSession(
     tokenPair: TokenPairResponse,
+    preserveLogin = false,
   ): Promise<void> {
-    changeSessionContext();
+    changeSessionContext({ preserveLogin });
+    const generation = sessionGeneration;
     onSessionContextChanged?.();
     applyTokenPair(tokenPair);
     await loadCurrentUser(tokenPair.accessToken);
+    assertProfileContext(generation);
     completeBootstrap();
+  }
+
+  function establishSessionFromTokenPair(tokenPair: TokenPairResponse): Promise<void> {
+    return establishSession(tokenPair);
   }
 
   async function switchWorkspace(
@@ -308,7 +311,7 @@ export function createAuthSessionCore({
       throw error;
     }
     assertRefreshContext(generation, currentRefreshToken);
-    changeSessionContext(true);
+    changeSessionContext({ preserveWorkspaceSwitch: true });
     const switchedGeneration = sessionGeneration;
     onSessionContextChanged?.();
     applyTokenPair(tokenPair);
@@ -330,23 +333,62 @@ export function createAuthSessionCore({
     }
   }
 
-  async function runSubmittingLogin(login: () => Promise<void>): Promise<void> {
-    changeSessionContext();
+  async function runSubmittingLogin(
+    exchange: (assertLoginContext: () => void) => Promise<TokenPairResponse>,
+  ): Promise<void> {
+    const startingCredential = getRefreshToken();
+    const mayClearStartingCredential = !localSessionInvalidated && !storedSessionChanged();
+    changeSessionContext({ preserveLogin: true });
     const generation = sessionGeneration;
+    const operation = Symbol();
+    activeLogin = operation;
     isSubmitting.value = true;
 
+    function ownsStoredCredential(): boolean {
+      return appliedRefreshToken !== null && !storedSessionChanged();
+    }
+
+    function assertLoginContext(): void {
+      assertSessionContext(generation);
+      if (getRefreshToken() !== startingCredential && !ownsStoredCredential()) {
+        rejectReplacedCredential();
+      }
+    }
+
     try {
-      await login();
-    } catch (error) {
-      if (generation === sessionGeneration) clearSessionAndCompleteBootstrap();
-      throw error;
+      let tokenPair: TokenPairResponse;
+      try {
+        assertLoginContext();
+        tokenPair = await exchange(assertLoginContext);
+      } catch (error) {
+        if (error instanceof SessionContextChangedError && generation !== sessionGeneration) {
+          throw error;
+        }
+        assertLoginContext();
+        // A previously invalidated/replaced local session must not erase its
+        // replacement even when that credential predated the login attempt.
+        if (getRefreshToken() === null || mayClearStartingCredential || ownsStoredCredential()) {
+          clearSessionAndCompleteBootstrap();
+        } else {
+          invalidateLocalSession();
+        }
+        throw error;
+      }
+
+      assertLoginContext();
+      await establishSession(tokenPair, true);
+      if (activeLogin !== operation) throw new SessionContextChangedError();
+      assertStoredSessionOwnership();
     } finally {
-      isSubmitting.value = false;
+      if (activeLogin === operation) {
+        activeLogin = null;
+        isSubmitting.value = false;
+      }
     }
   }
 
   function loginWithGithubSession(code: string): Promise<void> {
-    return runSubmittingLogin(() => exchangeGithubHandoff(code));
+    return runSubmittingLogin(() => getAuthRuntime().exchangeGithubSession(code));
   }
 
   function loginWithFirebaseToken(
@@ -362,25 +404,23 @@ export function createAuthSessionCore({
     email: string,
     password: string,
   ): Promise<void> {
-    return runSubmittingLogin(async () => {
-      const generation = sessionGeneration;
+    return runSubmittingLogin(async (assertLoginContext) => {
       const firebaseIdToken = await getAuthRuntime().signInWithEmailPassword(
         email,
         password,
       );
-      assertSessionContext(generation);
+      assertLoginContext();
 
-      await exchangeFirebaseIdToken(firebaseIdToken);
+      return exchangeFirebaseIdToken(firebaseIdToken);
     });
   }
 
   function loginWithGoogle(): Promise<void> {
-    return runSubmittingLogin(async () => {
-      const generation = sessionGeneration;
+    return runSubmittingLogin(async (assertLoginContext) => {
       const signInResult = await getAuthRuntime().signInWithGoogle();
-      assertSessionContext(generation);
+      assertLoginContext();
 
-      await exchangeFirebaseIdToken(signInResult);
+      return exchangeFirebaseIdToken(signInResult);
     });
   }
 
@@ -420,7 +460,7 @@ export function createAuthSessionCore({
 
   async function logout(): Promise<void> {
     if (localSessionInvalidated || storedSessionChanged() ||
-      (!accessToken.value && bootstrapComplete.value && getRefreshToken())) {
+      (!accessToken.value && (bootstrapComplete.value || activeLogin) && getRefreshToken())) {
       invalidateLocalSession();
       return;
     }

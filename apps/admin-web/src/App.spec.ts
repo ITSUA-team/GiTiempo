@@ -4,7 +4,9 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
-import type { TokenPairResponse, UserResponse } from "@gitiempo/shared";
+import type { CurrentUserWorkspaceMembershipListResponse, TokenPairResponse, UserResponse } from "@gitiempo/shared";
+import PrimeVue from "primevue/config";
+import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
 
 import { clearRefreshToken, getRefreshToken, setRefreshToken } from "@gitiempo/web-shared/session-storage";
 import { ApiError } from "@gitiempo/web-shared/http";
@@ -13,10 +15,15 @@ import { createAppRouter, routeNames } from "@/router";
 import { getAuthRuntime, resetAuthRuntimeForTesting, setAuthRuntimeForTesting } from "@/services/auth-runtime";
 import { useAuthStore } from "@/stores/auth";
 
-const toastMocks = vi.hoisted(() => ({ errorToast: vi.fn() }));
+const toastMocks = vi.hoisted(() => ({ errorToast: vi.fn(), infoToast: vi.fn() }));
+const settingsMocks = vi.hoisted(() => ({ getWorkspace: vi.fn() }));
 
 vi.mock("@/composables/feedback/useToasts", () => ({
   useToasts: () => toastMocks,
+}));
+
+vi.mock("@/services/admin-settings-client", () => ({
+  getAdminSettingsClient: () => ({ getWorkspace: settingsMocks.getWorkspace }),
 }));
 
 const ToastHostStub = {
@@ -54,6 +61,7 @@ function createProfile(role: UserResponse["role"]): UserResponse {
 async function mountAppAt(
   path: string,
   setupAuth?: (authStore: ReturnType<typeof useAuthStore>) => void | Promise<void>,
+  realShell = false,
 ) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -69,11 +77,11 @@ async function mountAppAt(
 
   const wrapper = mount(App, {
     global: {
-      plugins: [pinia, router],
+      plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions]],
       stubs: {
-        AdminAppShell: {
-          template: "<RouterView />",
-        },
+        ...(realShell
+          ? { WorkspaceHeader: true, WorkspaceNavigation: true }
+          : { AdminAppShell: { template: "<RouterView />" } }),
         AuthIntroPanel: AuthIntroPanelStub,
         AuthSignInForm: AuthSignInFormStub,
         ConfirmDialog: ConfirmDialogHostStub,
@@ -99,10 +107,39 @@ async function mountAppAt(
   return { authStore, router, wrapper };
 }
 
+async function mountAppWithPendingShellMembership() {
+  const profile = createProfile("admin");
+  const memberships: CurrentUserWorkspaceMembershipListResponse = {
+    items: [{ isCurrent: true, role: "admin", workspaceId: "workspace", workspaceName: "Workspace" }],
+  };
+  let resolveMembership!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+  let rejectMembership!: (error: Error) => void;
+  const getCurrentUser = vi.fn(async (_token: string) => profile);
+  const listCurrentUserWorkspaces = vi.fn(async (_token: string) => memberships)
+    .mockImplementationOnce(() => new Promise((resolve, reject) => {
+      resolveMembership = resolve;
+      rejectMembership = reject;
+    }));
+  const refreshSession = vi.fn(async (_token: string) => ({
+    accessToken: "renewed-access", refreshToken: "renewed-refresh", accessTokenExpiresIn: 900,
+  }));
+  setAuthRuntimeForTesting({
+    ...getAuthRuntime(), getCurrentUser, listCurrentUserWorkspaces, refreshSession,
+  });
+  const mounted = await mountAppAt("/reports", async (store) => {
+    await store.establishSessionFromTokenPair({
+      accessToken: "initial-access", refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+    });
+  }, true);
+  return { ...mounted, getCurrentUser, listCurrentUserWorkspaces, refreshSession, rejectMembership,
+    resolveMembership: () => resolveMembership(memberships) };
+}
+
 describe("admin App", () => {
   beforeEach(() => {
     clearRefreshToken();
     resetAuthRuntimeForTesting();
+    settingsMocks.getWorkspace.mockReset().mockResolvedValue({ name: "Workspace" });
     vi.stubEnv("VITE_USER_APP_URL", "https://user.example.test/login");
   });
 
@@ -196,6 +233,144 @@ describe("admin App", () => {
 
       expect(replace).not.toHaveBeenCalled();
       expect(router.currentRoute.value.path).toBe("/reports");
+      expect(toastMocks.errorToast).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keeps the active page mounted when focus joins a successful initial shell membership read", async () => {
+    const { authStore, router, wrapper, getCurrentUser, listCurrentUserWorkspaces, refreshSession, resolveMembership } =
+      await mountAppWithPendingShellMembership();
+    const replace = vi.spyOn(router, "replace");
+    try {
+      const page = wrapper.get('[data-testid="reports-view"]').element;
+      const version = authStore.authenticatedDataVersion;
+      expect(authStore.workspaceMemberships).toEqual([]);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledExactlyOnceWith("initial-access");
+
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(2));
+      resolveMembership();
+      await flushPromises();
+
+      expect(authStore.workspaceMemberships).toHaveLength(1);
+      expect(authStore.authenticatedDataVersion).toBe(version);
+      expect(wrapper.get('[data-testid="reports-view"]').element).toBe(page);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+      expect(refreshSession).not.toHaveBeenCalled();
+      expect(toastMocks.errorToast).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+
+      window.dispatchEvent(new Event("focus"));
+      await flushPromises();
+      expect(getCurrentUser).toHaveBeenCalledTimes(2);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([503, 401])("handles a shared shell-first membership %i only through the focus check", async (status) => {
+    const { authStore, router, wrapper, getCurrentUser, listCurrentUserWorkspaces, refreshSession, rejectMembership } =
+      await mountAppWithPendingShellMembership();
+    const replace = vi.spyOn(router, "replace");
+    try {
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledExactlyOnceWith("initial-access");
+      expect(getCurrentUser).toHaveBeenCalledExactlyOnceWith("initial-access");
+      expect(wrapper.find('[data-testid="reports-view"]').exists()).toBe(true);
+
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(2));
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+
+      let finishRotation!: (pair: TokenPairResponse) => void;
+      if (status === 401) {
+        refreshSession.mockImplementationOnce(() => new Promise(resolve => { finishRotation = resolve; }));
+      }
+      rejectMembership(new ApiError("Membership request failed", { status }));
+      await flushPromises();
+
+      if (status === 503) {
+        expect(toastMocks.errorToast).toHaveBeenCalledExactlyOnceWith(
+          "Could not refresh your access. Please try again.",
+          expect.objectContaining({ logContext: { action: "refresh-authorization", feature: "auth" } }),
+        );
+        expect(authStore.profile).toBeNull();
+        expect(wrapper.find('[data-testid="reports-view"]').exists()).toBe(false);
+        expect(refreshSession).not.toHaveBeenCalled();
+        expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+
+        window.dispatchEvent(new Event("focus"));
+        await flushPromises();
+        expect(getCurrentUser.mock.calls.map(([token]) => token)).toEqual([
+          "initial-access", "initial-access", "initial-access",
+        ]);
+        expect(listCurrentUserWorkspaces.mock.calls.map(([token]) => token)).toEqual([
+          "initial-access", "initial-access",
+        ]);
+        expect(toastMocks.errorToast).toHaveBeenCalledTimes(1);
+      } else {
+        expect(refreshSession).toHaveBeenCalledExactlyOnceWith("initial-refresh");
+        const errorsDuringRenewal = toastMocks.errorToast.mock.calls.length;
+        finishRotation({ accessToken: "renewed-access", refreshToken: "renewed-refresh", accessTokenExpiresIn: 900 });
+        await flushPromises();
+        expect(errorsDuringRenewal).toBe(0);
+        expect(getCurrentUser.mock.calls.map(([token]) => token)).toEqual([
+          "initial-access", "initial-access", "renewed-access",
+        ]);
+        expect(listCurrentUserWorkspaces.mock.calls.map(([token]) => token)).toEqual([
+          "initial-access", "renewed-access",
+        ]);
+        expect(settingsMocks.getWorkspace).toHaveBeenCalledTimes(2);
+        expect(toastMocks.errorToast).not.toHaveBeenCalled();
+      }
+
+      expect(authStore.profile?.role).toBe("admin");
+      expect(wrapper.find('[data-testid="reports-view"]').exists()).toBe(true);
+      expect(router.currentRoute.value.path).toBe("/reports");
+      expect(replace).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event("focus"));
+      await flushPromises();
+      expect(getCurrentUser).toHaveBeenCalledTimes(3);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keeps shell-only membership error feedback when no focus check joins the request", async () => {
+    const { authStore, wrapper, listCurrentUserWorkspaces, rejectMembership } =
+      await mountAppWithPendingShellMembership();
+    try {
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledExactlyOnceWith("initial-access");
+      rejectMembership(new ApiError("Shell membership unavailable", { status: 503 }));
+      await flushPromises();
+      expect(toastMocks.errorToast).toHaveBeenCalledExactlyOnceWith(
+        "Shell membership unavailable",
+        expect.objectContaining({ logContext: { action: "load-workspace-context", feature: "admin-shell" } }),
+      );
+      expect(authStore.profile?.role).toBe("admin");
+      expect(wrapper.find('[data-testid="reports-view"]').exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("ignores late shared membership failure after focus has already rejected the profile", async () => {
+    const { authStore, wrapper, getCurrentUser, listCurrentUserWorkspaces, rejectMembership } =
+      await mountAppWithPendingShellMembership();
+    try {
+      getCurrentUser.mockRejectedValueOnce(new ApiError("Profile unavailable", { status: 503 }));
+      window.dispatchEvent(new Event("focus"));
+      await flushPromises();
+      expect(authStore.profile).toBeNull();
+      expect(toastMocks.errorToast).toHaveBeenCalledOnce();
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+      rejectMembership(new ApiError("Membership unavailable", { status: 503 }));
+      await flushPromises();
       expect(toastMocks.errorToast).toHaveBeenCalledOnce();
     } finally {
       wrapper.unmount();

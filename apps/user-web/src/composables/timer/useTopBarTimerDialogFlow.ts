@@ -41,9 +41,11 @@ export function useTopBarTimerDialogFlow({
   }
 
   async function loadTasksIntoPicker(projectId: string): Promise<void> {
+    const isCurrentDialog = taskOptions.captureDialogContext();
     try {
       await taskOptions.loadTasksForProject(projectId);
     } catch (error) {
+      if (!isCurrentDialog() || picker.selectedProjectId.value !== projectId) return;
       appToast.showErrorToast({
         detail: 'Refresh and try again.',
         error,
@@ -56,6 +58,9 @@ export function useTopBarTimerDialogFlow({
   async function openDialog(): Promise<void> {
     clearDialogActionErrors();
     picker.openTaskPicker(summary.getDialogSelectionFromCurrentState());
+    taskOptions.beginDialogContext();
+    const isCurrentDialog = taskOptions.captureDialogContext();
+    const initialProjectId = picker.selectedProjectId.value;
 
     if (summary.isCrossWorkspaceTimer.value) {
       picker.setTasks([]);
@@ -63,17 +68,20 @@ export function useTopBarTimerDialogFlow({
     }
 
     try {
-      await Promise.all([
+      const [projects, githubProjectsLoaded] = await Promise.all([
         taskOptions.ensureProjectsLoaded(),
         taskOptions.ensureGitHubProjectsLoaded(),
       ]);
+      if (!isCurrentDialog() || projects === null || !githubProjectsLoaded ||
+          picker.selectedProjectId.value !== initialProjectId || picker.selectedGitHubProjectId.value !== null) return;
 
-      if (picker.selectedProjectId.value) {
-        await taskOptions.loadTasksForProject(picker.selectedProjectId.value);
+      if (initialProjectId) {
+        await taskOptions.loadTasksForProject(initialProjectId);
       } else {
         picker.setTasks([]);
       }
     } catch (error) {
+      if (!isCurrentDialog()) return;
       appToast.showErrorToast({
         detail: 'Refresh and try again.',
         error,
@@ -102,9 +110,11 @@ export function useTopBarTimerDialogFlow({
       return;
     }
 
+    const isCurrentDialog = taskOptions.captureDialogContext();
     void taskOptions
       .loadIssuesForGitHubProject(githubProjectId)
       .catch((error: unknown) => {
+        if (!isCurrentDialog() || picker.selectedGitHubProjectId.value !== githubProjectId) return;
         appToast.showErrorToast({
           detail: 'Refresh and try again.',
           error,
@@ -171,9 +181,9 @@ export function useTopBarTimerDialogFlow({
     }
 
     if (isNewTaskSelected.value) {
-      await taskCreation.createTaskFromDialog();
+      const didCreateTask = await taskCreation.createTaskFromDialog();
 
-      if (!wasTimerRunning) {
+      if (!didCreateTask || !wasTimerRunning) {
         return;
       }
     }

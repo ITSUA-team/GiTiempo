@@ -14,7 +14,7 @@ import type {
   UpdateTaskInput,
   UpdateTimeEntryInput,
 } from "@gitiempo/shared";
-import { computed, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { computed, toValue, watch, type MaybeRefOrGetter } from "vue";
 
 import {
   timeEntriesKeys,
@@ -183,13 +183,6 @@ function belongsToScope(
   scope: UserServerStateScope,
 ): boolean {
   return JSON.stringify(queryKey[1]) === getScopeKey(scope);
-}
-
-function isSameScope(
-  first: UserServerStateScope,
-  second: UserServerStateScope,
-): boolean {
-  return getScopeKey(first) === getScopeKey(second);
 }
 
 function readCachedEntry(
@@ -502,19 +495,24 @@ export const useCurrentTimerQuery = (options: UseCurrentTimerQueryOptions) => {
 export const useOwnTimeEntriesQuery = (
   options: UseOwnTimeEntriesQueryOptions,
 ) => {
-  const scopeGeneration = ref(0);
+  const queryClient = useQueryClient();
+  let scopeGeneration = 0;
   const scopeKey = computed(() => getScopeKey(toValue(options.scope)));
-  const fulfilledScopeKey = ref<string | null>(null);
   const visibilityHistory = computed(() => {
+    if (!options.visibilityHistory) return undefined;
     const history = toValue(options.visibilityHistory);
-    return history?.scopeKey === scopeKey.value ? history : undefined;
+    return history?.scopeKey === scopeKey.value
+      ? history
+      : queryClient.getQueryData<ProjectVisibilityHistory>(
+        userProjectsKeys.visibilityHistory(toValue(options.scope)),
+      );
   });
   const visibilityRevision = computed(() => visibilityHistory.value?.revision ?? 0);
 
   watch(
     () => scopeKey.value,
     () => {
-      scopeGeneration.value += 1;
+      scopeGeneration += 1;
     },
     { flush: "sync" },
   );
@@ -523,8 +521,6 @@ export const useOwnTimeEntriesQuery = (
       [
         ...(toValue(options.queryKey) ??
           timeEntriesKeys.list(toValue(options.scope), toValue(options.query))),
-        "scope-generation",
-        scopeGeneration.value,
         ...(options.visibilityHistory ? ["visibility-revision", visibilityRevision.value] : []),
       ] as const,
   );
@@ -557,47 +553,43 @@ export const useOwnTimeEntriesQuery = (
     };
   });
 
-  const query = useQuery({
-    queryKey,
-    enabled: computed(() => isQueryEnabled(options)),
-    queryFn: async ({ signal }) => {
-      const requestScope = toValue(options.scope);
-      const requestQuery = toValue(options.query);
-      const requestGeneration = scopeGeneration.value;
-      const result = await options.client.listOwnEntries(requestQuery, {
-        signal,
-      });
+  const query = useQuery(computed(() => {
+    const requestScopeKey = scopeKey.value;
+    const requestQuery = toValue(options.query);
+    return {
+      queryKey: queryKey.value,
+      enabled: isQueryEnabled(options),
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const requestGeneration = scopeGeneration;
+        if (requestScopeKey !== scopeKey.value) {
+          throw new DOMException("The request scope changed", "AbortError");
+        }
+        const result = await options.client.listOwnEntries(requestQuery, { signal });
 
-      if (
-        requestGeneration !== scopeGeneration.value ||
-        !isSameScope(requestScope, toValue(options.scope))
-      ) {
-        throw new DOMException("The request scope changed", "AbortError");
-      }
+        if (signal.aborted || requestGeneration !== scopeGeneration || requestScopeKey !== scopeKey.value) {
+          throw new DOMException("The request scope changed", "AbortError");
+        }
 
-      fulfilledScopeKey.value = getScopeKey(requestScope);
-      return result;
-    },
-    refetchOnWindowFocus: true,
-    ...USER_LIST_QUERY_POLICY,
-    placeholderData: retainPreviousData,
-  });
-
-  watch(
-    () => query.data.value,
-    (data) => {
-      if (data && fulfilledScopeKey.value === null) {
-        fulfilledScopeKey.value = scopeKey.value;
-      }
-    },
-    { immediate: true },
-  );
+        return result;
+      },
+      // Tag observer results (including same-scope placeholders and cache hits),
+      // not the shared cache. A scope change must never relabel the old data.
+      select: (data: TimeEntryListResponse) => ({ scopeKey: requestScopeKey, data }),
+      refetchOnWindowFocus: true,
+      ...USER_LIST_QUERY_POLICY,
+      placeholderData: retainPreviousData.value,
+    };
+  }));
+  const isDataForCurrentScope = computed(() => query.data.value?.scopeKey === scopeKey.value);
 
   return {
     ...query,
-    isDataForCurrentScope: computed(
-      () => fulfilledScopeKey.value === scopeKey.value,
-    ),
+    data: computed(() => isDataForCurrentScope.value ? query.data.value?.data : undefined),
+    async refetch(...args: Parameters<typeof query.refetch>) {
+      const result = await query.refetch(...args);
+      return { ...result, data: result.data?.scopeKey === scopeKey.value ? result.data.data : undefined };
+    },
+    isDataForCurrentScope,
   };
 };
 

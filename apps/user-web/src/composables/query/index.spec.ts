@@ -745,14 +745,16 @@ describe("query timer reconciliation", () => {
 
   it("rejects an old A generation after an A-to-B-to-A scope change", async () => {
     const originalA = createDeferred<TimeEntryListResponse>();
+    const obsoleteB = createDeferred<TimeEntryListResponse>();
+    const currentA = createDeferred<TimeEntryListResponse>();
     const client = createClientMock();
     const scopeRef = ref<UserServerStateScope>(ACTIVE_WORKSPACE_SCOPE);
     let ownEntriesQuery!: ReturnType<typeof useOwnTimeEntriesQuery>;
 
     client.listOwnEntries
       .mockReturnValueOnce(originalA.promise)
-      .mockReturnValueOnce(new Promise<TimeEntryListResponse>(() => undefined))
-      .mockReturnValueOnce(new Promise<TimeEntryListResponse>(() => undefined));
+      .mockReturnValueOnce(obsoleteB.promise)
+      .mockReturnValueOnce(currentA.promise);
 
     // eslint-disable-next-line vue/one-component-per-file
     const Harness = defineComponent({
@@ -786,5 +788,15 @@ describe("query timer reconciliation", () => {
 
     expect(ownEntriesQuery.data.value).toBeUndefined();
     expect(ownEntriesQuery.isDataForCurrentScope.value).toBe(false);
+
+    const currentResponse = createOwnEntriesResponse([]);
+    currentA.resolve(currentResponse);
+    await flushPromises();
+    expect(ownEntriesQuery.data.value).toEqual(currentResponse);
+    expect(ownEntriesQuery.isDataForCurrentScope.value).toBe(true);
+
+    obsoleteB.resolve(createOwnEntriesResponse([createEntry()]));
+    await flushPromises();
+    expect(ownEntriesQuery.data.value).toEqual(currentResponse);
   });
 });

@@ -342,6 +342,70 @@ describe("useAuthStore", () => {
     });
   });
 
+  it.each([false, true])("handles an initial joined membership read with changed invoice access: %s", async (changed) => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("token");
+    const memberships = await runtime.listCurrentUserWorkspaces("token");
+    const token = `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId: memberships.items[0]!.workspaceId, role: profile.role }))}.signature`;
+    let resolveMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+    const listCurrentUserWorkspaces = vi.fn(runtime.listCurrentUserWorkspaces).mockImplementationOnce(
+      () => new Promise(resolve => { resolveMemberships = resolve; }),
+    );
+    const getCurrentUser = vi.fn(runtime.getCurrentUser).mockResolvedValueOnce(profile)
+      .mockResolvedValueOnce({ ...profile, canViewInvoices: !changed });
+    setAuthRuntimeForTesting({ ...runtime, getCurrentUser, listCurrentUserWorkspaces });
+    await store.establishSessionFromTokenPair({ accessToken: token, refreshToken: "original", accessTokenExpiresIn: 900 });
+    seedAuthenticatedQueryCache();
+    const version = store.authenticatedDataVersion;
+    const shell = store.loadWorkspaceMemberships();
+    const focus = store.refreshAuthorizationContext();
+    expect(listCurrentUserWorkspaces).toHaveBeenCalledExactlyOnceWith(token);
+    resolveMemberships(memberships);
+    await expect(focus).resolves.toBe(changed);
+    await expect(shell).resolves.toEqual(memberships.items);
+    expect(store.profile?.canViewInvoices).toBe(!changed);
+    expect(store.workspaceMemberships).toEqual(memberships.items);
+    expect(store.authenticatedDataVersion).toBe(version + Number(changed));
+    if (changed) expectAuthenticatedQueryCacheCleared();
+    else expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+    vi.setSystemTime(Date.now() + 59_999);
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+    expect(getCurrentUser).toHaveBeenCalledTimes(2);
+    expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["missing-current", "wrong-workspace"] as const)("rejects an initial joined membership read with %s", async (problem) => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("token");
+    const memberships = await runtime.listCurrentUserWorkspaces("token");
+    const token = `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId: memberships.items[0]!.workspaceId, role: profile.role }))}.signature`;
+    let resolveMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+    const listCurrentUserWorkspaces = vi.fn(runtime.listCurrentUserWorkspaces).mockImplementationOnce(
+      () => new Promise(resolve => { resolveMemberships = resolve; }),
+    );
+    setAuthRuntimeForTesting({ ...runtime, listCurrentUserWorkspaces });
+    await store.establishSessionFromTokenPair({ accessToken: token, refreshToken: "original", accessTokenExpiresIn: 900 });
+    seedAuthenticatedQueryCache();
+    const shell = store.loadWorkspaceMemberships();
+    const focus = store.refreshAuthorizationContext();
+    resolveMemberships({ items: problem === "missing-current" ? [] : [{ ...memberships.items[0]!, workspaceId: "different" }] });
+    await expect(focus).resolves.toBe(true);
+    await expect(shell).resolves.toEqual([]);
+    expect(store.profile).toBeNull();
+    expect(store.workspaceMemberships).toEqual([]);
+    expectAuthenticatedQueryCacheCleared();
+    if (problem === "missing-current") {
+      expect(store.accessToken).toBe(token);
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(2);
+      expect(store.workspaceMemberships).toEqual(memberships.items);
+    } else {
+      expect(store.accessToken).toBeNull();
+    }
+  });
+
   it("keeps even stale active page queries intact for unchanged access and display updates", async () => {
     const authStore = useAuthStore();
     authStore.accessToken = "existing-access-token";

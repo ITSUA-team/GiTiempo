@@ -1,14 +1,32 @@
 import { QueryCache, QueryClient, type VueQueryPluginOptions } from "@tanstack/vue-query";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { trackProjectVisibility } from "@/lib/project-visibility-cache";
-import { readProjectTasksQueryKey, timerGithubKeys, timerKeys } from "@/lib/query-keys";
+import { trackTaskLookupAccess } from "@/lib/task-lookup-access";
+import { readProjectTasksQueryKey, readVisibleProjectsQueryKey, timerGithubKeys, timerKeys, userProjectsKeys } from "@/lib/query-keys";
 
 export function createAppQueryClient(): QueryClient {
   const client = new QueryClient({
     queryCache: new QueryCache({
       onError(error, query) {
+        if (!isApiErrorStatus(error, [403, 404])) return;
+        const scope = readVisibleProjectsQueryKey(query.queryKey);
+        if (scope) {
+          // A denied collection cannot authorize any of its cached child lookups.
+          query.setState({ data: undefined, dataUpdatedAt: 0 });
+          client.removeQueries({
+            queryKey: userProjectsKeys.all(scope),
+            predicate: (candidate) => candidate !== query,
+          });
+          client.removeQueries({
+            queryKey: [...timerKeys.all(scope), "project-task-options"],
+          });
+          client.removeQueries({
+            queryKey: [...timerGithubKeys.all(scope), "repository-issue-page"],
+          });
+          return;
+        }
         const project = readProjectTasksQueryKey(query.queryKey);
-        if (project && isApiErrorStatus(error, [403, 404])) {
+        if (project) {
           // Retain the failed query's identity and error for active consumers,
           // but never allow its formerly authorized task data to be reused.
           if (query.state.data !== undefined) {
@@ -35,6 +53,7 @@ export function createAppQueryClient(): QueryClient {
     },
   });
   trackProjectVisibility(client);
+  trackTaskLookupAccess(client);
   return client;
 }
 

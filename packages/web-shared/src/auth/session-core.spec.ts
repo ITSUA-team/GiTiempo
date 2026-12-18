@@ -602,6 +602,268 @@ describe("createAuthSessionCore", () => {
     expect(session.isSubmitting.value).toBe(false);
   });
 
+  it.each([
+    ["GitHub", "success"],
+    ["GitHub", "failure"],
+    ["Firebase", "success"],
+    ["Firebase", "failure"],
+    ["email", "success"],
+    ["email", "failure"],
+    ["Google", "success"],
+    ["Google", "failure"],
+  ] as const)(
+    "rejects a late %s exchange %s without replacing a login from another tab",
+    async (provider, outcome) => {
+      const exchangeStarted = deferred<void>();
+      const pending = deferred<TokenPairResponse>();
+      const exchange = vi.fn(() => {
+        exchangeStarted.resolve();
+        return pending.promise;
+      });
+      const onClearSession = vi.fn();
+      const onSessionContextChanged = vi.fn();
+      const session = createAuthSessionCore({
+        getAuthRuntime: () => createRuntimeMock({
+          loginWithFirebaseToken: exchange,
+          exchangeGithubSession: exchange,
+        }),
+        onClearSession,
+        onSessionContextChanged,
+      });
+      const login = provider === "GitHub" ? session.loginWithGithubSession("handoff")
+        : provider === "Firebase" ? session.loginWithFirebaseToken("firebase")
+          : provider === "email" ? session.loginWithEmailPassword("alex@example.com", "password")
+            : session.loginWithGoogle();
+      const rejected = expect(login).rejects.toMatchObject({ localSessionInvalidated: true });
+      await exchangeStarted.promise;
+      expect(session.isSubmitting.value).toBe(true);
+
+      // Another session core models another same-origin tab opening its own session.
+      const otherTab = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock() });
+      await otherTab.establishSessionFromTokenPair(newPair);
+      if (outcome === "success") pending.resolve(oldPair);
+      else pending.reject(new Error("late exchange failed"));
+
+      await rejected;
+      expect(otherTab.accessToken.value).toBe(newPair.accessToken);
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+      expect(session.bootstrapComplete.value).toBe(true);
+      expect(session.isSubmitting.value).toBe(false);
+      expect(onClearSession).toHaveBeenCalledOnce();
+      expect(onSessionContextChanged).not.toHaveBeenCalled();
+
+      // Another refresh by the stale tab must not consume the replacement.
+      await expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+    },
+  );
+
+  it.each([
+    ["email", "success"],
+    ["email", "failure"],
+    ["Google", "success"],
+    ["Google", "failure"],
+  ] as const)(
+    "does not start a %s API exchange after provider %s for an obsolete login",
+    async (provider, outcome) => {
+      const pending = deferred<string>();
+      const loginWithFirebaseToken = vi.fn(async () => newPair);
+      const runtime = createRuntimeMock({
+        signInWithEmailPassword: () => pending.promise,
+        signInWithGoogle: () => pending.promise,
+        loginWithFirebaseToken,
+      });
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(oldPair);
+      const login = provider === "email"
+        ? session.loginWithEmailPassword("alex@example.com", "password")
+        : session.loginWithGoogle();
+      const rejected = expect(login).rejects.toMatchObject({ localSessionInvalidated: true });
+
+      setRefreshToken(newPair.refreshToken);
+      if (outcome === "success") pending.resolve("late-firebase-token");
+      else pending.reject(new Error("late provider failed"));
+      await rejected;
+
+      expect(loginWithFirebaseToken).not.toHaveBeenCalled();
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.isSubmitting.value).toBe(false);
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "rejects a late login %s when another tab removes its previous credential",
+    async (outcome) => {
+      const pending = deferred<TokenPairResponse>();
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        exchangeGithubSession: () => pending.promise,
+      }) });
+      await session.establishSessionFromTokenPair(oldPair);
+      const rejected = expect(session.loginWithGithubSession("handoff"))
+        .rejects.toMatchObject({ localSessionInvalidated: true });
+      clearRefreshToken();
+      if (outcome === "success") pending.resolve(newPair);
+      else pending.reject(new Error("old login failed"));
+      await rejected;
+      expect(getRefreshToken()).toBeNull();
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+    },
+  );
+
+  it.each(["stale", "invalidated"] as const)(
+    "does not clear a known replacement credential when the %s tab fails to log in",
+    async (previousSession) => {
+      const runtime = createRuntimeMock({
+        exchangeGithubSession: async () => { throw new Error("exchange failed"); },
+      });
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(oldPair);
+      setRefreshToken(newPair.refreshToken);
+      if (previousSession === "invalidated") session.invalidateLocalSession();
+      await expect(session.loginWithGithubSession("handoff")).rejects.toThrow("exchange failed");
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+      expect(session.bootstrapComplete.value).toBe(true);
+
+      // An intentional new attempt can replace the credential it started with.
+      await session.loginWithFirebaseToken("user-intentional-retry");
+      expect(session.isAuthenticated.value).toBe(true);
+      expect(getRefreshToken()).toBe("refresh-token-next");
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "keeps the latest submitting state when an earlier same-tab exchange completes with %s",
+    async (outcome) => {
+      const oldExchange = deferred<TokenPairResponse>();
+      const newExchange = deferred<TokenPairResponse>();
+      const exchange = vi.fn().mockReturnValueOnce(oldExchange.promise).mockReturnValueOnce(newExchange.promise);
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        exchangeGithubSession: exchange,
+      }) });
+      const oldLogin = session.loginWithGithubSession("old-handoff");
+      const rejected = expect(oldLogin).rejects.toBeInstanceOf(SessionContextChangedError);
+      const newLogin = session.loginWithGithubSession("new-handoff");
+      if (outcome === "success") oldExchange.resolve(oldPair);
+      else oldExchange.reject(new Error("old exchange failed"));
+      await rejected;
+      expect(session.isSubmitting.value).toBe(true);
+      expect(session.accessToken.value).toBeNull();
+      expect(getRefreshToken()).toBeNull();
+      newExchange.resolve(newPair);
+      await newLogin;
+      expect(session.isSubmitting.value).toBe(false);
+      expect(session.accessToken.value).toBe(newPair.accessToken);
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "does not complete a pending login after local logout (%s)",
+    async (outcome) => {
+      const pending = deferred<TokenPairResponse>();
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        exchangeGithubSession: () => pending.promise,
+      }) });
+      await session.establishSessionFromTokenPair(oldPair);
+      const rejected = expect(session.loginWithGithubSession("handoff"))
+        .rejects.toBeInstanceOf(SessionContextChangedError);
+      await session.logout();
+      expect(session.isSubmitting.value).toBe(false);
+      if (outcome === "success") pending.resolve(newPair);
+      else pending.reject(new Error("late login failed"));
+      await rejected;
+      expect(session.accessToken.value).toBeNull();
+      expect(getRefreshToken()).toBeNull();
+    },
+  );
+
+  it("does not refresh or clear another tab's credential during a pending guest login", async () => {
+    const pending = deferred<TokenPairResponse>();
+    const refreshSession = vi.fn(async () => oldPair);
+    const signOutIdentityProvider = vi.fn(async () => undefined);
+    const logoutSession = vi.fn(async () => undefined);
+    const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+      exchangeGithubSession: () => pending.promise,
+      refreshSession,
+      signOutIdentityProvider,
+      logoutSession,
+    }) });
+    const rejected = expect(session.loginWithGithubSession("handoff"))
+      .rejects.toBeInstanceOf(SessionContextChangedError);
+    expect(session.bootstrapComplete.value).toBe(false);
+    setRefreshToken(newPair.refreshToken);
+    await expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+    await session.logout();
+    pending.resolve(oldPair);
+    await rejected;
+
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(logoutSession).not.toHaveBeenCalled();
+    expect(signOutIdentityProvider).not.toHaveBeenCalled();
+    expect(getRefreshToken()).toBe(newPair.refreshToken);
+    expect(session.isSubmitting.value).toBe(false);
+    expect(session.accessToken.value).toBeNull();
+  });
+
+  it.each(["success", "failure"] as const)(
+    "allows an owned refresh rotation during a login exchange that finishes with %s",
+    async (outcome) => {
+      const pending = deferred<TokenPairResponse>();
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        exchangeGithubSession: () => pending.promise,
+        refreshSession: async () => newPair,
+      }) });
+      await session.establishSessionFromTokenPair(oldPair);
+      const login = session.loginWithGithubSession("handoff");
+      const completed = outcome === "success" ? login : expect(login).rejects.toThrow("exchange failed");
+      await session.refreshAccessToken();
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      if (outcome === "success") pending.resolve(oldPair);
+      else pending.reject(new Error("exchange failed"));
+      await completed;
+      expect(session.accessToken.value).toBe(outcome === "success" ? oldPair.accessToken : null);
+      expect(getRefreshToken()).toBe(outcome === "success" ? oldPair.refreshToken : null);
+      expect(session.isSubmitting.value).toBe(false);
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "rejects login when a different tab replaces the credential during its profile read (%s)",
+    async (outcome) => {
+      const pendingProfile = deferred<UserResponse>();
+      const started = deferred<void>();
+      const mock = createRuntimeMock();
+      const currentUser = await mock.getCurrentUser("fixture");
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        exchangeGithubSession: async () => oldPair,
+        getCurrentUser: () => {
+          started.resolve();
+          return pendingProfile.promise;
+        },
+      }) });
+      const rejected = expect(session.loginWithGithubSession("handoff"))
+        .rejects.toMatchObject({ localSessionInvalidated: true });
+      await started.promise;
+      expect(session.isSubmitting.value).toBe(true);
+      expect(getRefreshToken()).toBe(oldPair.refreshToken);
+      setRefreshToken(newPair.refreshToken);
+      if (outcome === "success") pendingProfile.resolve(currentUser);
+      else pendingProfile.reject(new Error("late profile failed"));
+      await rejected;
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.profile.value).toBeNull();
+      expect(session.accessToken.value).toBeNull();
+      expect(session.isSubmitting.value).toBe(false);
+    },
+  );
+
   it("exchanges a GitHub handoff code into an app session", async () => {
     const runtime = createRuntimeMock();
     const session = createAuthSessionCore({ getAuthRuntime: () => runtime });

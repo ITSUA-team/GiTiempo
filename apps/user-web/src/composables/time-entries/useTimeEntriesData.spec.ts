@@ -99,6 +99,71 @@ describe("useTimeEntriesData", () => {
     queryClient.clear();
   });
 
+  it("reuses the authorized scope's list on remount after switching workspaces", async () => {
+    const queryClient = createTestQueryClient();
+    const scopeA = { userId: "user-1", workspaceId: "workspace-a" };
+    const scopeB = { userId: "user-1", workspaceId: "workspace-b" };
+    const scope = ref<UserServerStateScope>(scopeA);
+    const client = {
+      listOwnEntries: vi.fn(async () => scope.value.workspaceId === scopeA.workspaceId
+        ? entries("", 1, [entry("project-a")])
+        : entries("", 2, [entry("project-b")])),
+      listVisibleProjects: vi.fn(async () => scope.value.workspaceId === scopeA.workspaceId
+        ? [project("project-a")]
+        : [project("project-b")]),
+    } as unknown as TimeEntriesClient;
+    let data!: ReturnType<typeof useTimeEntriesData>;
+    // eslint-disable-next-line vue/one-component-per-file
+    const Host = defineComponent({
+      setup() {
+        data = useTimeEntriesData({
+          client,
+          enabled: computed(() => true),
+          entryListQuery: computed(() => ({ limit: 20, page: 1 })),
+          scope: computed(() => scope.value),
+        });
+        return () => h("div", data.entries.value.map((item) => item.id).join(","));
+      },
+    });
+    const render = () => mount(Host, { global: { plugins: [createTestQueryPlugin(queryClient)] } });
+
+    let wrapper = render();
+    await flushPromises();
+    expect(wrapper.text()).toBe("entry-project-a");
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(1);
+
+    scope.value = scopeB;
+    expect(data.entries.value).toEqual([]);
+    await flushPromises();
+    expect(wrapper.text()).toBe("entry-project-b");
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(2);
+
+    queryClient.setQueryData(userProjectsKeys.visibleProjects(scopeB), []);
+    await flushPromises();
+    expect(wrapper.text()).toBe("entry-project-b");
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(3);
+    wrapper.unmount();
+
+    wrapper = render();
+    expect(data.hasLoadedEntries.value).toBe(true);
+    expect(wrapper.text()).toBe("entry-project-b");
+    await flushPromises();
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(3);
+
+    scope.value = scopeA;
+    expect(data.entries.value).toEqual([]);
+    await flushPromises();
+    expect(wrapper.text()).toBe("entry-project-a");
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(3);
+
+    scope.value = scopeB;
+    await flushPromises();
+    expect(wrapper.text()).toBe("entry-project-b");
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(3);
+    wrapper.unmount();
+    queryClient.clear();
+  });
+
   it.each([
     { projectList: [] as ProjectResponse[] },
     { projectList: [{ id: "project-a", isActive: true, accessScope: "project" } as ProjectResponse] },

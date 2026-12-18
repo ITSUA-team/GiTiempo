@@ -65,6 +65,7 @@ describe("TimeEntriesFilters", () => {
   it("shows a placeholder on the empty date range field", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [],
@@ -88,6 +89,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       attachTo: document.body,
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: true,
         isInitialLoadingProjects: true,
         projectSuggestions: [],
@@ -119,6 +121,7 @@ describe("TimeEntriesFilters", () => {
   it("forwards the shared picker range selection to the date range change event", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [],
@@ -147,6 +150,7 @@ describe("TimeEntriesFilters", () => {
   it("keeps the project filter when a typed query never matched an option", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
@@ -173,6 +177,7 @@ describe("TimeEntriesFilters", () => {
   it("still clears the project filter from the clear control", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
@@ -198,6 +203,7 @@ describe("TimeEntriesFilters", () => {
   it("clears the task filter from the clear control", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [],
@@ -223,6 +229,7 @@ describe("TimeEntriesFilters", () => {
   it("applies a suggestion clicked after typing", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [],
@@ -259,6 +266,7 @@ describe("TimeEntriesFilters", () => {
   it("restores the selected project label when a typed query is abandoned", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
@@ -288,6 +296,7 @@ describe("TimeEntriesFilters", () => {
   it("applies a project typed in full without picking it from the list", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
@@ -317,6 +326,7 @@ describe("TimeEntriesFilters", () => {
   it("does not reapply a project that is already filtered", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
@@ -343,6 +353,7 @@ describe("TimeEntriesFilters", () => {
   it("applies a project typed in full and confirmed with Enter", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
@@ -369,6 +380,7 @@ describe("TimeEntriesFilters", () => {
   it("applies the first suggestion when Enter confirms a partial query", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
+        hasVisibleProjects: true,
         isLoadingProjects: false,
         isInitialLoadingProjects: false,
         projectSuggestions: [],

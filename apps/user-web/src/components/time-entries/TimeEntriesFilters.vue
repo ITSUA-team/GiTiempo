@@ -13,7 +13,10 @@ import type {
 } from "@/composables/time-entries/time-entry-task-lookup";
 import type { TimeEntryDateRange } from "@/composables/time-entries/useTimeEntryFilters";
 
+import RefreshVisibleProjectsButton from "./RefreshVisibleProjectsButton.vue";
+
 interface TimeEntriesFiltersProps {
+  hasVisibleProjects: boolean;
   isLoadingProjects: boolean;
   isInitialLoadingProjects: boolean;
   projectSuggestions: ProjectResponse[];
@@ -30,6 +33,7 @@ const projectModel = shallowRef<ProjectResponse | string | null>(null);
 
 const emit = defineEmits<{
   projectComplete: [query: string];
+  refreshProjects: [];
   taskSearch: [query: string];
   "update:dateRange": [value: TimeEntryDateRange];
   "update:projectValue": [value: ProjectResponse | string | null];
@@ -136,6 +140,11 @@ function updateTaskValue(value: TaskLookupValue | undefined): void {
           @keydown.enter="commitProjectQuery"
           @complete="emitProjectComplete"
           @update:model-value="updateProjectValue"
+        />
+        <RefreshVisibleProjectsButton
+          v-if="projectsErrorMessage || (hasVisibleProjects === false && !isInitialLoadingProjects)"
+          :loading="isLoadingProjects"
+          @refresh="emit('refreshProjects')"
         />
       </div>
 
