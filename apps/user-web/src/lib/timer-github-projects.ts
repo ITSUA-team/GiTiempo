@@ -3,7 +3,6 @@ import type {
   GitHubProjectIssueItem,
   SyncedGitHubIssue,
 } from "@gitiempo/shared";
-import { getErrorMessage } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 
 import type { TimeEntriesClient } from "@/services/time-entries-client";
@@ -47,19 +46,34 @@ const EMPTY_PROJECTS: GitHubProjectListResult = {
   projects: [],
 };
 
+interface GitHubReadContext {
+  signal?: AbortSignal;
+  isCurrentScope?: () => boolean;
+}
+
+function assertGitHubReadCurrent(context: GitHubReadContext): void {
+  context.signal?.throwIfAborted();
+  if (context.isCurrentScope?.() === false) {
+    throw new DOMException("The authenticated scope changed.", "AbortError");
+  }
+}
+
 export async function loadOrganizationGitHubProjects(input: {
   client: TimeEntriesClient;
-}): Promise<GitHubProjectListResult> {
+} & GitHubReadContext): Promise<GitHubProjectListResult> {
   let owners;
 
   try {
+    assertGitHubReadCurrent(input);
     owners = await input.client.listGitHubOwners();
+    assertGitHubReadCurrent(input);
   } catch (error) {
+    assertGitHubReadCurrent(input);
     if (isApiErrorStatus(error, [404])) {
       return { ...EMPTY_PROJECTS, availability: "no-connection" };
     }
 
-    return { ...EMPTY_PROJECTS, errorMessage: getErrorMessage(error) };
+    throw error;
   }
 
   const organizations = owners.items.filter(
@@ -79,6 +93,7 @@ export async function loadOrganizationGitHubProjects(input: {
       let pagesLoaded = 0;
 
       do {
+        assertGitHubReadCurrent(input);
         const response = await input.client.listGitHubProjects(
           organization.login,
           {
@@ -86,6 +101,7 @@ export async function loadOrganizationGitHubProjects(input: {
             ...(pageToken ? { pageToken } : {}),
           },
         );
+        assertGitHubReadCurrent(input);
 
         for (const project of response.items) {
           if (project.state !== "open") {
@@ -115,7 +131,8 @@ export async function loadOrganizationGitHubProjects(input: {
       }
     }
   } catch (error) {
-    return { ...EMPTY_PROJECTS, errorMessage: getErrorMessage(error) };
+    assertGitHubReadCurrent(input);
+    throw error;
   }
 
   return {
@@ -129,7 +146,7 @@ export async function loadOrganizationGitHubProjects(input: {
 export async function loadGitHubProjectIssues(input: {
   client: TimeEntriesClient;
   githubProjectId: string;
-}): Promise<GitHubProjectIssueResult> {
+} & GitHubReadContext): Promise<GitHubProjectIssueResult> {
   const issues: GitHubProjectIssueOption[] = [];
   let draftCount = 0;
   let isTruncated = false;
@@ -139,6 +156,7 @@ export async function loadGitHubProjectIssues(input: {
     let pagesLoaded = 0;
 
     do {
+      assertGitHubReadCurrent(input);
       const response = await input.client.listGitHubProjectIssues(
         input.githubProjectId,
         {
@@ -147,6 +165,7 @@ export async function loadGitHubProjectIssues(input: {
           state: "open",
         },
       );
+      assertGitHubReadCurrent(input);
 
       draftCount += response.skipped.draftIssues;
 
@@ -172,12 +191,8 @@ export async function loadGitHubProjectIssues(input: {
       }
     } while (pageToken !== undefined);
   } catch (error) {
-    return {
-      draftCount: 0,
-      errorMessage: getErrorMessage(error),
-      isTruncated: false,
-      issues: [],
-    };
+    assertGitHubReadCurrent(input);
+    throw error;
   }
 
   return {

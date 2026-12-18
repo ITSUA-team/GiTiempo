@@ -19,7 +19,7 @@ export function getAuthenticatedAppApiClient(): AuthenticatedApiClient {
     apiBaseUrl: appEnv.apiBaseUrl,
     getToken: () => authStore.accessToken,
     onRefreshFailed: () => authStore.logout(),
-    refreshAccessToken: () => authStore.refreshAccessToken(),
+    refreshAccessToken: () => authStore.refreshAccessTokenForRequest(),
   });
 
   return authenticatedApiClient;

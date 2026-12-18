@@ -8,6 +8,7 @@ export function getUserServerStateScope(
   const scope = readAccessTokenServerStateScope(accessToken);
 
   return {
+    role: scope.role,
     userId: scope.userId,
     workspaceId: scope.workspaceId,
   };

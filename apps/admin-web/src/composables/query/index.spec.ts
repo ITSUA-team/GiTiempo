@@ -2,10 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, shallowRef } from 'vue';
 
-import { adminSettingsKeys, type AdminServerStateScope } from '@/lib/query-keys';
+import { adminMembersKeys, adminSettingsKeys, type AdminServerStateScope } from '@/lib/query-keys';
 import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
 
-import { useGitHubConnectionStatusQuery } from './index';
+import { useGitHubConnectionStatusQuery, useWorkspaceMembersQuery } from './index';
 
 const scope: AdminServerStateScope = {
   role: 'admin',
@@ -14,6 +14,46 @@ const scope: AdminServerStateScope = {
 };
 
 describe('admin-web query composables', () => {
+  it('inherits default member freshness, preserves explicit overrides and honors retries and invalidation', async () => {
+    const queryClient = createTestQueryClient();
+    const listMembers = vi.fn().mockResolvedValue([]);
+    let query!: ReturnType<typeof useWorkspaceMembersQuery>;
+    function mountQuery(staleTime?: number, gcTime?: number) {
+      return mount({
+        setup() {
+          query = useWorkspaceMembersQuery({
+            client: { listMembers },
+            enabled: true,
+            scope,
+            ...(staleTime !== undefined ? { staleTime } : {}),
+            ...(gcTime !== undefined ? { gcTime } : {}),
+          });
+          return () => null;
+        },
+      }, { global: { plugins: [createTestQueryPlugin(queryClient)] } });
+    }
+
+    let wrapper = mountQuery();
+    await flushPromises();
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+    wrapper = mountQuery();
+    await flushPromises();
+    expect(listMembers).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+
+    wrapper = mountQuery(0, 1_000);
+    await flushPromises();
+    expect(listMembers).toHaveBeenCalledTimes(2);
+    expect(queryClient.getQueryCache().find({ queryKey: adminMembersKeys.list(scope) })?.options.gcTime).toBe(1_000);
+    await query.refetch();
+    expect(listMembers).toHaveBeenCalledTimes(3);
+    await queryClient.invalidateQueries({ queryKey: adminMembersKeys.list(scope) });
+    expect(listMembers).toHaveBeenCalledTimes(4);
+    wrapper.unmount();
+    queryClient.clear();
+  });
+
   it('loads GitHub connection status with the scoped settings key', async () => {
     const client = {
       getGitHubConnectionStatus: vi.fn().mockResolvedValue({

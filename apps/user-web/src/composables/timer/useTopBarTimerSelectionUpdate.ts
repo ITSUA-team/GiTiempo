@@ -3,10 +3,11 @@ import {
   getErrorMessage,
   type ToastLike,
 } from '@gitiempo/web-shared';
-import { ref, type ComputedRef } from 'vue';
+import { useQueryClient, type QueryKey } from '@tanstack/vue-query';
+import { computed, nextTick, ref, shallowRef, type ComputedRef } from 'vue';
 
 import { useUpdateTimeEntryMutation } from '@/composables/query';
-import type { UserServerStateScope } from '@/lib/query-keys';
+import { userProjectsKeys, type UserServerStateScope } from '@/lib/query-keys';
 import {
   isGitHubIssueSelectedTaskContext,
   isGitHubProjectIssueSelectedTaskContext,
@@ -37,6 +38,9 @@ export function useTopBarTimerSelectionUpdate({
 }: UseTopBarTimerSelectionUpdateOptions) {
   const appToast = createAppToast(toast);
   const selectionUpdateErrorMessage = ref<string | null>(null);
+  const queryClient = useQueryClient();
+  const currentAction = shallowRef<(() => boolean) | null>(null);
+  const isUpdatingSelection = computed(() => currentAction.value?.() ?? false);
   const updateTimeEntryMutation = useUpdateTimeEntryMutation({
     client,
     scope,
@@ -48,6 +52,7 @@ export function useTopBarTimerSelectionUpdate({
 
   async function ensureLocalSelectedContext(
     context: ReturnType<typeof picker.getSelectedTaskContext>,
+    onMaterialized: (projectId: string) => Promise<void>,
   ): Promise<SelectedTaskContext | null> {
     if (!context) {
       return null;
@@ -67,11 +72,17 @@ export function useTopBarTimerSelectionUpdate({
       return context;
     }
 
+    const isCurrentSelection = taskOptions.captureTaskSelectionContext();
     try {
       const task = await client.ensureGitHubIssueTask({
         projectId: context.projectId,
         issueNumber: context.githubIssue.issueNumber,
       });
+      // This write succeeds independently of the subsequent timer action or
+      // the picker staying open. Reconcile its raw task cache either way.
+      await onMaterialized(context.projectId);
+      if (!isCurrentSelection()) return null;
+
       const cachedTasks =
         taskOptions.getCachedTaskOptions(context.projectId) ?? picker.tasks.value;
       const nextTasks = replaceGitHubIssueOptionWithTask(
@@ -93,6 +104,7 @@ export function useTopBarTimerSelectionUpdate({
         taskTitle: task.title,
       };
     } catch (error) {
+      if (!isCurrentSelection()) return null;
       const message = getErrorMessage(error);
 
       selectionUpdateErrorMessage.value = message;
@@ -109,72 +121,108 @@ export function useTopBarTimerSelectionUpdate({
     }
   }
 
-  async function applySelectedTaskContext(): Promise<boolean> {
-    if (summary.isCrossWorkspaceTimer.value) {
-      return false;
-    }
-
-    const context = await ensureLocalSelectedContext(
-      picker.getSelectedTaskContext(),
+  function hasOriginalTimer(expectedTimerId: string | null): boolean {
+    if ((summary.currentTimer.value?.id ?? null) === expectedTimerId &&
+        !summary.isCrossWorkspaceTimer.value) return true;
+    appToast.showInfoToast(
+      'Timer status refreshed',
+      summary.currentTimer.value
+        ? 'The running timer changed. Please stop the current timer first.'
+        : 'The running timer changed. Please try again.',
     );
+    return false;
+  }
 
-    if (!context) {
-      return false;
-    }
+  async function applySelectedTaskContext(
+    expectedTimerId: string | null,
+    startSelectedTimer?: () => Promise<boolean>,
+  ): Promise<boolean> {
+    if (isUpdatingSelection.value || taskOptions.isLoadingTasks.value ||
+        !hasOriginalTimer(expectedTimerId)) return false;
 
-    selectionUpdateErrorMessage.value = null;
+    const isCurrentDialog = taskOptions.captureDialogContext();
+    const isCurrentScope = taskOptions.captureScopeContext();
+    const requestScope = scope.value;
     const description = picker.getNormalizedDescription();
-
-    if (!summary.currentTimer.value) {
-      summary.setIdleSelection(context, description);
-      return true;
-    }
-
-    const currentTimerId = summary.currentTimer.value.id;
-    const currentDescription = summary.currentTimer.value.description ?? null;
-
-    if (
-      summary.currentTimer.value.task.id === context.taskId &&
-      currentDescription === description
-    ) {
-      return true;
-    }
+    let materializedTaskKey: QueryKey | null = null;
+    currentAction.value = isCurrentScope;
 
     try {
-      await updateTimeEntryMutation.mutateAsync({
-        entryId: currentTimerId,
-        input: {
-          description,
-          taskId: context.taskId,
-        },
+      const context = await ensureLocalSelectedContext(picker.getSelectedTaskContext(), async (projectId) => {
+        if (!isCurrentScope()) return;
+        materializedTaskKey = userProjectsKeys.projectTasksAll(requestScope, projectId);
+        await queryClient.cancelQueries({ queryKey: materializedTaskKey });
+        if (!isCurrentScope()) return;
+        await queryClient.invalidateQueries({ queryKey: materializedTaskKey, refetchType: 'none' });
       });
+      const currentContext = picker.getSelectedTaskContext();
+      if (!isCurrentDialog() || taskOptions.isLoadingTasks.value || !context || !currentContext ||
+          context.taskId !== currentContext.taskId ||
+          description !== picker.getNormalizedDescription() ||
+          (isGitHubProjectIssueSelectedTaskContext(context)
+            ? !isGitHubProjectIssueSelectedTaskContext(currentContext) || currentContext.githubProjectId !== context.githubProjectId
+            : isGitHubProjectIssueSelectedTaskContext(currentContext) || currentContext.projectId !== context.projectId)) {
+        return false;
+      }
 
-      await summary.refreshSummary();
-      picker.setSelectedDescription(summary.selectedDescription.value ?? '');
-      return true;
-    } catch (error) {
-      const message = getErrorMessage(error);
+      if (!hasOriginalTimer(expectedTimerId)) return false;
+      selectionUpdateErrorMessage.value = null;
 
-      selectionUpdateErrorMessage.value = message;
-      appToast.showErrorToast({
-        detail: 'Please try again.',
-        error,
-        logContext: {
-          action: 'update-running-timer',
-          feature: 'top-bar-timer',
-        },
-        summary: 'Could not update the timer',
-      });
+      if (expectedTimerId === null) {
+        summary.setIdleSelection(context, description);
+        // This continuation is the original Start, never a newly observed
+        // timer's Stop. No await separates the intent check from dispatch.
+        return startSelectedTimer ? await startSelectedTimer() : true;
+      }
 
-      await summary.refreshSummaryAfterConflict(error);
-      return false;
+      const currentTimer = summary.currentTimer.value;
+      if (!currentTimer) return false;
+      if (currentTimer.task.id === context.taskId &&
+          (currentTimer.description ?? null) === description) return true;
+
+      try {
+        await updateTimeEntryMutation.mutateAsync({
+          entryId: expectedTimerId,
+          input: { description, taskId: context.taskId },
+        });
+
+        await nextTick();
+        if (!isCurrentDialog()) return false;
+        picker.setSelectedDescription(summary.selectedDescription.value ?? '');
+        return true;
+      } catch (error) {
+        if (!isCurrentDialog()) return false;
+        selectionUpdateErrorMessage.value = getErrorMessage(error);
+        appToast.showErrorToast({
+          detail: 'Please try again.',
+          error,
+          logContext: { action: 'update-running-timer', feature: 'top-bar-timer' },
+          summary: 'Could not update the timer',
+        });
+        await summary.refreshSummaryAfterConflict(error);
+        return false;
+      }
+    } finally {
+      try {
+        if (materializedTaskKey && isCurrentScope()) {
+          // A successful Start/Change already refetches active task queries.
+          // A failed or abandoned action must still reconcile those left stale.
+          await queryClient.refetchQueries({
+            queryKey: materializedTaskKey,
+            type: 'active',
+            predicate: (query) => query.state.isInvalidated,
+          }, { cancelRefetch: false });
+        }
+      } finally {
+        if (currentAction.value === isCurrentScope) currentAction.value = null;
+      }
     }
   }
 
   return {
     applySelectedTaskContext,
     clearSelectionUpdateError,
-    isUpdatingSelection: updateTimeEntryMutation.isPending,
+    isUpdatingSelection,
     selectionUpdateErrorMessage,
   };
 }

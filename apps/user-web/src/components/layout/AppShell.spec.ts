@@ -10,6 +10,7 @@ import type {
 } from "@gitiempo/shared";
 import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
 
+import { SessionContextChangedError } from "@gitiempo/web-shared/auth";
 import { MAIN_CONTENT_ELEMENT_ID } from "@gitiempo/web-shared";
 import { clearRefreshToken } from "@gitiempo/web-shared/session-storage";
 import {
@@ -265,7 +266,8 @@ describe("AppShell", () => {
     expect(wrapper.get('[data-testid="workspace-header-memberships"]').text()).toBe("2");
   });
 
-  it.each([true, false])("returns to the dashboard after switching workspace and reports only partial refresh failure (memberships reloaded: %s)", async (membershipsReloaded) => {
+  it.each(["success", "partial", "invalidated", "superseded"] as const)("handles workspace switch outcome: %s", async (outcome) => {
+    const membershipsReloaded = outcome === "success";
     const pinia = createPinia();
     setActivePinia(pinia);
     const authStore = useAuthStore(pinia);
@@ -283,13 +285,20 @@ describe("AppShell", () => {
     };
     const switchWorkspaceSpy = vi
       .spyOn(authStore, "switchWorkspace")
-      .mockImplementation(async () => ({
-        profileReloaded: true,
-        profileReloadError: null,
-        ...(membershipsReloaded
-          ? { membershipsReloaded: true as const, reloadError: null }
-          : { membershipsReloaded: false as const, reloadError: new Error("Membership refresh failed") }),
-      }));
+      .mockImplementation(async () => {
+        if (outcome === "invalidated") {
+          authStore.accessToken = null;
+          throw new SessionContextChangedError(true);
+        }
+        if (outcome === "superseded") throw new SessionContextChangedError();
+        return {
+          profileReloaded: true,
+          profileReloadError: null,
+          ...(membershipsReloaded
+            ? { membershipsReloaded: true as const, reloadError: null }
+            : { membershipsReloaded: false as const, reloadError: new Error("Membership refresh failed") }),
+        };
+      });
 
     const router = createAppRouter({
       history: createMemoryHistory(),
@@ -319,19 +328,21 @@ describe("AppShell", () => {
       },
     });
 
-    const routeReady = waitForRoute(
-      router,
-      () => router.currentRoute.value.name === routeNames.dashboard,
-    );
+    const expectedRoute = outcome === "invalidated" ? routeNames.login
+      : outcome === "superseded" ? routeNames.forbidden : routeNames.dashboard;
+    const routeReady = outcome === "superseded"
+      ? Promise.resolve()
+      : waitForRoute(router, () => router.currentRoute.value.name === expectedRoute);
 
     await wrapper.get('[data-testid="profile-menu-switch-workspace"]').trigger("click");
     await routeReady;
+    await flushPromises();
 
     expect(switchWorkspaceSpy).toHaveBeenCalledWith(
       "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002",
     );
-    expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
-    if (membershipsReloaded) {
+    expect(router.currentRoute.value.name).toBe(expectedRoute);
+    if (outcome !== "partial") {
       expect(testMocks.toastAdd).not.toHaveBeenCalled();
     } else {
       expect(testMocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({

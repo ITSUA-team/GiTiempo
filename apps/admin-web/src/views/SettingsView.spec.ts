@@ -185,7 +185,7 @@ const SelectStub = {
   `,
 };
 
-function mountSettingsView() {
+function mountSettingsView(queryClient = createTestQueryClient()) {
   const pinia = createPinia();
   setActivePinia(pinia);
 
@@ -206,7 +206,7 @@ function mountSettingsView() {
     global: {
       plugins: [
         pinia,
-        createTestQueryPlugin(createTestQueryClient()),
+        createTestQueryPlugin(queryClient),
         [PrimeVue, giTiempoPrimeVueOptions],
       ],
       stubs: {
@@ -274,6 +274,34 @@ describe('SettingsView', () => {
 
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('reuses Settings and GitHub status on a fresh visit and reads each once at the stale deadline', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const client = createTestQueryClient();
+    const reads = [testMocks.getWorkspace, testMocks.getWorkspaceSettings, testMocks.getGitHubConnectionStatus];
+    try {
+      let wrapper = mountSettingsView(client);
+      await flushPromises();
+      const completedAt = Date.now();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(1));
+      wrapper.unmount();
+
+      vi.setSystemTime(completedAt + 29_999);
+      wrapper = mountSettingsView(client);
+      await flushPromises();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(1));
+      wrapper.unmount();
+
+      vi.setSystemTime(completedAt + 30_000);
+      wrapper = mountSettingsView(client);
+      await flushPromises();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(2));
+      wrapper.unmount();
+    } finally {
+      client.clear();
+      vi.useRealTimers();
+    }
   });
 
   it('forwards legacy GitHub App installation callbacks to the Projects page', async () => {

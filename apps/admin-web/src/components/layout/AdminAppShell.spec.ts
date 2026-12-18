@@ -1,6 +1,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
+import { computed, defineComponent, h } from "vue";
+import { useQuery } from "@tanstack/vue-query";
 import PrimeVue from "primevue/config";
 import { createMemoryHistory } from "vue-router";
 import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
@@ -13,7 +15,8 @@ import {
 import ToastService from "primevue/toastservice";
 
 import { MAIN_CONTENT_ELEMENT_ID } from "@gitiempo/web-shared";
-import { clearRefreshToken } from "@gitiempo/web-shared/session-storage";
+import { ApiError } from "@gitiempo/web-shared/http";
+import { clearRefreshToken, setRefreshToken } from "@gitiempo/web-shared/session-storage";
 import {
   resetAuthRuntimeForTesting,
   setAuthRuntimeForTesting,
@@ -23,6 +26,9 @@ import AdminAppShell from "./AdminAppShell.vue";
 import { createAppRouter, routeNames } from "@/router";
 import { navigateToExternalHref } from "@/services/external-navigation";
 import { useAuthStore } from "@/stores/auth";
+import { queryClient } from "@/query-client";
+import { createTestQueryPlugin } from "@/test/query-client";
+import { getAdminServerStateScope } from "@/lib/server-state-scope";
 
 const testMocks = vi.hoisted(() => ({
   errorToast: vi.fn(),
@@ -262,12 +268,6 @@ describe("AdminAppShell", () => {
     expect(wrapper.findAll('a[aria-label="Settings"]')).toHaveLength(0);
     expect(settingsLinks).toHaveLength(1);
 
-    await wrapper.get('[data-testid="profile-menu-sign-out"]').trigger("click");
-    await flushPromises();
-
-    expect(logoutSpy).toHaveBeenCalledTimes(1);
-    expect(router.currentRoute.value.name).toBe(routeNames.login);
-
     await flushPromises();
 
     expect(testMocks.getWorkspace).toHaveBeenCalledWith();
@@ -276,6 +276,137 @@ describe("AdminAppShell", () => {
       "GiTiempo Studio",
     );
     expect(wrapper.get('[data-testid="workspace-header-memberships"]').text()).toBe("2");
+    await wrapper.get('[data-testid="profile-menu-sign-out"]').trigger("click");
+    await flushPromises();
+    expect(logoutSpy).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.name).toBe(routeNames.login);
+    wrapper.unmount();
+  });
+
+  it("shares the focus retry membership read with the access-token watcher", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const authStore = setAuthenticatedShellUser(pinia);
+    authStore.accessToken = "expired";
+    setRefreshToken("persisted-token");
+    const runtime = createRuntimeMock();
+    const readMemberships = vi.fn(runtime.listCurrentUserWorkspaces);
+    const refreshSession = vi.fn(runtime.refreshSession);
+    const getCurrentUser = vi.fn(async (token: string) => {
+      if (token === "expired") throw new ApiError("Expired", { status: 401 });
+      return runtime.getCurrentUser(token);
+    });
+    setAuthRuntimeForTesting({ ...runtime, listCurrentUserWorkspaces: readMemberships, getCurrentUser, refreshSession });
+    const router = createAppRouter({ history: createMemoryHistory(), pinia });
+    await router.push("/");
+    await router.isReady();
+    const wrapper = mount(AdminAppShell, {
+      global: {
+        plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions]],
+        stubs: { RouterView: RouterViewStub, WorkspaceHeader: WorkspaceHeaderStub },
+      },
+    });
+    try {
+      await flushPromises();
+      expect(readMemberships).toHaveBeenCalledExactlyOnceWith("expired");
+      readMemberships.mockClear();
+      await Promise.all([authStore.refreshAuthorizationContext(), authStore.refreshAuthorizationContext()]);
+      await flushPromises();
+      expect(refreshSession).toHaveBeenCalledTimes(1);
+      expect(readMemberships.mock.calls.map(([token]) => token)).toEqual(["expired", "restored-access-token"]);
+      expect(getCurrentUser.mock.calls.map(([token]) => token)).toEqual(["expired", "restored-access-token"]);
+      expect(testMocks.getWorkspace).toHaveBeenCalledTimes(2);
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("preserves an unchanged stale page, hides unsafe data on failure and remounts after scope renewal", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    queryClient.clear();
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const authStore = setAuthenticatedShellUser(pinia);
+    const profile = createAuthProfile();
+    authStore.profile = profile;
+    const workspaceId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001";
+    const token = (role: WorkspaceRole) =>
+      `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId, role }))}.signature`;
+    authStore.accessToken = token(WorkspaceRoles.Admin);
+    setRefreshToken("persisted");
+
+    let currentRole: WorkspaceRole = WorkspaceRoles.Admin;
+    let fail = false;
+    const refreshSession = vi.fn(async () => ({
+      accessToken: token(currentRole), refreshToken: "next", accessTokenExpiresIn: 900,
+    }));
+    const runtime = createRuntimeMock({
+      getCurrentUser: async () => {
+        if (fail) throw new Error("Offline");
+        return { ...profile, role: currentRole };
+      },
+      listCurrentUserWorkspaces: async () => ({
+        items: [{ isCurrent: true, workspaceId, role: currentRole, workspaceName: "Workspace Alpha" }],
+      }),
+      refreshSession,
+    });
+    setAuthRuntimeForTesting(runtime);
+    const pageRead = vi.fn(async (role) => `${role} page`);
+    const PageProbe = defineComponent({
+      setup() {
+        const scope = computed(() => getAdminServerStateScope(authStore.accessToken));
+        const page = useQuery({
+          queryKey: computed(() => ["protected-page", scope.value.role]),
+          queryFn: () => pageRead(scope.value.role),
+        });
+        return () => h("div", { "data-testid": "protected-page" }, page.data.value ?? "loading");
+      },
+    });
+
+    const router = createAppRouter({ history: createMemoryHistory(), pinia });
+    await router.push("/reports");
+    await router.isReady();
+    const wrapper = mount(AdminAppShell, {
+      global: {
+        plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(queryClient)],
+        stubs: { RouterView: PageProbe, WorkspaceHeader: WorkspaceHeaderStub },
+      },
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.get('[data-testid="protected-page"]').text()).toBe("admin page");
+      expect(wrapper.find('main [role="status"]').exists()).toBe(false);
+      await authStore.refreshAuthorizationContext(); // first complete check
+      await flushPromises();
+      expect(pageRead).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 60_000);
+      await authStore.refreshAuthorizationContext();
+      await flushPromises();
+      expect(pageRead).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(Date.now() + 60_000);
+      fail = true;
+      await authStore.refreshAuthorizationContext();
+      await flushPromises();
+      expect(wrapper.find('[data-testid="protected-page"]').exists()).toBe(false);
+      expect(wrapper.get('main [role="status"]').text()).toBe("Page content is hidden until your access is verified.");
+      expect(queryClient.getQueryData(["protected-page", "admin"])).toBeUndefined();
+
+      fail = false;
+      currentRole = WorkspaceRoles.PM;
+      await authStore.refreshAuthorizationContext();
+      await flushPromises();
+      expect(refreshSession).toHaveBeenCalledTimes(1);
+      expect(authStore.accessToken).toBe(token(WorkspaceRoles.PM));
+      expect(wrapper.get('[data-testid="protected-page"]').text()).toBe("pm page");
+      expect(wrapper.find('main [role="status"]').exists()).toBe(false);
+      expect(pageRead.mock.calls.map(([role]) => role)).toEqual(["admin", "pm"]);
+    } finally {
+      wrapper.unmount();
+      queryClient.clear();
+      vi.useRealTimers();
+    }
   });
 
   it("filters product navigation for project managers", async () => {
@@ -507,6 +638,7 @@ describe("AdminAppShell", () => {
 
     expect(switchWorkspaceSpy).toHaveBeenCalledWith(
       "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002",
+      expect.any(Function),
     );
     expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
     expect(vi.mocked(navigateToExternalHref)).not.toHaveBeenCalled();
@@ -563,6 +695,108 @@ describe("AdminAppShell", () => {
 
     expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
   });
+
+  it.each([
+    ["/invoices", true, false, false],
+    ["/invoices/fixture", false, false, false],
+    ["/invoices", true, true, false],
+    ["/invoices", true, true, true],
+  ] as const)(
+    "reconciles a switched invoice route %s (membership success: %s, early navigation failure: %s, fallback failure: %s)",
+    async (path, membershipsReloaded, rejectEarlyNavigation, rejectFallbackNavigation) => {
+      const pinia = createPinia();
+      setActivePinia(pinia);
+      const authStore = useAuthStore(pinia);
+      const profile = createAuthProfile(WorkspaceRoles.PM);
+      let resolveProfile!: (profile: UserResponse) => void;
+      let resolveMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+      let rejectMemberships!: (error: Error) => void;
+      const workspaceId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002";
+      const runtime = createRuntimeMock(undefined, WorkspaceRoles.PM);
+      const initialMemberships = await runtime.listCurrentUserWorkspaces("initial-access");
+      const destinationMemberships = {
+        items: initialMemberships.items.map((membership) => ({
+          ...membership,
+          role: WorkspaceRoles.PM,
+          isCurrent: membership.workspaceId === workspaceId,
+        })),
+      };
+      const getCurrentUser = vi.fn((token: string) => token === "switched-access-token"
+        ? new Promise<UserResponse>((resolve) => { resolveProfile = resolve; })
+        : Promise.resolve(profile));
+      const listCurrentUserWorkspaces = vi.fn((token: string) => token === "switched-access-token"
+        ? new Promise<CurrentUserWorkspaceMembershipListResponse>((resolve, reject) => {
+          resolveMemberships = resolve;
+          rejectMemberships = reject;
+        })
+        : Promise.resolve(initialMemberships));
+      setAuthRuntimeForTesting({ ...runtime, getCurrentUser, listCurrentUserWorkspaces });
+      await authStore.establishSessionFromTokenPair({
+        accessToken: "initial-access", refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+      });
+      const router = createAppRouter({ history: createMemoryHistory(), pinia });
+      await router.push(path);
+      await router.isReady();
+      const wrapper = mount(AdminAppShell, {
+        global: {
+          plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions]],
+          stubs: { RouterView: RouterViewStub, WorkspaceHeader: WorkspaceHeaderStub },
+        },
+      });
+      const push = vi.spyOn(router, "push");
+      const navigationError = new Error("Dashboard chunk failed to load");
+      if (rejectEarlyNavigation) push.mockRejectedValueOnce(navigationError);
+      if (rejectFallbackNavigation) push.mockRejectedValueOnce(navigationError);
+      try {
+        await flushPromises();
+        await authStore.refreshAuthorizationContext();
+        expect(await authStore.refreshAuthorizationContext()).toBe(false);
+        await wrapper.get('[data-testid="profile-menu-switch-workspace"]').trigger("click");
+        await vi.waitFor(() => expect(getCurrentUser).toHaveBeenLastCalledWith("switched-access-token"));
+        expect(router.currentRoute.value.path).toBe(path);
+        expect(push).not.toHaveBeenCalled();
+        expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(false);
+        expect(wrapper.get('main [role="status"]').text()).toBe("Page content is hidden until your access is verified.");
+        resolveProfile({ ...profile, canViewInvoices: false });
+        await vi.waitFor(() => {
+          expect(router.currentRoute.value.path).toBe(rejectEarlyNavigation ? path : "/");
+          expect(listCurrentUserWorkspaces).toHaveBeenLastCalledWith("switched-access-token");
+        });
+        expect(authStore.switchingWorkspaceId).toBe(workspaceId);
+        expect(authStore.workspaceMemberships).toEqual([]);
+        expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(!rejectEarlyNavigation);
+        expect(wrapper.findAll('a[aria-label="Invoices"]')).toHaveLength(0);
+        expect(push).toHaveBeenCalledExactlyOnceWith({ name: routeNames.dashboard });
+        expect(testMocks.infoToast).not.toHaveBeenCalled();
+        expect(testMocks.errorToast).not.toHaveBeenCalled();
+
+        if (membershipsReloaded) resolveMemberships(destinationMemberships);
+        else rejectMemberships(new Error("Membership refresh failed"));
+        await vi.waitFor(() => {
+          expect(authStore.switchingWorkspaceId).toBeNull();
+          expect(router.currentRoute.value.path).toBe(rejectFallbackNavigation ? path : "/");
+          expect(push).toHaveBeenCalledTimes(rejectEarlyNavigation ? 2 : 1);
+        });
+        expect(authStore.workspaceMemberships).toEqual(
+          membershipsReloaded ? destinationMemberships.items : [],
+        );
+        if (rejectFallbackNavigation) {
+          await vi.waitFor(() => expect(testMocks.errorToast).toHaveBeenCalledExactlyOnceWith(
+            navigationError.message,
+            expect.objectContaining({ error: navigationError }),
+          ));
+        } else {
+          expect(testMocks.errorToast).not.toHaveBeenCalled();
+        }
+        if (membershipsReloaded) expect(testMocks.infoToast).not.toHaveBeenCalled();
+        else expect(testMocks.infoToast).toHaveBeenCalledExactlyOnceWith(
+          "Workspace switched. The workspace list could not be refreshed yet.",
+        );
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it("redirects to user-web after switching to a workspace without admin access", async () => {
     const pinia = createPinia();
