@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SENSITIVE_LOG_REDACT_PATHS,
   compactReqSerializer,
+  extendedReqSerializer,
   sanitizeLoggedUrl,
 } from './logger.config';
 
@@ -55,9 +56,64 @@ describe('sanitizeLoggedUrl', () => {
     ).toBe('/auth/registration/verification/[REDACTED]');
   });
 
+  it('redacts percent-encoded sensitive parameter names', () => {
+    expect(sanitizeLoggedUrl('/auth/github/callback?%63ode=abc123')).toBe(
+      '/auth/github/callback?code=[REDACTED]',
+    );
+  });
+
+  it('keeps pairs with malformed percent-encoding untouched', () => {
+    expect(sanitizeLoggedUrl('/track?%zz=abc123')).toBe('/track?%zz=abc123');
+  });
+
   it('passes through URLs without a query string and undefined URLs', () => {
     expect(sanitizeLoggedUrl('/commons/health')).toBe('/commons/health');
     expect(sanitizeLoggedUrl(undefined)).toBeUndefined();
+  });
+});
+
+describe('extendedReqSerializer', () => {
+  function makeReq(
+    query: Record<string, unknown>,
+    url = '/auth/github/callback',
+  ): IncomingMessage & { query?: Record<string, unknown> } {
+    return {
+      method: 'GET',
+      url,
+      query,
+      headers: {},
+    } as IncomingMessage & { query?: Record<string, unknown> };
+  }
+
+  it('redacts sensitive query parameters alongside the url', () => {
+    const serialized = extendedReqSerializer(
+      makeReq(
+        { code: 'abc123', state: 'xyz789', token: 'tok_1' },
+        '/auth/github/callback?code=abc123&state=xyz789&token=tok_1',
+      ),
+    );
+    expect(serialized.query).toEqual({
+      code: '[REDACTED]',
+      state: '[REDACTED]',
+      token: '[REDACTED]',
+    });
+    expect(serialized.url).toBe(
+      '/auth/github/callback?code=[REDACTED]&state=[REDACTED]&token=[REDACTED]',
+    );
+  });
+
+  it('keeps non-sensitive query parameters untouched', () => {
+    const serialized = extendedReqSerializer(makeReq({ page: '2' }));
+    expect(serialized.query).toEqual({ page: '2' });
+    expect(serialized.url).toBe('/auth/github/callback');
+  });
+
+  it('redacts encoded sensitive parameter names in the structured query', () => {
+    const serialized = extendedReqSerializer(
+      makeReq({ '%63ode': 'abc123' }, '/auth/github/callback?%63ode=abc123'),
+    );
+    expect(serialized.query).toEqual({ code: '[REDACTED]' });
+    expect(serialized.url).toBe('/auth/github/callback?code=[REDACTED]');
   });
 });
 

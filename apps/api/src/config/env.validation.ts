@@ -17,7 +17,11 @@ const optionalUrl = z.preprocess(
   (val) => (val === '' ? undefined : val),
   z.string().url().optional(),
 );
-const secretPlaceholderFragments = ['replace-with-', 'change-me'] as const;
+const secretPlaceholderFragments = [
+  'replace-with-',
+  'change-me',
+  '...',
+] as const;
 const productionPlaceholderGuardedEnvKeys = [
   'DATABASE_URL',
   'JWT_ACCESS_SECRET',
@@ -38,9 +42,9 @@ const MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS = 7 * 86_400;
 
 function isRegistrationVerificationTokenTtlWithinMax(value: string): boolean {
   try {
+    const seconds = parseDurationToSeconds(value);
     return (
-      parseDurationToSeconds(value) <=
-      MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS
+      seconds > 0 && seconds <= MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS
     );
   } catch {
     return false;
@@ -191,9 +195,10 @@ export const envSchema = z
 
     // --- Registration verification email delivery ---
     // Duration string (e.g. 24h, 3600s, 86400) for the single-use completion
-    // token TTL. Format and the 7d interception-window cap are validated here
-    // so a bad value fails at env validation, not at the worker's bootstrap
-    // parse. The cooldown and retention keys stay numeric because the worker
+    // token TTL. Positivity, format and the 7d interception-window cap are
+    // validated here so a zero value cannot masquerade as a valid link and a
+    // bad value fails at env validation, not at the worker's bootstrap parse.
+    // The cooldown and retention keys stay numeric because the worker
     // maps those inferred numbers through unchanged.
     REGISTRATION_VERIFICATION_TOKEN_TTL: z
       .string()
@@ -201,7 +206,7 @@ export const envSchema = z
       .default('24h')
       .refine(isRegistrationVerificationTokenTtlWithinMax, {
         message:
-          'must be a duration of at most 7 days (e.g. 24h, 3600s, 86400)',
+          'must be a positive duration of at most 7 days (e.g. 24h, 3600s, 86400)',
       }),
     // Per-address resend cooldown, enforced by the worker with no HTTP signal.
     REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce
@@ -243,6 +248,29 @@ export const envSchema = z
         path: ['INVITES_EMAIL_CONSOLE_FALLBACK_SHOW_SECRETS'],
         message:
           'INVITES_EMAIL_CONSOLE_FALLBACK_SHOW_SECRETS is only allowed when NODE_ENV=development',
+      });
+    }
+
+    if (
+      env.OAUTH_STATE_SECRET === env.JWT_ACCESS_SECRET ||
+      env.OAUTH_STATE_SECRET === env.JWT_REFRESH_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OAUTH_STATE_SECRET'],
+        message:
+          'OAUTH_STATE_SECRET must differ from JWT_ACCESS_SECRET and JWT_REFRESH_SECRET',
+      });
+    }
+
+    // The access and refresh token families weaken their key separation when
+    // they share a signing secret, so reuse is rejected just like the
+    // OAUTH_STATE_SECRET collision above.
+    if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_REFRESH_SECRET'],
+        message: 'JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET',
       });
     }
 
@@ -317,6 +345,20 @@ export const envSchema = z
         }
       }
 
+      // The Firebase deploy template's dummy client email is a valid shape
+      // that carries no placeholder fragment, so it needs its own guard.
+      if (
+        env.FIREBASE_CLIENT_EMAIL ===
+        'firebase-admin@example.iam.gserviceaccount.com'
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['FIREBASE_CLIENT_EMAIL'],
+          message:
+            'FIREBASE_CLIENT_EMAIL still carries its template placeholder value',
+        });
+      }
+
       if (env.FIREBASE_AUTH_EMULATOR_HOST) {
         ctx.addIssue({
           code: 'custom',
@@ -334,6 +376,21 @@ export const envSchema = z
           code: 'custom',
           path: ['ENCRYPTION_KEY'],
           message: 'ENCRYPTION_KEY must be a base64-encoded 32-byte key',
+        });
+      }
+
+      // The registration completion link email and invite links resolve
+      // against USER_SPA_URL; pointing it at the API origin sends those links
+      // to a server that never serves the SPA, so the origins must differ.
+      if (
+        env.APP_URL &&
+        env.USER_SPA_URL &&
+        new URL(env.APP_URL).origin === new URL(env.USER_SPA_URL).origin
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['USER_SPA_URL'],
+          message: 'USER_SPA_URL must differ from APP_URL',
         });
       }
     }

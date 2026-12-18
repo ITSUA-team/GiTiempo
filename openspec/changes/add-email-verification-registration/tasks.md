@@ -18,7 +18,7 @@
 
 ## 3. API email delivery
 
-- [x] 3.1 Add the registration email delivery service mirroring `InviteDeliveryService`: nodemailer + `SMTP_*`/`EMAIL_FROM` env, dev console fallback flag with URL/token sanitization, and link building on `APP_URL` path segment `/register/complete/<token>`; verify with unit tests asserting the console fallback logs a sanitized link and production path sends the completion link
+- [x] 3.1 Add the registration email delivery service mirroring `InviteDeliveryService`: nodemailer + `SMTP_*`/`EMAIL_FROM` env, dev console fallback flag with URL/token sanitization, and link building on `USER_SPA_URL` path segment `/register/complete/<token>` (never `APP_URL`, which is the API origin); verify with unit tests asserting the console fallback logs a sanitized link and production path sends the completion link pointing at the user SPA
 - [x] 3.2 Extend the worker to deliver through that service and record the operational log events (delivered, skipped-existing, skipped-cooldown, failed) with the redaction rules for token/link values; verify with worker unit tests asserting log events carry no raw token
 - [x] 3.3 Add validated env keys in `apps/api/src/config/env.validation.ts` and `apps/api/.env.example` (`REGISTRATION_VERIFICATION_TOKEN_TTL` default 24h, `REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS` default 60, retention setting, registration email console fallback); verify `env.validation` tests pass and the example documents each key
 

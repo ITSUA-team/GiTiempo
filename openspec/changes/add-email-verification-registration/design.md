@@ -47,7 +47,7 @@ New schemas under `apps/api/src/auth/schemas/` with a single Drizzle migration:
 ### D3 — Tokens, links, and the non-consuming preview
 
 - Token: cryptographically random, base64url-encoded opaque string (≥ 32 bytes of entropy), `sha256`-hashed at rest — the same pattern as refresh and invite tokens in this codebase. TTL default 24h (`REGISTRATION_VERIFICATION_TOKEN_TTL`).
-- Email link uses a **path segment** (`{APP_URL}/register/complete/<token>`), resolving open question #4: no referer leakage of query params and no `GET ?token=` log-redaction coupling.
+- Email link uses a **path segment** (`{USER_SPA_URL}/register/complete/<token>`), resolving open question #4: no referer leakage of query params and no `GET ?token=` log-redaction coupling. The link opens the user SPA (`USER_SPA_URL`), never the API origin (`APP_URL`).
 - Opening the link must not consume the token, so the completion page reads `GET /auth/registration/verification/:token` → `{ email, expiresAt }`. It is a strict read of the pending record: no consumption, no state change; unusable tokens get the generic error (plus a per-IP throttle to keep link-probing cheap for nobody).
 - Log hygiene: verification links and tokens are masked wherever URLs are logged (path segment included) — a scenario in the `email-verification` spec.
 

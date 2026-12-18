@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import Button from "primevue/button";
 import { StandaloneSplitPage, SurfaceCard } from "@gitiempo/web-shared";
@@ -24,6 +24,7 @@ const {
   loadVerificationPreview,
   previewState,
   previewStateMessage,
+  resetVerificationPreview,
   verifiedEmail,
 } = useRegisterComplete();
 
@@ -37,9 +38,19 @@ const token = computed(() =>
   typeof route.params.token === "string" ? route.params.token : "",
 );
 
-onMounted(() => {
-  void loadVerificationPreview(token.value);
-});
+watch(
+  token,
+  (newToken, oldToken) => {
+    if (newToken && newToken !== oldToken) {
+      void loadVerificationPreview(newToken);
+    } else if (!newToken && oldToken !== newToken) {
+      // Transition to the invalid-token panel without a network call and
+      // discard any state left over from the previously loaded token.
+      resetVerificationPreview();
+    }
+  },
+  { immediate: true },
+);
 
 function onFormSubmit(values: RegisterCompleteFormValues): void {
   void handleComplete(values, token.value);
@@ -155,7 +166,10 @@ function goToRegister(): void {
                 <h2 class="text-[28px] leading-[1.12] font-bold">
                   Registration link is not valid
                 </h2>
-                <p class="text-text-muted text-sm leading-6">
+                <p
+                  class="text-text-muted text-sm leading-6"
+                  role="alert"
+                >
                   {{ genericTokenFailureMessage }}
                 </p>
               </div>

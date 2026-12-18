@@ -22,7 +22,10 @@ export const registerCompleteFormSchema = completeRegistrationRequestSchema
   .omit({ token: true })
   .extend({
     confirmPassword: z.string().min(1, "Confirm your password."),
-    fullName: z.string().trim().min(1, "Enter your full name."),
+    fullName: z.string().trim().min(1, "Enter your full name.").max(
+      255,
+      "Full name must be 255 characters or fewer.",
+    ),
     ownerAcknowledgement: z.boolean().pipe(
       z.literal(true, "Accept the workspace owner responsibility to continue."),
     ),

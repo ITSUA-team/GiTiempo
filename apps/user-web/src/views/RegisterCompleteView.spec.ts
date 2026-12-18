@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import PrimeVue from "primevue/config";
 import ToastService from "primevue/toastservice";
-import { createMemoryHistory } from "vue-router";
+import { createMemoryHistory, createRouter } from "vue-router";
 import type {
   CurrentUserWorkspaceMembershipListResponse,
   RegistrationVerificationResponse,
@@ -260,6 +260,11 @@ describe("RegisterCompleteView", () => {
     expect(router.currentRoute.value.name).toBe(routeNames.registerComplete);
     expect(wrapper.find('[data-testid="register-complete-invalid-panel"]').exists()).toBe(
       true,
+    );
+    expect(
+      wrapper.get('[data-testid="register-complete-invalid-panel"] p[role="alert"]').text(),
+    ).toContain(
+      "This registration link is invalid or expired. Request a new one from the register page.",
     );
     expect(wrapper.find('[data-testid="register-complete-form"]').exists()).toBe(false);
     expect(toastAddSpy).toHaveBeenCalledWith(
@@ -593,5 +598,243 @@ describe("RegisterCompleteView", () => {
     expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
       "owner@example.com",
     );
+  });
+
+  it("blocks submission when the full name exceeds the 255-character limit", async () => {
+    const completeRegistration = createCompleteRegistrationMock();
+    setAuthRuntimeForTesting(createRuntimeMock({ completeRegistration }));
+    const { wrapper } = await mountRegisterCompleteView();
+
+    await wrapper.get('[data-testid="register-complete-full-name"]').setValue(
+      "a".repeat(256),
+    );
+    await wrapper.get('[data-testid="register-complete-workspace-name"]').setValue(
+      "Workspace Alpha",
+    );
+    await wrapper.get('[data-testid="register-complete-password"]').setValue(
+      "password123",
+    );
+    await wrapper.get('[data-testid="register-complete-confirm-password"]').setValue(
+      "password123",
+    );
+    await acceptOwnerAcknowledgement(wrapper);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Full name must be 255 characters or fewer.");
+    expect(
+      wrapper.get('[data-testid="register-complete-full-name"]').attributes("aria-describedby"),
+    ).toBe("register-complete-full-name-error");
+    expect(completeRegistration).not.toHaveBeenCalled();
+  });
+
+  it("caps the contract-limited inputs at 255 characters with a native maxlength", async () => {
+    const { wrapper } = await mountRegisterCompleteView();
+
+    expect(
+      wrapper.get('[data-testid="register-complete-full-name"]').attributes("maxlength"),
+    ).toBe("255");
+    expect(
+      wrapper.get('[data-testid="register-complete-workspace-name"]').attributes("maxlength"),
+    ).toBe("255");
+  });
+
+  it("reloads the preview when the route token changes", async () => {
+    const getRegistrationVerification = vi.fn(async (token: string) => ({
+      email: token === verificationToken ? "owner@example.com" : "second@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }));
+    setAuthRuntimeForTesting(createRuntimeMock({ getRegistrationVerification }));
+    const { router, wrapper } = await mountRegisterCompleteView();
+
+    expect(getRegistrationVerification).toHaveBeenCalledWith(verificationToken);
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "owner@example.com",
+    );
+
+    await router.push("/register/complete/second-token");
+    await flushPromises();
+
+    expect(getRegistrationVerification).toHaveBeenCalledTimes(2);
+    expect(getRegistrationVerification).toHaveBeenNthCalledWith(2, "second-token");
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "second@example.com",
+    );
+  });
+
+  it("ignores a stale preview response that resolves after the token changed", async () => {
+    let resolveStalePreview: ((value: RegistrationVerificationResponse) => void) | undefined;
+    const getRegistrationVerification = vi.fn(async (token: string) => {
+      if (token === verificationToken) {
+        return new Promise<RegistrationVerificationResponse>((resolve) => {
+          resolveStalePreview = resolve;
+        });
+      }
+
+      return {
+        email: "second@example.com",
+        expiresAt: "2026-01-02T00:00:00.000Z",
+      };
+    });
+    setAuthRuntimeForTesting(createRuntimeMock({ getRegistrationVerification }));
+    const { router, wrapper } = await mountRegisterCompleteView();
+
+    expect(wrapper.find('[data-testid="register-complete-checking"]').exists()).toBe(true);
+
+    await router.push("/register/complete/second-token");
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "second@example.com",
+    );
+
+    resolveStalePreview?.({
+      email: "owner@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "second@example.com",
+    );
+  });
+
+  it("clears stale submit feedback when the route token changes", async () => {
+    const completeRegistration = createCompleteRegistrationMock(async () => {
+      throw createApiError("invalid_verification_token", "Token already used");
+    });
+    const getRegistrationVerification = vi.fn(async (token: string) => ({
+      email: token === verificationToken ? "owner@example.com" : "second@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }));
+    setAuthRuntimeForTesting(
+      createRuntimeMock({ completeRegistration, getRegistrationVerification }),
+    );
+    const { router, wrapper } = await mountRegisterCompleteView();
+
+    await fillValidCompletionForm(wrapper);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-complete-inline-error"]').exists()).toBe(true);
+
+    await router.push("/register/complete/second-token");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-complete-inline-error"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "second@example.com",
+    );
+    expect(getRegistrationVerification).toHaveBeenNthCalledWith(2, "second-token");
+  });
+
+  it("discards a late successful completion that resolves after the route token changed", async () => {
+    let resolveStaleCompletion: TokenPairResolver | undefined;
+    const completeRegistration = createCompleteRegistrationMock(async (input) => {
+      if (input.token === verificationToken) {
+        return new Promise<TokenPairResponse>((resolve) => {
+          resolveStaleCompletion = resolve;
+        });
+      }
+
+      throw createApiError("invalid_verification_token", "Token already used");
+    });
+    const getRegistrationVerification = vi.fn(async (token: string) => ({
+      email: token === verificationToken ? "owner@example.com" : "second@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }));
+    setAuthRuntimeForTesting(
+      createRuntimeMock({ completeRegistration, getRegistrationVerification }),
+    );
+    const { pinia, router, wrapper } = await mountRegisterCompleteView();
+
+    await fillValidCompletionForm(wrapper);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(completeRegistration).toHaveBeenCalledTimes(1);
+
+    await router.push("/register/complete/second-token");
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="register-complete-email-display"]').text()).toContain(
+      "second@example.com",
+    );
+
+    resolveStaleCompletion?.({
+      accessToken: "stale-access-token",
+      accessTokenExpiresIn: 900,
+      refreshToken: "stale-refresh-token",
+    });
+    await flushPromises();
+
+    expect(router.currentRoute.value.name).toBe(routeNames.registerComplete);
+    expect(router.currentRoute.value.params.token).toBe("second-token");
+    expect(getRefreshToken()).toBeNull();
+    expect(useAuthStore(pinia).accessToken).toBeNull();
+  });
+
+  it("discards a late failing completion that resolves after the route token changed", async () => {
+    let rejectStaleCompletion: ((reason?: unknown) => void) | undefined;
+    const completeRegistration = createCompleteRegistrationMock(async () => {
+      return new Promise<TokenPairResponse>((_resolve, reject) => {
+        rejectStaleCompletion = reject;
+      });
+    });
+    setAuthRuntimeForTesting(createRuntimeMock({ completeRegistration }));
+    const { router, wrapper } = await mountRegisterCompleteView();
+
+    await fillValidCompletionForm(wrapper);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    await router.push("/register/complete/second-token");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-complete-inline-error"]').exists()).toBe(false);
+
+    rejectStaleCompletion?.(createApiError("rate_limited", "Too many attempts"));
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-complete-inline-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="register-complete-request-new-link"]').exists()).toBe(
+      false,
+    );
+    expect(toastAddSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows the invalid-token panel when the route has no token", async () => {
+    const getRegistrationVerification = vi.fn(async () => ({
+      email: "owner@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }));
+    setAuthRuntimeForTesting(createRuntimeMock({ getRegistrationVerification }));
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const RegisterCompleteView = (await import("./RegisterCompleteView.vue")).default;
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        {
+          path: "/register/complete/:token?",
+          name: routeNames.registerComplete,
+          component: RegisterCompleteView,
+        },
+      ],
+    });
+    await router.push("/register/complete");
+    await router.isReady();
+
+    const wrapper = mount(RegisterCompleteView, {
+      global: {
+        plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions], ToastService],
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="register-complete-checking"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="register-complete-invalid-panel"]').exists()).toBe(true);
+    expect(getRegistrationVerification).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
@@ -21,16 +19,13 @@ import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
 import { sha256Hex } from './helpers/invite-token';
 
 /**
- * Upgrade test for 0039: it must re-hash every stored plaintext invite token
- * in place as a sha-256 hex digest while leaving the raw tokens resolvable
- * through the digest lookup, so links distributed before the migration keep
- * working.
+ * Upgrade test for 0039: plaintext tokens must be rewritable in place as
+ * sha-256 hex digests while the raw tokens stay resolvable through the digest
+ * lookup, so links distributed before the migration keep working. The digest
+ * transform is applied only to the rows this suite seeds so the shared E2E
+ * database is not re-hashed behind other suites.
  */
 
-const MIGRATION_PATH = join(
-  process.cwd(),
-  'drizzle/0039_hash_invite_tokens.sql',
-);
 const SHA256_HEX_DIGEST = /^[0-9a-f]{64}$/;
 
 describe('Invite token hashing migration 0039 (e2e)', () => {
@@ -93,14 +88,15 @@ describe('Invite token hashing migration 0039 (e2e)', () => {
     pendingEmail = pending.email;
     await seedInvite({ status: 'accepted' });
 
-    // Replay the migration exactly as the migrator would run it.
-    const migrationSql = readFileSync(MIGRATION_PATH, 'utf8');
-    for (const statement of migrationSql.split('--> statement-breakpoint')) {
-      const trimmed = statement.trim();
-      if (trimmed) {
-        await db.execute(sql.raw(trimmed));
-      }
-    }
+    // Replay the idempotent extension setup as the migrator would, but apply
+    // the migration's digest transform only to the rows seeded by this suite:
+    // running the raw UPDATE would re-hash every invite in the shared E2E
+    // database, including fixtures owned by other suites.
+    await db.execute(sql.raw('CREATE EXTENSION IF NOT EXISTS pgcrypto'));
+    await db
+      .update(invites)
+      .set({ token: sql`encode(digest(${invites.token}, 'sha256'), 'hex')` })
+      .where(inArray(invites.id, inviteIds));
   }, 60_000);
 
   afterAll(async () => {

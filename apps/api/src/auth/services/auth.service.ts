@@ -111,6 +111,10 @@ function normalizeWorkspaceName(name: string): string {
   return name.trim().replace(/\s+/g, ' ');
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function isKnownNonCreatingRegistrationError(
   error: FirebaseAdminAuthError,
 ): boolean {
@@ -162,6 +166,8 @@ export class AuthService {
   private readonly agedReservationThresholdMs: number;
   /** Mutable only for deterministic tests; deliberately not an environment setting. */
   private registrationFirebaseCreationTimeoutMs = 10_000;
+  /** Mutable only for deterministic tests; deliberately not an environment setting. */
+  private registrationConflictRecheckGraceMs = 1_000;
 
   constructor(
     config: ConfigService<Env, true>,
@@ -587,13 +593,26 @@ export class AuthService {
    * failed provisioning attempt keeps its indeterminate-outcome recovery
    * trail (compensation, late Firebase outcomes, operator resolution), while
    * every failed attempt rolls the token claim back and leaves the token
-   * reusable for a retry.
+   * reusable for a retry. Database failures before that transaction — the
+   * claimability lookup or the reservation itself — keep the generic 503,
+   * except that a failed reservation whose verification token was consumed
+   * by a concurrent completion of the same token surfaces as the generic
+   * `invalid_verification_token` error, as the e-mail-verification spec
+   * requires for the losing claimant of a two-claim race.
    */
   async completeRegistration(
     input: CompleteRegistrationRequest,
   ): Promise<TokenPair> {
     const tokenHash = sha256Hex(input.token);
-    const pending = await this.findClaimablePendingVerification(tokenHash);
+    const pending = await this.findClaimablePendingVerification(
+      tokenHash,
+    ).catch((error) => {
+      this.logger.error({
+        event: 'auth.register.claimability_lookup_failed',
+        error: messageOf(error),
+      });
+      throw createRegistrationUnavailable();
+    });
     if (!pending) throw createInvalidVerificationToken();
 
     const email = pending.normalizedEmail;
@@ -610,11 +629,35 @@ export class AuthService {
         ownerAcknowledgement: input.ownerAcknowledgement,
         workspaceName,
       })
-      .catch((error) => {
+      .catch(async (error) => {
+        if (error instanceof ServiceUnavailableException) {
+          // The reservation hold of a same-token winner is committed while
+          // its account and token claim are not yet visible, so wait out a
+          // short grace window before deciding against claimability.
+          if (
+            await this.isTokenConsumedByConflictingCompletion(
+              tokenHash,
+              this.registrationConflictRecheckGraceMs,
+            )
+          ) {
+            throw createInvalidVerificationToken();
+          }
+          throw createRegistrationUnavailable();
+        }
         if (error instanceof RegistrationIdentityTakenError) {
+          // A committed local user and that user's token claim from a
+          // same-token completion commit together, so one claimability
+          // re-check resolves the race without waiting.
+          if (await this.isTokenConsumedByConflictingCompletion(tokenHash, 0)) {
+            throw createInvalidVerificationToken();
+          }
           throw createEmailRegisteredElsewhere();
         }
-        throw error;
+        this.logger.error({
+          event: 'auth.register.reservation_failed',
+          error: messageOf(error),
+        });
+        throw createRegistrationUnavailable();
       });
 
     let firebaseUid: string | null = null;
@@ -726,16 +769,19 @@ export class AuthService {
   /**
    * Atomically claims the verification token inside the provisioning
    * transaction. Losing the race against a concurrent completion holding the
-   * same token resolves to one of three stable, enumeration-safe errors
-   * depending on what the loser observes: `invalid_verification_token` (the
-   * winner consumed the row already), `email_registered_elsewhere` (the
-   * winner's account makes the address taken), or
-   * `registration_service_unavailable` (the winner's failed attempt left a
-   * reservation hold). The address-revealing code is only reachable after
-   * the pre-reservation claimability check accepted the valid token, so the
-   * mapping cannot probe unknown addresses. Reordering the claim ahead of
-   * the reservation would collapse the loser's outcome, but would also give
-   * up the reserved-before-claim recovery trail this pipeline relies on.
+   * same token surfaces as the generic `invalid_verification_token` error,
+   * as the e-mail-verification spec requires: at most one attempt consumes
+   * the token and the other observes the generic verification error. A
+   * failed reservation cannot tell that race apart on its own — the winner
+   * commits its token claim together with the account — so every
+   * reservation failure is re-checked for claimability (see
+   * `isTokenConsumedByConflictingCompletion`) before the stable
+   * `email_registered_elsewhere` or transient-unavailable mappings apply.
+   * The address-revealing code is only reachable after the pre-reservation
+   * claimability check accepted the valid token, so the mapping cannot probe
+   * unknown addresses. Reordering the claim ahead of the reservation would
+   * collapse the loser's outcome more directly, but would also give up the
+   * reserved-before-claim recovery trail this pipeline relies on.
    */
   private async claimPendingVerificationToken(
     tx: DbTransaction,
@@ -777,6 +823,41 @@ export class AuthService {
       )
       .limit(1);
     return row ?? null;
+  }
+
+  /**
+   * Decide, by claimability alone, whether a failed reservation lost a
+   * concurrent completion race against the same token. The winner commits
+   * its account and its token claim together, so their visibility is
+   * consistent: a token that is no longer claimable was consumed by that
+   * winner, while a still-claimable or unobservable token (including a
+   * database failure) keeps the caller's original failure mapping. A nonzero
+   * grace window waits out a winner whose provisioning transaction is still
+   * running when only its committed reservation is visible so far.
+   */
+  private async isTokenConsumedByConflictingCompletion(
+    tokenHash: string,
+    graceMs: number,
+  ): Promise<boolean> {
+    const deadline = Date.now() + graceMs;
+    let pollIntervalMs = 25;
+    for (;;) {
+      let claimable:
+        | { normalizedEmail: string; expiresAt: Date }
+        | null
+        | 'unobservable';
+      try {
+        claimable = await this.findClaimablePendingVerification(tokenHash);
+      } catch {
+        claimable = 'unobservable';
+      }
+      if (claimable === null) return true;
+      if (claimable === 'unobservable' || Date.now() >= deadline) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+      pollIntervalMs = Math.min(pollIntervalMs * 2, 400);
+    }
   }
 
   /** Observability-only snapshot of stranded manual registrations. */

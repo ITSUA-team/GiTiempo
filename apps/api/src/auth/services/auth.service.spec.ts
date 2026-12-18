@@ -11,6 +11,7 @@ import { AuthService } from './auth.service';
 import { TokenService } from './token.service';
 import { FirebaseAdminAuthError } from './firebase-admin.interface';
 import { IdentityReservationCoordinator } from './identity-reservation-coordinator';
+import { RegistrationIdentityTakenError } from './registration-error-factories';
 import {
   pendingEmailVerifications as pendingVerificationsTable,
   firebaseIdentityReservations as reservationsTable,
@@ -1005,6 +1006,198 @@ describe('AuthService', () => {
       expect(db.transaction).not.toHaveBeenCalled();
       expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
       expect(firebase.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('answers a failing claimability lookup with the generic 503 before reserving anything', async () => {
+      db.select = createSelectMock([
+        Promise.reject(new Error('db down')) as unknown as unknown[],
+      ]);
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        (error as ServiceUnavailableException).getResponse(),
+      ).toMatchObject({
+        code: 'registration_service_unavailable',
+      });
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(firebase.createEmailPasswordUser).not.toHaveBeenCalled();
+    });
+
+    it('maps a failing identity reservation database call to the generic 503', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      db.transaction = vi.fn(async () => {
+        throw new Error('db down mid-reservation');
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        (error as ServiceUnavailableException).getResponse(),
+      ).toMatchObject({
+        code: 'registration_service_unavailable',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('fails a taken identity whose token was consumed by the winning completion with the generic token error', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }], []]);
+      db.transaction = vi.fn(async () => {
+        throw new RegistrationIdentityTakenError();
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'invalid_verification_token',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it('answers a taken identity with email_registered_elsewhere while the token is still claimable', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new RegistrationIdentityTakenError();
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+    });
+
+    it('answers the generic token error once a competing reservation resolves and consumes the token', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+        [],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new ServiceUnavailableException({
+          code: 'registration_service_unavailable',
+          error: 'ServiceUnavailable',
+          message: 'identity hold',
+        });
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'invalid_verification_token',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the generic 503 for a reservation hold while the token stays claimable', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        [{ ...basePendingRow }],
+      ]);
+      const graceOwner = service as unknown as {
+        registrationConflictRecheckGraceMs: number;
+      };
+      const previousGrace = graceOwner.registrationConflictRecheckGraceMs;
+      graceOwner.registrationConflictRecheckGraceMs = 0;
+      try {
+        db.transaction = vi.fn(async () => {
+          throw new ServiceUnavailableException({
+            code: 'registration_service_unavailable',
+            error: 'ServiceUnavailable',
+            message: 'identity hold',
+          });
+        });
+
+        const error = await service
+          .completeRegistration(completeInput)
+          .catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(ServiceUnavailableException);
+        expect(
+          (error as ServiceUnavailableException).getResponse(),
+        ).toMatchObject({
+          code: 'registration_service_unavailable',
+        });
+        expect(repo.create).not.toHaveBeenCalled();
+      } finally {
+        graceOwner.registrationConflictRecheckGraceMs = previousGrace;
+      }
+    });
+
+    it('keeps email_registered_elsewhere when the taken-identity re-check query fails', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        Promise.reject(
+          new Error('db down during re-check'),
+        ) as unknown as unknown[],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new RegistrationIdentityTakenError();
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      // The re-check cannot observe whether the token was consumed, so the
+      // unobservable branch keeps the original failure mapping instead of
+      // reporting the loser's race as invalid_verification_token.
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'email_registered_elsewhere',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the generic 503 when the hold re-check query fails', async () => {
+      db.select = createSelectMock([
+        [{ ...basePendingRow }],
+        Promise.reject(
+          new Error('db down during re-check'),
+        ) as unknown as unknown[],
+      ]);
+      db.transaction = vi.fn(async () => {
+        throw new ServiceUnavailableException({
+          code: 'registration_service_unavailable',
+          error: 'ServiceUnavailable',
+          message: 'identity hold',
+        });
+      });
+
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+
+      // Same unobservable branch through the reservation-hold path: a failed
+      // re-check cannot confirm consumption, so the generic 503 stands.
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(
+        (error as ServiceUnavailableException).getResponse(),
+      ).toMatchObject({
+        code: 'registration_service_unavailable',
+      });
+      expect(db.transaction).toHaveBeenCalledOnce();
     });
 
     it('answers a just-created duplicate account race with compensation and email_registered_elsewhere', async () => {

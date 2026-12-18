@@ -49,6 +49,35 @@ describe('validate', () => {
     ).toThrow(/OAUTH_STATE_SECRET/);
   });
 
+  it('rejects an OAUTH_STATE_SECRET equal to a JWT secret', () => {
+    const shared = 'd'.repeat(32);
+    expect(() =>
+      validate({
+        ...makeBaseEnv(),
+        JWT_ACCESS_SECRET: shared,
+        OAUTH_STATE_SECRET: shared,
+      }),
+    ).toThrow(/OAUTH_STATE_SECRET/);
+    expect(() =>
+      validate({
+        ...makeBaseEnv(),
+        JWT_REFRESH_SECRET: shared,
+        OAUTH_STATE_SECRET: shared,
+      }),
+    ).toThrow(/OAUTH_STATE_SECRET/);
+  });
+
+  it('rejects a JWT_REFRESH_SECRET equal to JWT_ACCESS_SECRET', () => {
+    const shared = 'e'.repeat(32);
+    expect(() =>
+      validate({
+        ...makeBaseEnv(),
+        JWT_ACCESS_SECRET: shared,
+        JWT_REFRESH_SECRET: shared,
+      }),
+    ).toThrow(/JWT_REFRESH_SECRET/);
+  });
+
   it('rejects production secrets left at their template placeholders', () => {
     const placeholderValues: Record<string, string> = {
       DATABASE_URL: 'postgresql://gitiempo:change-me@postgres:5432/gitiempo',
@@ -84,6 +113,41 @@ describe('validate', () => {
     );
     expect(validated.JWT_ACCESS_SECRET).toBe(
       'replace-with-at-least-32-characters',
+    );
+  });
+
+  it('rejects the Firebase deploy template placeholders in production', () => {
+    expect(() =>
+      validate(
+        makeBaseEnv({
+          NODE_ENV: 'production',
+          FIREBASE_CLIENT_EMAIL:
+            'firebase-admin@example.iam.gserviceaccount.com',
+        }),
+      ),
+    ).toThrow(/FIREBASE_CLIENT_EMAIL/);
+    expect(() =>
+      validate(
+        makeBaseEnv({
+          NODE_ENV: 'production',
+          FIREBASE_PRIVATE_KEY:
+            '-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----',
+        }),
+      ),
+    ).toThrow(/FIREBASE_PRIVATE_KEY/);
+  });
+
+  it('accepts Firebase template-shaped values outside production', () => {
+    const validated = validate(
+      makeBaseEnv({
+        NODE_ENV: 'development',
+        FIREBASE_CLIENT_EMAIL: 'firebase-admin@example.iam.gserviceaccount.com',
+        FIREBASE_PRIVATE_KEY:
+          '-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----',
+      }),
+    );
+    expect(validated.FIREBASE_CLIENT_EMAIL).toBe(
+      'firebase-admin@example.iam.gserviceaccount.com',
     );
   });
 
@@ -142,6 +206,24 @@ describe('validate', () => {
     expect(() =>
       validate(makeBaseEnv({ NODE_ENV: 'production', ADMIN_SPA_URL: '' })),
     ).toThrow(/ADMIN_SPA_URL/);
+  });
+
+  it('rejects a production USER_SPA_URL that resolves to the APP_URL origin', () => {
+    for (const userSpaUrl of [
+      'https://api.example.com',
+      'https://api.example.com/',
+    ]) {
+      expect(
+        () =>
+          validate(
+            makeBaseEnv({
+              NODE_ENV: 'production',
+              USER_SPA_URL: userSpaUrl,
+            }),
+          ),
+        `${userSpaUrl} should be rejected in production`,
+      ).toThrow(/USER_SPA_URL/);
+    }
   });
 
   it('rejects invite console secret logging outside development', () => {
@@ -286,6 +368,22 @@ describe('validate', () => {
       validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: '7d' }))
         .REGISTRATION_VERIFICATION_TOKEN_TTL,
     ).toBe('7d');
+  });
+
+  it('rejects a zero registration verification token TTL', () => {
+    const zeroTtls = ['0s', '0', '0m'] as const;
+    for (const ttl of zeroTtls) {
+      expect(() =>
+        validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: ttl })),
+      ).toThrow(/REGISTRATION_VERIFICATION_TOKEN_TTL/);
+    }
+  });
+
+  it('accepts a one-second registration verification token TTL', () => {
+    expect(
+      validate(makeBaseEnv({ REGISTRATION_VERIFICATION_TOKEN_TTL: '1s' }))
+        .REGISTRATION_VERIFICATION_TOKEN_TTL,
+    ).toBe('1s');
   });
 
   it('rejects a non-positive registration resend cooldown', () => {

@@ -298,6 +298,6 @@ Rollback deploys should redeploy a previously published Docker image or Cloudfla
 
 Database migrations are not automatically reversible. Any schema rollback requires an explicit migration plan before production rollout.
 
-Migration 0039 re-hashes stored invite tokens in place as SHA-256 digests and is not reversible: plaintext tokens cannot be recovered after it runs. A rollback keeps the digests, so existing invite links must be resent.
+Migration 0039 re-hashes stored invite tokens in place as SHA-256 digests and is not reversible: plaintext tokens cannot be recovered after it runs. The API shipped with this migration reads both hashed and plaintext tokens, so invites that the previous API instance creates during the deployment window stay resolvable. Rolling back the image keeps the digests, and the previous API cannot resolve hashed rows, so invite links created after the migration ran must be resent. Invite links sent before the migration keep working once the API is rolled forward again, because the new API matches their raw tokens against the stored digests.
 
 Frontend rollback is independent per app. Roll back `landing-web` by redeploying a previously published landing Cloudflare Worker version only; do not redeploy `user-web`, `admin-web`, or the API. Rolling back `user-web` must not roll back `admin-web` unless both were part of the same incident.

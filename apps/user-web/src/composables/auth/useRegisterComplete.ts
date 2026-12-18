@@ -124,6 +124,8 @@ export function useRegisterComplete() {
   const previewState = ref<RegisterCompletePanelState>("checking");
   const previewStateMessage = ref<string | null>(null);
   const verifiedEmail = ref<string | null>(null);
+  const latestPreviewToken = ref<string | null>(null);
+  const latestCompletionToken = ref<string | null>(null);
   const fieldErrors = reactive<RegisterCompleteFieldErrors>(
     createEmptyFieldErrors(),
   );
@@ -132,15 +134,31 @@ export function useRegisterComplete() {
   const isSubmitting = ref(false);
 
   async function loadVerificationPreview(token: string): Promise<void> {
+    const requestedToken = token;
+    latestPreviewToken.value = token;
+    latestCompletionToken.value = token;
+
     previewState.value = "checking";
     previewStateMessage.value = null;
+    verifiedEmail.value = null;
+    inlineErrorMessage.value = null;
+    inlineErrorAction.value = null;
+    Object.assign(fieldErrors, createEmptyFieldErrors());
 
     try {
       const preview = await getAuthRuntime().getRegistrationVerification(token);
 
+      if (requestedToken !== latestPreviewToken.value) {
+        return;
+      }
+
       verifiedEmail.value = preview.email;
       previewState.value = "ready";
     } catch (error) {
+      if (requestedToken !== latestPreviewToken.value) {
+        return;
+      }
+
       const feedback = mapPreviewFailure(error);
 
       verifiedEmail.value = null;
@@ -158,6 +176,17 @@ export function useRegisterComplete() {
     }
   }
 
+  function resetVerificationPreview(): void {
+    latestPreviewToken.value = null;
+    latestCompletionToken.value = null;
+    previewState.value = "invalid";
+    previewStateMessage.value = null;
+    verifiedEmail.value = null;
+    inlineErrorMessage.value = null;
+    inlineErrorAction.value = null;
+    Object.assign(fieldErrors, createEmptyFieldErrors());
+  }
+
   async function handleComplete(
     values: RegisterCompleteFormValues,
     token: string,
@@ -165,6 +194,9 @@ export function useRegisterComplete() {
     if (isSubmitting.value) {
       return;
     }
+
+    const submittedToken = token;
+    latestCompletionToken.value = token;
 
     inlineErrorMessage.value = null;
     inlineErrorAction.value = null;
@@ -180,9 +212,17 @@ export function useRegisterComplete() {
         workspaceName: values.workspaceName,
       });
 
+      if (submittedToken !== latestCompletionToken.value) {
+        return;
+      }
+
       await authStore.establishSessionFromTokenPair(tokenPair);
       await router.replace({ name: routeNames.dashboard });
     } catch (error) {
+      if (submittedToken !== latestCompletionToken.value) {
+        return;
+      }
+
       const feedback = mapCompletionError(error);
 
       inlineErrorMessage.value = feedback.message;
@@ -216,6 +256,7 @@ export function useRegisterComplete() {
     loadVerificationPreview,
     previewState,
     previewStateMessage,
+    resetVerificationPreview,
     verifiedEmail,
   };
 }

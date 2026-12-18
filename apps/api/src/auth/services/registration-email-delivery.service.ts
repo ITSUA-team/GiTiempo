@@ -15,8 +15,10 @@ export class RegistrationEmailDeliveryService {
   constructor(private readonly config: ConfigService<Env, true>) {}
 
   async deliver(input: DeliverRegistrationEmailInput): Promise<void> {
+    // The completion link must open the user-web SPA route, not the API
+    // origin (F10): /register/complete/:token only exists on the SPA.
     const completionUrl = buildCompletionUrl(
-      this.config.get('APP_URL', { infer: true }),
+      this.config.get('USER_SPA_URL', { infer: true }),
       input.token,
     );
     const isProduction =

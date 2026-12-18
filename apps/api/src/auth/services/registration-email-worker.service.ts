@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   Inject,
   Injectable,
@@ -24,7 +24,7 @@ import {
 export interface RegistrationEmailWorkerSettings {
   /** Idle interval between worker cycles while waiting for due rows. */
   pollIntervalMs: number;
-  /** Rows leased per cycle. */
+  /** Maximum rows processed per cycle; each row is leased singly (F12). */
   leaseBatchSize: number;
   /** How long a claimed row stays `processing` before crash recovery resets it. */
   leaseDurationMs: number;
@@ -69,6 +69,8 @@ type LeasedJobUpdate =
  * Cooldown gate marker for pending rows with no delivered issuance yet: the
  * gate compares last_issued_at, so such a row stays claimable and a retry
  * after a failed delivery re-issues instead of being suppressed as a resend.
+ * The issuance protocol now stamps a real timestamp up front (F11) and writes
+ * this marker back when the send fails, re-opening the gate for the retry.
  */
 const NOT_YET_ISSUED_AT = new Date(0);
 
@@ -82,6 +84,11 @@ const DAY_MS = 86_400_000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Stable 32-bit advisory-lock key so issuances of one address serialize. */
+function emailAdvisoryLockKey(normalizedEmail: string): number {
+  return createHash('md5').update(normalizedEmail).digest().readInt32BE(0);
 }
 
 /**
@@ -158,8 +165,18 @@ export class RegistrationEmailWorkerService
    */
   async runOnce(now: Date = new Date()): Promise<void> {
     await this.purgeIfDue(now);
-    const leased = await this.leaseAvailableJobs(now);
-    for (const job of leased) {
+    // Each due row is leased singly right before it is processed (F12): a
+    // batch lease hands every row the same lease window, so slow SMTP on the
+    // first rows lets a crashed-worker recovery reclaim and re-send later
+    // rows while the original cycle is still running. The cycle cap keeps the
+    // previous per-cycle throughput bound.
+    for (
+      let processedInCycle = 0;
+      processedInCycle < this.settings.leaseBatchSize;
+      processedInCycle++
+    ) {
+      const job = await this.leaseNextAvailableJob(now);
+      if (!job) return;
       await this.processLeasedJob(job, now);
     }
   }
@@ -250,10 +267,10 @@ export class RegistrationEmailWorkerService
     await this.purgeRetention(now);
   }
 
-  private async leaseAvailableJobs(
+  private async leaseNextAvailableJob(
     now: Date,
-  ): Promise<RegistrationEmailJobRow[]> {
-    return this.db.transaction(async (tx) => {
+  ): Promise<RegistrationEmailJobRow | null> {
+    const leased = await this.db.transaction(async (tx) => {
       await tx
         .update(registrationEmailJobs)
         .set({ status: 'pending' })
@@ -275,7 +292,7 @@ export class RegistrationEmailWorkerService
         )
         .orderBy(asc(registrationEmailJobs.availableAt))
         .for('update', { skipLocked: true })
-        .limit(this.settings.leaseBatchSize);
+        .limit(1);
 
       if (claimable.length === 0) {
         return [];
@@ -296,6 +313,7 @@ export class RegistrationEmailWorkerService
         )
         .returning(registrationEmailJobRowSelection);
     });
+    return leased[0] ?? null;
   }
 
   private async processLeasedJob(
@@ -367,14 +385,20 @@ export class RegistrationEmailWorkerService
   }
 
   /**
-   * D6: the upsert itself is the cooldown gate. A conflicting row still
-   * inside the cooldown window keeps its state (`RETURNING` stays empty) and
-   * the send is skipped without any external effect; rows past the window are
-   * superseded in place, killing the previous token and any consumption.
+   * D6: issues a fresh token for the address while upholding the resend
+   * cooldown, serialized per address with a transaction-scoped advisory lock
+   * (F11). Without the lock, two concurrent jobs for the same address could
+   * both pass the upsert gate while last_issued_at was still the
+   * not-yet-issued marker, so both emails went out and the first link was
+   * invalidated by the second upsert.
    *
-   * `last_issued_at` is stamped only after a successful delivery: stamping
-   * it up front would let one transient delivery failure swallow every
-   * retry into a cooldown-suppressed no-op, losing the email permanently.
+   * The lock orders issuers; under the lock the stored stamp is re-checked,
+   * then the upsert closes the cooldown immediately by stamping
+   * last_issued_at, making the reservation atomic and suppressing every
+   * issuance that races for the same window. The send runs outside the
+   * transaction; when it fails, the stamp is re-opened (guarded by the token
+   * hash) so the backoff retry re-issues instead of being suppressed by its
+   * own failed reservation.
    */
   private async issueSupersedingVerification(
     normalizedEmail: string,
@@ -391,28 +415,46 @@ export class RegistrationEmailWorkerService
       now.getTime() - this.settings.resendCooldownSeconds * 1_000,
     );
 
-    const superseded = await this.db
-      .insert(pendingEmailVerifications)
-      .values({
-        normalizedEmail,
-        tokenHash,
-        lastIssuedAt: NOT_YET_ISSUED_AT,
-        expiresAt,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: pendingEmailVerifications.normalizedEmail,
-        set: {
-          tokenHash,
-          expiresAt,
-          consumedAt: null,
-          updatedAt: now,
-        },
-        setWhere: lte(pendingEmailVerifications.lastIssuedAt, cooldownCutoff),
-      })
-      .returning({ id: pendingEmailVerifications.id });
+    const issued = await this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(${emailAdvisoryLockKey(normalizedEmail)})`,
+      );
 
-    if (superseded.length === 0) {
+      const [existing] = await tx
+        .select({ lastIssuedAt: pendingEmailVerifications.lastIssuedAt })
+        .from(pendingEmailVerifications)
+        .where(eq(pendingEmailVerifications.normalizedEmail, normalizedEmail))
+        .limit(1);
+      if (existing && existing.lastIssuedAt > cooldownCutoff) {
+        return null;
+      }
+
+      const superseded = await tx
+        .insert(pendingEmailVerifications)
+        .values({
+          normalizedEmail,
+          tokenHash,
+          lastIssuedAt: now,
+          expiresAt,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: pendingEmailVerifications.normalizedEmail,
+          set: {
+            tokenHash,
+            expiresAt,
+            lastIssuedAt: now,
+            consumedAt: null,
+            updatedAt: now,
+          },
+          setWhere: lte(pendingEmailVerifications.lastIssuedAt, cooldownCutoff),
+        })
+        .returning({ id: pendingEmailVerifications.id });
+
+      return superseded[0] ?? null;
+    });
+
+    if (!issued) {
       this.logger.log({
         event: 'registration_email.skipped_cooldown',
         normalizedEmail,
@@ -420,8 +462,24 @@ export class RegistrationEmailWorkerService
       return;
     }
 
-    await this.deliverVerification(normalizedEmail, rawToken);
-    await this.stampDeliveredIssuance(superseded[0].id, tokenHash, now);
+    try {
+      await this.deliverVerification(normalizedEmail, rawToken);
+    } catch (error) {
+      try {
+        await this.reopenCooldownAfterDeliveryFailure(
+          issued.id,
+          tokenHash,
+          now,
+        );
+      } catch (reopenError) {
+        this.logger.warn({
+          event: 'registration_email.cooldown_reopen_failed',
+          normalizedEmail,
+          error: messageOf(reopenError),
+        });
+      }
+      throw error;
+    }
     this.logger.log({
       event: 'registration_email.delivered',
       normalizedEmail,
@@ -429,18 +487,20 @@ export class RegistrationEmailWorkerService
   }
 
   /**
-   * Closes the resend cooldown only for the token that was actually
-   * delivered; the tokenHash guard keeps a row superseded in between from
-   * being stamped by a now-stale issuance.
+   * Re-opens the cooldown after a failed send: the upsert reserved the
+   * cooldown up front, so without this reset one transient delivery failure
+   * would hold the gate shut on every retry and lose the email permanently.
+   * The tokenHash guard keeps a row superseded in between from being reset by
+   * a now-stale issuance.
    */
-  private async stampDeliveredIssuance(
+  private async reopenCooldownAfterDeliveryFailure(
     pendingId: string,
     tokenHash: string,
     now: Date,
   ): Promise<void> {
     await this.db
       .update(pendingEmailVerifications)
-      .set({ lastIssuedAt: now, updatedAt: now })
+      .set({ lastIssuedAt: NOT_YET_ISSUED_AT, updatedAt: now })
       .where(
         and(
           eq(pendingEmailVerifications.id, pendingId),

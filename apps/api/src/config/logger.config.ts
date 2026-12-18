@@ -24,6 +24,14 @@ export const SENSITIVE_LOG_REDACT_PATHS: string[] = [
   'res.body.refreshToken',
 ];
 
+function decodeQueryParamName(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
 // OAuth callback and invite-link URLs carry one-time credentials in their
 // query string, and the verification email link carries its token as a path
 // segment, so logged URLs keep their shape but drop the credential values.
@@ -38,9 +46,9 @@ export function sanitizeLoggedUrl(url: string | undefined): string | undefined {
     .map((pair) => {
       const valueStart = pair.indexOf('=');
       if (valueStart === -1) return pair;
-      const name = pair.slice(0, valueStart);
-      return SENSITIVE_QUERY_PARAM_NAMES.has(name)
-        ? `${name}=${REDACTED_VALUE}`
+      const decodedName = decodeQueryParamName(pair.slice(0, valueStart));
+      return SENSITIVE_QUERY_PARAM_NAMES.has(decodedName)
+        ? `${decodedName}=${REDACTED_VALUE}`
         : pair;
     })
     .join('&');
@@ -63,10 +71,28 @@ export function compactReqSerializer(req: IncomingMessage & { id?: string }) {
   };
 }
 
-function extendedReqSerializer(req: IncomingMessage) {
+function sanitizeQueryParams(
+  query: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(query).map(([name, value]) => {
+      const decodedName = decodeQueryParamName(name);
+      if (SENSITIVE_QUERY_PARAM_NAMES.has(decodedName)) {
+        return [decodedName, REDACTED_VALUE];
+      }
+      return [name, value];
+    }),
+  );
+}
+
+// pino-std-serializers copies the framework's parsed `req.query` verbatim, so
+// extended request logs need the same redaction as the url string.
+export function extendedReqSerializer(req: IncomingMessage) {
+  const serialized = pinoReqSerializer(req);
   return {
-    ...pinoReqSerializer(req),
+    ...serialized,
     url: sanitizeLoggedUrl(req.url),
+    query: sanitizeQueryParams(serialized.query ?? {}),
   };
 }
 

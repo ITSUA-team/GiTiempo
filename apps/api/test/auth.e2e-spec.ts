@@ -2343,7 +2343,7 @@ describe('Auth (e2e)', () => {
       }
     });
 
-    it('lets two concurrent completions claim a token exactly once and fails the other with a stable error', async () => {
+    it('lets two concurrent completions claim a token exactly once and fails the other with the generic verification error', async () => {
       const payload = uniqueRegisterPayload();
       const { token } = await registerEmailRequest(app, db, payload);
 
@@ -2359,12 +2359,8 @@ describe('Auth (e2e)', () => {
       const [winning, losing] =
         first.status === 200 ? [first, second] : [second, first];
 
-      expect([400, 503]).toContain(losing.status);
-      expect([
-        'email_registered_elsewhere',
-        'invalid_verification_token',
-        'registration_service_unavailable',
-      ]).toContain(losing.body.code);
+      expect(losing.status).toBe(400);
+      expect(losing.body.code).toBe('invalid_verification_token');
 
       const claims = tokens.verifyAccess(winning.body.accessToken as string);
       expect(claims).toMatchObject({

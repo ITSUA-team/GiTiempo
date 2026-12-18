@@ -24,7 +24,10 @@ function makeService(
     if (key === 'EMAIL_FROM') return 'noreply@example.com';
     if (key === 'SMTP_USER') return undefined;
     if (key === 'SMTP_PASSWORD') return undefined;
-    if (key === 'APP_URL') return 'https://app.example.com';
+    // Distinct origins (F10): APP_URL is the API, USER_SPA_URL is the SPA the
+    // completion link must open.
+    if (key === 'APP_URL') return 'https://api.example.com';
+    if (key === 'USER_SPA_URL') return 'https://app.example.com';
     return undefined;
   });
   const config = { get: configGet } as never;
@@ -120,7 +123,19 @@ describe('RegistrationEmailDeliveryService', () => {
     );
   });
 
-  it('builds the link as an APP_URL path segment, not a query param', async () => {
+  it('points the completion link at USER_SPA_URL, never at the API origin', async () => {
+    sendMailMock.mockClear();
+
+    const service = makeService(false);
+
+    await service.deliver(input);
+
+    const mail = sendMailMock.mock.lastCall?.[0] as { text: string };
+    expect(mail.text).toContain(completionUrl);
+    expect(mail.text).not.toContain('https://api.example.com');
+  });
+
+  it('builds the link as a USER_SPA_URL path segment, not a query param', async () => {
     sendMailMock.mockClear();
 
     const service = makeService(false);
