@@ -8,6 +8,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 
 import { AppModule } from './app.module';
+import { createCorsOptions } from './config/cors.config';
 import type { Env } from './config/env.validation';
 
 async function bootstrap() {
@@ -26,13 +27,7 @@ async function bootstrap() {
   const swaggerEnabled = config.get('SWAGGER_ENABLED', { infer: true });
   const swaggerPath = config.get('SWAGGER_PATH', { infer: true });
 
-  app.enableCors({
-    origin: allowedOrigins.length > 0 ? allowedOrigins : false,
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-request-id'],
-    exposedHeaders: ['x-request-id'],
-  });
+  app.enableCors(createCorsOptions(allowedOrigins));
 
   // Security headers. `contentSecurityPolicy` is disabled because the API
   // does not serve HTML; Swagger UI handles its own CSP.

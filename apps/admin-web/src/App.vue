@@ -15,8 +15,26 @@ const route = useRoute();
 const router = useRouter();
 const { errorToast } = useToasts();
 
+let pendingFocus: { version: number } | null = null;
+
 async function refreshAuthorizationOnFocus(): Promise<void> {
-  const authorizationChanged = await authStore.refreshAuthorizationContext();
+  const version = authStore.authorizationContextVersion;
+  if (pendingFocus && (pendingFocus.version === version || !authStore.isAuthenticated)) return;
+
+  const operation = { version };
+  pendingFocus = operation;
+  try {
+    const authorizationChanged = await authStore.refreshAuthorizationContext();
+    if (pendingFocus !== operation || authStore.isSubmitting) return;
+    if (version !== authStore.authorizationContextVersion &&
+      (authStore.isAuthenticated || !authorizationChanged)) return;
+    await handleAuthorizationOutcome(authorizationChanged);
+  } finally {
+    if (pendingFocus === operation) pendingFocus = null;
+  }
+}
+
+async function handleAuthorizationOutcome(authorizationChanged: boolean): Promise<void> {
 
   if (!authStore.isAuthenticated && route.matched.some((record) => record.meta.requiresAuth)) {
     await router.replace({ name: routeNames.login });

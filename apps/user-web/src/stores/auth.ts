@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import {
   createAuthProfilePresentation,
   createAuthSessionCore,
@@ -29,6 +29,7 @@ export const useAuthStore = defineStore("auth", () => {
   });
   const workspaceSession = createWorkspaceMembershipSession({
     accessToken: session.baseSession.accessToken,
+    assertSessionOwnership: session.assertStoredSessionOwnership,
     getAuthRuntime,
     initialWorkspaceName: "Workspace",
     switchWorkspace: session.baseSession.switchWorkspace,
@@ -39,14 +40,28 @@ export const useAuthStore = defineStore("auth", () => {
     displayNameFallback: "Workspace member",
   });
   const workspaceName = computed(() => workspaceSession.currentWorkspaceName.value);
+  const isSigningOut = ref(false);
+  let logoutPromise: Promise<void> | null = null;
+  function logout(): Promise<void> {
+    if (!logoutPromise) {
+      isSigningOut.value = true;
+      logoutPromise = session.logout().finally(() => {
+        isSigningOut.value = false;
+        logoutPromise = null;
+      });
+    }
+    return logoutPromise;
+  }
 
   return {
     ...session.baseSession,
     ...profilePresentation,
     establishSessionFromTokenPair: session.establishSessionFromTokenPair,
     hasAlternativeWorkspaces: workspaceSession.hasAlternativeWorkspaces,
+    isSigningOut,
     loginWithFirebaseToken: session.loginWithFirebaseToken,
     loadWorkspaceMemberships: workspaceSession.loadWorkspaceMemberships,
+    logout,
     setWorkspaceName: workspaceSession.setWorkspaceName,
     switchWorkspace: workspaceSession.switchWorkspace,
     switchingWorkspaceId: workspaceSession.switchingWorkspaceId,

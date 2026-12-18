@@ -9,7 +9,7 @@ import {
 } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { skipToken, useQuery } from "@tanstack/vue-query";
-import { computed, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { useConfirm } from "primevue/useconfirm";
 import { useToast } from "primevue/usetoast";
 import { useRoute } from "vue-router";
@@ -160,6 +160,7 @@ const {
 const {
   entries,
   hasLoadedEntries,
+  isInitialLoadingProjects,
   isLoadingProjects,
   isRefreshingEntries,
   isShowingPreviousEntries,
@@ -278,9 +279,10 @@ const resolvedSelectedTaskFilter = computed<TaskLookupValue>(() => {
 });
 const filteredEntryTaskOptions = computed<TaskLookupOption[]>(() => {
   const optionsByTaskId = new Map<string, TaskLookupOption>();
+  const visibleProjectIds = new Set(visibleProjects.value.map((project) => project.id));
 
   for (const entry of entries.value) {
-    if (!optionsByTaskId.has(entry.task.id)) {
+    if (visibleProjectIds.has(entry.projectId) && !optionsByTaskId.has(entry.task.id)) {
       optionsByTaskId.set(entry.task.id, toEntryTaskOption(entry));
     }
   }
@@ -436,9 +438,6 @@ async function stopTimerForEntry(entry: TimeEntryResponse): Promise<void> {
   }
 }
 
-onMounted(async () => {
-  await Promise.allSettled([data.ensureProjectsLoaded()]);
-});
 </script>
 
 <template>
@@ -447,6 +446,7 @@ onMounted(async () => {
     class="flex flex-col gap-6 pb-20 sm:pb-0"
   >
     <TimeEntriesFilters
+      :is-initial-loading-projects="isInitialLoadingProjects"
       :is-loading-projects="isLoadingProjects"
       :project-suggestions="projectFilterSuggestions"
       :projects-error-message="projectsErrorMessage"

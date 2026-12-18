@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import { useMutation, useQuery, useQueryClient, type PlaceholderDataFunction } from "@tanstack/vue-query";
 import type {
   CreateManualTimeEntryInput,
   CreateTaskInput,
@@ -26,6 +26,7 @@ import {
   type UserServerStateScope,
 } from "@/lib/query-keys";
 import { USER_LIST_QUERY_POLICY } from "@/lib/query-policy";
+import type { ProjectVisibilityHistory } from "@/lib/project-visibility-cache";
 import { reconcileTimeEntryListCaches } from "@/lib/time-entry-query-cache";
 import type { SelectedTaskContext } from "@/lib/top-bar-timer-helpers";
 
@@ -118,6 +119,7 @@ interface UseOwnTimeEntriesQueryOptions extends UserScopedQueryOptions {
   client: OwnTimeEntriesClient;
   query: MaybeRefOrGetter<Partial<TimeEntryListQuery>>;
   queryKey?: MaybeRefOrGetter<QueryKey>;
+  visibilityHistory?: MaybeRefOrGetter<ProjectVisibilityHistory | undefined>;
 }
 
 interface UseVisibleProjectsQueryOptions extends UserScopedQueryOptions {
@@ -312,10 +314,11 @@ async function invalidateQueryKeys(
   );
 }
 
-function createEligibleLastEntryRefreshWave(
+export function createEligibleLastEntryRefreshWave(
   queryClient: ReturnType<typeof useQueryClient>,
   scope: UserServerStateScope,
   keys: QueryKey[],
+  { captureAllDependencies = false, excludePending = false } = {},
 ): EligibleLastEntryRefreshWave | null {
   const currentQuery = queryClient.getQueryCache().find({
     exact: true,
@@ -327,10 +330,16 @@ function createEligibleLastEntryRefreshWave(
   }
 
   const queryVersions: Record<string, number> = {};
+  const queryErrorVersions: Record<string, number> = {};
+  const preexistingFetches: Record<string, Promise<unknown>> = {};
 
   for (const queryKey of keys) {
     for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
       queryVersions[query.queryHash] = query.state.dataUpdateCount;
+      queryErrorVersions[query.queryHash] = query.state.errorUpdateCount;
+      if (excludePending && query.state.fetchStatus !== "idle" && query.promise) {
+        preexistingFetches[query.queryHash] = query.promise;
+      }
     }
   }
 
@@ -339,6 +348,9 @@ function createEligibleLastEntryRefreshWave(
   return {
     currentRawDataUpdateCount: currentQuery.state.dataUpdateCount,
     queryVersions,
+    queryErrorVersions,
+    ...(captureAllDependencies ? { capturesAllDependencies: true } : {}),
+    ...(Object.keys(preexistingFetches).length ? { preexistingFetches } : {}),
   };
 }
 
@@ -454,17 +466,38 @@ async function reconcileTimeEntryCachesAfterTimeEntryMutation(
   }
 }
 
-export const useCurrentTimerQuery = (options: UseCurrentTimerQueryOptions) =>
-  useQuery({
+export const useCurrentTimerQuery = (options: UseCurrentTimerQueryOptions) => {
+  const queryClient = useQueryClient();
+
+  return useQuery({
     queryKey: computed(
       () =>
         toValue(options.queryKey) ??
         timerKeys.currentRaw(toValue(options.scope)),
     ),
     enabled: computed(() => isQueryEnabled(options)),
-    queryFn: ({ signal }) => options.client.getCurrentTimer({ signal }),
-    refetchOnWindowFocus: true,
+    queryFn: ({ signal }) => {
+      const scope = toValue(options.scope);
+      const waveKey = timerKeys.eligibleLastEntryWave(scope);
+      const existingWave = queryClient.getQueryData<EligibleLastEntryRefreshWave>(waveKey);
+      const wave = createEligibleLastEntryRefreshWave(queryClient, scope, [
+        timeEntriesKeys.all(scope),
+        userProjectsKeys.all(scope),
+      ], { captureAllDependencies: true });
+
+      if (
+        wave &&
+        existingWave?.currentRawDataUpdateCount !== wave.currentRawDataUpdateCount
+      ) {
+        queryClient.setQueryData(waveKey, wave);
+      }
+
+      return options.client.getCurrentTimer({ signal });
+    },
+    refetchOnWindowFocus: "always",
+    staleTime: 0,
   });
+};
 
 export const useOwnTimeEntriesQuery = (
   options: UseOwnTimeEntriesQueryOptions,
@@ -472,6 +505,11 @@ export const useOwnTimeEntriesQuery = (
   const scopeGeneration = ref(0);
   const scopeKey = computed(() => getScopeKey(toValue(options.scope)));
   const fulfilledScopeKey = ref<string | null>(null);
+  const visibilityHistory = computed(() => {
+    const history = toValue(options.visibilityHistory);
+    return history?.scopeKey === scopeKey.value ? history : undefined;
+  });
+  const visibilityRevision = computed(() => visibilityHistory.value?.revision ?? 0);
 
   watch(
     () => scopeKey.value,
@@ -487,8 +525,37 @@ export const useOwnTimeEntriesQuery = (
           timeEntriesKeys.list(toValue(options.scope), toValue(options.query))),
         "scope-generation",
         scopeGeneration.value,
+        ...(options.visibilityHistory ? ["visibility-revision", visibilityRevision.value] : []),
       ] as const,
   );
+
+  // Recompute the placeholder function when visibility changes: Vue Query
+  // would otherwise reuse the filtered placeholder from a preceding revision.
+  const retainPreviousData = computed<PlaceholderDataFunction<TimeEntryListResponse>>(() => {
+    const currentScope = toValue(options.scope);
+    const history = visibilityHistory.value;
+    const revision = visibilityRevision.value;
+    return (previousData, previousQuery) => {
+      if (!previousData || !previousQuery ||
+        !belongsToScope(previousQuery.queryKey, currentScope)) return undefined;
+      if (!options.visibilityHistory) return previousData;
+
+      const previousRevision = previousQuery.queryKey.at(-1);
+      if (typeof previousRevision !== "number" || previousRevision > revision) return undefined;
+      if (previousRevision === revision) return previousData;
+
+      // Keep only the content that has not been revoked since this page was
+      // read. The server owns pagination and the next own-entry page can
+      // authoritatively include the member's historical records.
+      const revokedAt = new Map(Object.entries(history?.revokedAt ?? {}));
+      return {
+        ...previousData,
+        items: previousData.items.filter((entry) =>
+          (revokedAt.get(entry.projectId) ?? 0) <= previousRevision,
+        ),
+      };
+    };
+  });
 
   const query = useQuery({
     queryKey,
@@ -513,12 +580,7 @@ export const useOwnTimeEntriesQuery = (
     },
     refetchOnWindowFocus: true,
     ...USER_LIST_QUERY_POLICY,
-    placeholderData: (previousData, previousQuery) => {
-      const matches =
-        previousQuery &&
-        belongsToScope(previousQuery.queryKey, toValue(options.scope));
-      return matches ? previousData : undefined;
-    },
+    placeholderData: retainPreviousData,
   });
 
   watch(
@@ -565,7 +627,7 @@ export const useVisibleProjectsQuery = (
     ),
     enabled: computed(() => isQueryEnabled(options)),
     queryFn: () => options.client.listVisibleProjects(),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
   });
 
 export const useCreateManualTimeEntryMutation = (

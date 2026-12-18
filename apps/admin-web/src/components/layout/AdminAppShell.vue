@@ -8,6 +8,8 @@ import {
   WorkspaceNavigation,
 } from "@gitiempo/web-shared";
 import { hasAllowedRole } from "@gitiempo/web-shared/router";
+import { getAdminServerStateScope } from "@/lib/server-state-scope";
+import { SessionContextChangedError } from "@gitiempo/web-shared/auth";
 import { WorkspaceRoles } from "@gitiempo/shared";
 import {
   getCounterpartWorkspaceAppHref,
@@ -62,6 +64,16 @@ const navItems = computed(() =>
     return true;
   }),
 );
+const canRenderRoute = computed(() => {
+  if (route.name === routeNames.forbidden || route.name === routeNames.notFound) return true;
+  const profile = authStore.profile;
+  if (!profile || !authStore.isAuthenticated) return false;
+  const scope = getAdminServerStateScope(authStore.accessToken);
+  if ((scope.userId && scope.userId !== profile.id) || (scope.role && scope.role !== profile.role)) return false;
+
+  return hasAllowedRole(route.meta.allowedRoles, profile.role) &&
+    !(route.meta.requiresInvoiceViewPermission && profile.role === WorkspaceRoles.PM && !profile.canViewInvoices);
+});
 const showSettings = computed(() =>
   hasAllowedRole(
     router.resolve({ name: routeNames.settings }).meta.allowedRoles,
@@ -134,6 +146,13 @@ async function handleSwitchWorkspace(workspaceId: string): Promise<void> {
       );
     }
   } catch (error) {
+    if (!authStore.isAuthenticated) {
+      if (!authStore.isSubmitting && route.meta.requiresAuth) {
+        await router.replace({ name: routeNames.login });
+      }
+      return;
+    }
+    if (error instanceof SessionContextChangedError) return;
     const message =
       error instanceof Error ? error.message : "Could not switch workspace.";
 
@@ -155,7 +174,7 @@ watch(
     try {
       if (isSwitchingWorkspace) {
         const workspace = await getAdminSettingsClient().getWorkspace();
-        authStore.setWorkspaceName(workspace.name);
+        if (authStore.accessToken === accessToken) authStore.setWorkspaceName(workspace.name);
         return;
       }
 
@@ -163,9 +182,14 @@ watch(
         getAdminSettingsClient().getWorkspace(),
         authStore.loadWorkspaceMemberships(),
       ]);
-      authStore.setWorkspaceName(workspace.name);
+      if (authStore.accessToken === accessToken) authStore.setWorkspaceName(workspace.name);
     } catch (error) {
-      if (isSwitchingWorkspace) {
+      if (error instanceof SessionContextChangedError && error.localSessionInvalidated &&
+        !authStore.isAuthenticated && !authStore.isSubmitting && route.meta.requiresAuth) {
+        await router.replace({ name: routeNames.login });
+        return;
+      }
+      if (isSwitchingWorkspace || authStore.accessToken !== accessToken || error instanceof SessionContextChangedError) {
         return;
       }
 
@@ -235,7 +259,10 @@ watch(
         :class="usesCompactListLayout || activeName === routeNames.settings ? 'px-4 pt-4 sm:px-6 sm:pt-6' : 'px-6 pt-6'"
         tabindex="-1"
       >
-        <RouterView />
+        <RouterView
+          v-if="canRenderRoute"
+          :key="authStore.authenticatedDataVersion"
+        />
       </main>
     </div>
   </div>

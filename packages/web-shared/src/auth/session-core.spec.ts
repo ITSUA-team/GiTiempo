@@ -101,7 +101,31 @@ describe("createAuthSessionCore", () => {
     clearRefreshToken();
   });
 
-  it.each(["logout", "login", "workspace"] as const)(
+  it.each(["replaced", "removed"] as const)(
+    "does not rotate a %s credential from another tab during an ordinary API refresh",
+    async (transition) => {
+      const runtime = createRuntimeMock();
+      const refreshSession = vi.fn(runtime.refreshSession);
+      const onClearSession = vi.fn();
+      const session = createAuthSessionCore({
+        getAuthRuntime: () => ({ ...runtime, refreshSession }),
+        onClearSession,
+      });
+      await session.establishSessionFromTokenPair(oldPair);
+      if (transition === "replaced") setRefreshToken(newPair.refreshToken);
+      else clearRefreshToken();
+
+      await expect(session.baseSession.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      expect(getRefreshToken()).toBe(transition === "replaced" ? newPair.refreshToken : null);
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+      expect(onClearSession).toHaveBeenCalledOnce();
+      await expect(session.baseSession.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      expect(refreshSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["logout", "login"] as const)(
     "rejects an old refresh after %s without replacing the current session",
     async (transition) => {
       const pending = deferred<TokenPairResponse>();
@@ -112,7 +136,6 @@ describe("createAuthSessionCore", () => {
       const rejected = expect(refresh).rejects.toBeInstanceOf(SessionContextChangedError);
       if (transition === "logout") await session.logout();
       if (transition === "login") await session.establishSessionFromTokenPair(newPair);
-      if (transition === "workspace") await session.switchWorkspace("other-workspace");
       const expectedAccess = session.accessToken.value;
       const expectedRefresh = getRefreshToken();
       const expectedProfile = session.profile.value;
@@ -125,7 +148,211 @@ describe("createAuthSessionCore", () => {
     },
   );
 
-  it.each(["logout", "login", "workspace"] as const)(
+  it.each([
+    ["bootstrap", "success", "replaced"],
+    ["bootstrap", "failure", "replaced"],
+    ["bootstrap", "success", "removed"],
+    ["bootstrap", "failure", "removed"],
+    ["rotation", "success", "replaced"],
+    ["rotation", "failure", "replaced"],
+    ["rotation", "success", "removed"],
+    ["rotation", "failure", "removed"],
+  ] as const)(
+    "rejects a %s %s when another tab has %s its credential",
+    async (phase, outcome, transition) => {
+      const pending = deferred<TokenPairResponse>();
+      const runtime = createRuntimeMock({ refreshSession: vi.fn(() => pending.promise) });
+      const onClearSession = vi.fn();
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime, onClearSession });
+      if (phase === "bootstrap") setRefreshToken(oldPair.refreshToken);
+      else await session.establishSessionFromTokenPair(oldPair);
+
+      const operation = phase === "bootstrap" ? session.bootstrapSession() : session.refreshAccessToken();
+      const completed = phase === "bootstrap"
+        ? operation
+        : expect(operation).rejects.toMatchObject({ localSessionInvalidated: true });
+
+      const replacement = transition === "replaced" ? newPair.refreshToken : null;
+      if (replacement) setRefreshToken(replacement);
+      else clearRefreshToken();
+      if (outcome === "success") pending.resolve({ ...oldPair, refreshToken: "late-refresh" });
+      else pending.reject(new Error("old credential rejected"));
+      await completed;
+
+      expect(getRefreshToken()).toBe(replacement);
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+      expect(session.bootstrapComplete.value).toBe(true);
+      expect(onClearSession).toHaveBeenCalledOnce();
+      await expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      expect(runtime.refreshSession).toHaveBeenCalledExactlyOnceWith(oldPair.refreshToken);
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "discards a bootstrap profile %s after another tab replaces the rotated credential",
+    async (outcome) => {
+      const pending = deferred<UserResponse>();
+      const runtime = createRuntimeMock();
+      const currentUser = await runtime.getCurrentUser("fixture");
+      runtime.getCurrentUser = vi.fn(() => pending.promise);
+      setRefreshToken(oldPair.refreshToken);
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      const bootstrap = session.bootstrapSession();
+      await vi.waitFor(() => expect(runtime.getCurrentUser).toHaveBeenCalledOnce());
+      setRefreshToken(newPair.refreshToken);
+      if (outcome === "success") pending.resolve(currentUser);
+      else pending.reject(new Error("old profile unavailable"));
+      await bootstrap;
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.isAuthenticated.value).toBe(false);
+      expect(session.profile.value).toBeNull();
+      expect(session.bootstrapComplete.value).toBe(true);
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "preserves another tab's credential during a workspace switch ending in %s",
+    async (outcome) => {
+      const pending = deferred<TokenPairResponse>();
+      const runtime = createRuntimeMock({ switchWorkspace: vi.fn(() => pending.promise) });
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(oldPair);
+      const rejected = expect(session.switchWorkspace("other-workspace"))
+        .rejects.toMatchObject({ localSessionInvalidated: true });
+      setRefreshToken(newPair.refreshToken);
+      if (outcome === "success") pending.resolve(oldPair);
+      else pending.reject(new Error("old workspace switch rejected"));
+      await rejected;
+      expect(runtime.switchWorkspace).toHaveBeenCalledExactlyOnceWith(
+        oldPair.accessToken, oldPair.refreshToken, "other-workspace",
+      );
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.isAuthenticated.value).toBe(false);
+      expect(session.profile.value).toBeNull();
+    },
+  );
+
+  it("uses the new credential for a workspace switch queued behind a focus renewal", async () => {
+    const pendingRefresh = deferred<TokenPairResponse>();
+    const pendingSwitch = deferred<TokenPairResponse>();
+    const switchedPair = { ...newPair, accessToken: "switched-access", refreshToken: "switched-refresh" };
+    const runtime = createRuntimeMock({
+      refreshSession: vi.fn(() => pendingRefresh.promise),
+      switchWorkspace: vi.fn(() => pendingSwitch.promise),
+    });
+    const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+    await session.establishSessionFromTokenPair(oldPair);
+    const refresh = session.refreshAccessToken();
+    const switching = session.switchWorkspace("other-workspace");
+    expect(runtime.switchWorkspace).not.toHaveBeenCalled();
+    await expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+    pendingRefresh.resolve(newPair);
+    await expect(refresh).resolves.toBe(newPair.accessToken);
+    await vi.waitFor(() => expect(runtime.switchWorkspace).toHaveBeenCalledExactlyOnceWith(
+      newPair.accessToken, newPair.refreshToken, "other-workspace",
+    ));
+    pendingSwitch.resolve(switchedPair);
+    await expect(switching).resolves.toMatchObject({ profileReloaded: true });
+    expect(getRefreshToken()).toBe(switchedPair.refreshToken);
+    expect(session.accessToken.value).toBe(switchedPair.accessToken);
+    expect(runtime.refreshSession).toHaveBeenCalledExactlyOnceWith(oldPair.refreshToken);
+  });
+
+  it.each(["success", "failure"] as const)(
+    "blocks concurrent API renewal during a workspace switch ending in %s, then releases the guard",
+    async (outcome) => {
+      const pending = deferred<TokenPairResponse>();
+      const rotated = { ...newPair, accessToken: "rotated-access", refreshToken: "rotated-refresh" };
+      const runtime = createRuntimeMock({
+        switchWorkspace: vi.fn(() => pending.promise),
+        refreshSession: vi.fn(async () => rotated),
+      });
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(oldPair);
+      const switching = session.switchWorkspace("other-workspace");
+      const switchResult = outcome === "success"
+        ? expect(switching).resolves.toMatchObject({ profileReloaded: true })
+        : expect(switching).rejects.toThrow("switch failed");
+      await expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      expect(runtime.refreshSession).not.toHaveBeenCalled();
+      if (outcome === "success") pending.resolve(newPair);
+      else pending.reject(new Error("switch failed"));
+      await switchResult;
+      const expected = outcome === "success" ? newPair : oldPair;
+      expect(getRefreshToken()).toBe(expected.refreshToken);
+      expect(session.accessToken.value).toBe(expected.accessToken);
+      expect(session.profile.value).not.toBeNull();
+      await expect(session.refreshAccessToken()).resolves.toBe(rotated.accessToken);
+      expect(runtime.refreshSession).toHaveBeenCalledExactlyOnceWith(expected.refreshToken);
+    },
+  );
+
+  it("does not send a queued workspace switch when the original refresh fails", async () => {
+    const pending = deferred<TokenPairResponse>();
+    const runtime = createRuntimeMock({
+      refreshSession: vi.fn(() => pending.promise),
+      switchWorkspace: vi.fn(),
+    });
+    const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+    await session.establishSessionFromTokenPair(oldPair);
+    const refresh = expect(session.refreshAccessToken()).rejects.toThrow("refresh rejected");
+    const switching = expect(session.switchWorkspace("other-workspace")).rejects.toThrow("refresh rejected");
+    pending.reject(new Error("refresh rejected"));
+    await Promise.all([refresh, switching]);
+    expect(runtime.switchWorkspace).not.toHaveBeenCalled();
+    expect(session.isAuthenticated.value).toBe(false);
+    expect(getRefreshToken()).toBeNull();
+  });
+
+  it("keeps destination profile loading isolated from background renewal and a replacement login", async () => {
+    const pendingProfile = deferred<UserResponse>();
+    const runtime = createRuntimeMock({ refreshSession: vi.fn(), switchWorkspace: vi.fn(async () => newPair) });
+    const oldProfile = await runtime.getCurrentUser(oldPair.accessToken);
+    const newerProfile = { ...oldProfile, displayName: "New session" };
+    runtime.getCurrentUser = vi.fn()
+      .mockResolvedValueOnce(oldProfile)
+      .mockReturnValueOnce(pendingProfile.promise)
+      .mockResolvedValueOnce(newerProfile);
+    const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+    await session.establishSessionFromTokenPair(oldPair);
+    const switching = expect(session.switchWorkspace("other-workspace")).rejects.toBeInstanceOf(SessionContextChangedError);
+    await vi.waitFor(() => expect(runtime.getCurrentUser).toHaveBeenCalledTimes(2));
+    expect(getRefreshToken()).toBe(newPair.refreshToken);
+    await expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+    expect(runtime.refreshSession).not.toHaveBeenCalled();
+    const replacement = { ...newPair, accessToken: "replacement-access", refreshToken: "replacement-refresh" };
+    await session.establishSessionFromTokenPair(replacement);
+    pendingProfile.resolve(oldProfile);
+    await switching;
+    expect(getRefreshToken()).toBe(replacement.refreshToken);
+    expect(session.accessToken.value).toBe(replacement.accessToken);
+    expect(session.profile.value).toEqual(newerProfile);
+  });
+
+  it.each(["login", "other tab"] as const)(
+    "rejects a queued workspace switch after replacement by %s",
+    async (replacement) => {
+      const pending = deferred<TokenPairResponse>();
+      const runtime = createRuntimeMock({
+        refreshSession: vi.fn(() => pending.promise),
+        switchWorkspace: vi.fn(),
+      });
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(oldPair);
+      const refresh = expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      const switching = expect(session.switchWorkspace("other-workspace")).rejects.toBeInstanceOf(SessionContextChangedError);
+      if (replacement === "login") await session.establishSessionFromTokenPair(newPair);
+      else setRefreshToken(newPair.refreshToken);
+      pending.resolve({ ...oldPair, refreshToken: "late-refresh" });
+      await Promise.all([refresh, switching]);
+      expect(runtime.switchWorkspace).not.toHaveBeenCalled();
+      expect(getRefreshToken()).toBe(newPair.refreshToken);
+      expect(session.accessToken.value).toBe(replacement === "login" ? newPair.accessToken : null);
+    },
+  );
+
+  it.each(["logout", "login"] as const)(
     "does not clear the current session when an old refresh fails after %s",
     async (transition) => {
       const pending = deferred<TokenPairResponse>();
@@ -136,7 +363,6 @@ describe("createAuthSessionCore", () => {
       const rejected = expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
       if (transition === "logout") await session.logout();
       if (transition === "login") await session.establishSessionFromTokenPair(newPair);
-      if (transition === "workspace") await session.switchWorkspace("other-workspace");
       const expectedAccess = session.accessToken.value;
       const expectedRefresh = getRefreshToken();
       const expectedProfile = session.profile.value;
@@ -201,6 +427,118 @@ describe("createAuthSessionCore", () => {
     expect(session.accessToken.value).toBe("access-token");
     expect(getRefreshToken()).toBe("refresh-token-next");
   });
+
+  it.each(["replaced", "removed", "previously invalidated"] as const)(
+    "leaves another tab's %s credential alone when signing out local state",
+    async (change) => {
+      const logoutSession = vi.fn(async () => undefined);
+      const signOutIdentityProvider = vi.fn(async () => undefined);
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        logoutSession, signOutIdentityProvider,
+      }) });
+      await session.establishSessionFromTokenPair(oldPair);
+      if (change === "removed") clearRefreshToken();
+      else setRefreshToken(newPair.refreshToken);
+      if (change === "previously invalidated") session.invalidateLocalSession();
+
+      await session.logout();
+      expect(session.accessToken.value).toBeNull();
+      expect(session.profile.value).toBeNull();
+      expect(getRefreshToken()).toBe(change === "removed" ? null : newPair.refreshToken);
+      expect(logoutSession).not.toHaveBeenCalled();
+      expect(signOutIdentityProvider).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not sign out the provider if another tab signs in during an API logout", async () => {
+    const pending = deferred<void>();
+    const logoutSession = vi.fn(() => pending.promise);
+    const signOutIdentityProvider = vi.fn(async () => undefined);
+    const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+      logoutSession, signOutIdentityProvider,
+    }) });
+    await session.establishSessionFromTokenPair(oldPair);
+    const logout = session.logout();
+    expect(logoutSession).toHaveBeenCalledExactlyOnceWith(oldPair.accessToken, oldPair.refreshToken);
+    expect(getRefreshToken()).toBeNull();
+    setRefreshToken(newPair.refreshToken);
+    pending.resolve();
+    await logout;
+    expect(signOutIdentityProvider).not.toHaveBeenCalled();
+    expect(getRefreshToken()).toBe(newPair.refreshToken);
+    await session.logout();
+    expect(logoutSession).toHaveBeenCalledTimes(1);
+    expect(signOutIdentityProvider).not.toHaveBeenCalled();
+    expect(getRefreshToken()).toBe(newPair.refreshToken);
+  });
+
+  it.each([
+    ["logout", "success"],
+    ["logout", "failure"],
+    ["login", "success"],
+    ["login", "failure"],
+    ["workspace", "success"],
+    ["workspace", "failure"],
+    ["another tab", "success"],
+    ["another tab", "failure"],
+    ["removed", "success"],
+    ["removed", "failure"],
+  ] as const)(
+    "discards a late profile update ending in %s / %s",
+    async (transition, outcome) => {
+      const pending = deferred<UserResponse>();
+      const runtime = createRuntimeMock({ updateCurrentUser: vi.fn(() => pending.promise) });
+      const oldProfile = await runtime.getCurrentUser(oldPair.accessToken);
+      const currentProfile = { ...oldProfile, displayName: "Current context" };
+      runtime.getCurrentUser = vi.fn().mockResolvedValueOnce(oldProfile).mockResolvedValue(currentProfile);
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(oldPair);
+      const update = expect(session.updateProfile({ displayName: "Late mutation" }))
+        .rejects.toBeInstanceOf(SessionContextChangedError);
+      if (transition === "logout") await session.logout();
+      if (transition === "login") await session.establishSessionFromTokenPair(newPair);
+      if (transition === "workspace") await session.switchWorkspace("other-workspace");
+      if (transition === "another tab") setRefreshToken(newPair.refreshToken);
+      if (transition === "removed") clearRefreshToken();
+      const currentToken = getRefreshToken();
+      if (outcome === "success") pending.resolve({ ...oldProfile, displayName: "Late mutation" });
+      else pending.reject(new Error("old mutation failed"));
+      await update;
+      expect(getRefreshToken()).toBe(currentToken);
+      expect(session.profile.value).toEqual(
+        transition === "login" || transition === "workspace" ? currentProfile : null,
+      );
+      expect(runtime.updateCurrentUser).toHaveBeenCalledExactlyOnceWith(
+        oldPair.accessToken, { displayName: "Late mutation" },
+      );
+    },
+  );
+
+  it.each(["same scope", "changed role"] as const)(
+    "handles a profile update after normal token rotation with %s",
+    async (transition) => {
+      const pending = deferred<UserResponse>();
+      function token(role: "member" | "admin", nonce: number) {
+        return `header.${btoa(JSON.stringify({ sub: "user-1", workspaceId: "workspace-1", role, nonce }))}.signature`;
+      }
+      const initial = { ...oldPair, accessToken: token("member", 1) };
+      const rotated = { ...newPair, accessToken: token(transition === "changed role" ? "admin" : "member", 2) };
+      const runtime = createRuntimeMock({ updateCurrentUser: () => pending.promise, refreshSession: async () => rotated });
+      const currentUser = await runtime.getCurrentUser(initial.accessToken);
+      const session = createAuthSessionCore({ getAuthRuntime: () => runtime });
+      await session.establishSessionFromTokenPair(initial);
+      const updated = { ...currentUser, displayName: "Updated" };
+      const update = session.updateProfile({ displayName: updated.displayName });
+      const completed = transition === "changed role"
+        ? expect(update).rejects.toBeInstanceOf(SessionContextChangedError)
+        : expect(update).resolves.toEqual(updated);
+      await session.refreshAccessToken();
+      pending.resolve(updated);
+      await completed;
+      expect(session.profile.value).toEqual(transition === "changed role" ? currentUser : updated);
+      expect(getRefreshToken()).toBe(rotated.refreshToken);
+    },
+  );
 
   it("does not restore an old profile after a new login", async () => {
     const pendingProfile = deferred<UserResponse>();

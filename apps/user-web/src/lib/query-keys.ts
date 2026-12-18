@@ -15,6 +15,9 @@ export interface EligibleLastEntryRefreshWave {
    */
   currentRawDataUpdateCount: number;
   queryVersions: Record<string, number>;
+  queryErrorVersions?: Record<string, number>;
+  preexistingFetches?: Record<string, Promise<unknown>>;
+  capturesAllDependencies?: boolean;
 }
 
 function normalizeString(value: string | null | undefined): string | null {
@@ -55,6 +58,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+export function readProjectTasksQueryKey(queryKey: QueryKey) {
+  const [app, scope, feature, resource, projectId] = queryKey;
+  if (
+    queryKey.length !== 6 ||
+    app !== "user-web" || feature !== "projects" || resource !== "project-tasks" ||
+    !isRecord(scope) || typeof projectId !== "string"
+  ) return null;
+
+  return { scope: scope as UserServerStateScope, projectId };
+}
+
 export function readTimeEntryListQueryKey(
   queryKey: QueryKey,
 ): NormalizedTimeEntryListQuery | null {
@@ -70,6 +84,11 @@ export function readTimeEntryListQueryKey(
 
   return normalizeTimeEntryListQuery(maybeQuery as Partial<TimeEntryListQuery>);
 }
+
+export const profileGithubKeys = {
+  connection: (scope: UserServerStateScope) =>
+    ["user-web", normalizeScope(scope), "profile-github", "connection"] as const,
+};
 
 export const timeEntriesKeys = {
   all: (scope?: UserServerStateScope) =>
@@ -152,20 +171,31 @@ export const timerGithubKeys = {
     [...timerGithubKeys.all(scope), "boards"] as const,
   owners: (scope: UserServerStateScope) =>
     [...timerGithubKeys.all(scope), "owners"] as const,
+  repositoryIssuePagesAll: (
+    scope: UserServerStateScope,
+    projectId: string | null | undefined,
+  ) =>
+    [
+      ...timerGithubKeys.all(scope),
+      "repository-issue-page",
+      normalizeString(projectId),
+    ] as const,
   repositoryIssuePage: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,
     pageToken: string | null | undefined,
   ) =>
     [
-      ...timerGithubKeys.all(scope),
-      "repository-issue-page",
-      normalizeString(projectId),
+      ...timerGithubKeys.repositoryIssuePagesAll(scope, projectId),
       normalizeString(pageToken),
     ] as const,
 };
 
 export const userProjectsKeys = {
+  // Visibility transitions belong to the session, independently of project
+  // collection invalidation and the normal route cache lifetime.
+  visibilityHistory: (scope: UserServerStateScope) =>
+    ["user-web", normalizeScope(scope), "project-visibility-history"] as const,
   all: (scope?: UserServerStateScope) =>
     ["user-web", normalizeScope(scope), "projects"] as const,
   projectTasks: (

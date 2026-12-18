@@ -2509,6 +2509,28 @@ describe("TimeEntriesView", () => {
     expect(projectFilter.text()).not.toContain("Project Orion");
   });
 
+  it("keeps authorized historical entries without suggesting tasks from revoked projects again", async () => {
+    const client = createClientMock({
+      entriesResponse: createEntryListResponse([createEntry()]),
+    });
+    const { queryClient, wrapper } = await mountView(client);
+    const taskFilter = wrapper.get('[data-testid="filter-task-autocomplete"]');
+    await flushPromises();
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(taskFilter.text()).toContain("Improve reports filters");
+
+    queryClient.setQueryData(
+      userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
+      [createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web" })],
+    );
+    await flushPromises();
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(`[data-testid="time-entry-range-${TEST_IDS.completedEntry}"]`).exists()).toBe(true);
+
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(taskFilter.text()).not.toContain("Improve reports filters");
+  });
+
   it("reloads task suggestions with the narrowed project scope after the dialog reopens", async () => {
     const fullAccessTask = createTask({
       id: TEST_IDS.taskAdmin,
@@ -2566,7 +2588,7 @@ describe("TimeEntriesView", () => {
     expect(taskSuggestions).not.toContain("Restricted sibling task");
   });
 
-  it("clears a selected task when project access remains but that task no longer is visible", async () => {
+  it.each([200, 403, 404, 503])("reconciles a selected task when its visible project task read returns %s", async (status) => {
     const client = createClientMock({
       entriesResponse: createEntryListResponse([createEntry()]),
     });
@@ -2580,7 +2602,8 @@ describe("TimeEntriesView", () => {
 
     expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("Ship admin polish");
 
-    client.listProjectTasks.mockResolvedValueOnce([]);
+    if (status === 200) client.listProjectTasks.mockResolvedValueOnce([]);
+    else client.listProjectTasks.mockRejectedValueOnce(new ApiError("Task read failed", { status }));
     queryClient.setQueryData(
       userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
       [
@@ -2595,7 +2618,8 @@ describe("TimeEntriesView", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(status === 503 ? "Ship admin polish" : "");
+    if (status === 503) return;
 
     await wrapper.get('[data-testid="dialog-save"]').trigger("click");
     await flushPromises();

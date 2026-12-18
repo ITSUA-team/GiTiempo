@@ -15,6 +15,8 @@ import { useTopBarTimer } from './useTopBarTimer';
 import * as timerActionsModule from './useTopBarTimerActions';
 import {
   timeEntriesKeys,
+  timerGithubKeys,
+  timerKeys,
   userMutationInvalidationKeys,
   userProjectsKeys,
 } from '@/lib/query-keys';
@@ -3012,6 +3014,134 @@ describe('useTopBarTimer', () => {
 
     expect(topBarTimer.taskOptions.value).toEqual([restrictedTask]);
     expect(topBarTimer.selectedProject.value?.capabilities.canManageTasks).toBe(false);
+  });
+
+  it.each([
+    { status: 403, closed: false },
+    { status: 404, closed: false },
+    { status: 403, closed: true },
+    { status: 404, closed: true },
+  ])('clears denied timer picker options ($status, closed: $closed), preserving other caches', async ({ status, closed }) => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Project Orion');
+    const oldTask = createTask(TEST_IDS.task, project.id, 'Former task');
+    const otherProject = createProject(TEST_IDS.hiddenProject, 'Other project');
+    const otherTask = createTask(TEST_IDS.hiddenTask, otherProject.id, 'Other task');
+    const otherScope = { userId: null, workspaceId: TEST_IDS.workspaceOther };
+    client.listVisibleProjects.mockResolvedValue([project, otherProject]);
+    client.listOwnEntries.mockResolvedValue(createOwnEntriesResponse([createCompletedEntry()]));
+    client.listProjectTasks.mockResolvedValue([oldTask]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    const rawKey = userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project');
+    const optionsKey = timerKeys.projectTaskOptions(TEST_SCOPE, project.id, 'project');
+    const otherOptionsKey = timerKeys.projectTaskOptions(TEST_SCOPE, otherProject.id, 'project');
+    const otherScopeKey = timerKeys.projectTaskOptions(otherScope, project.id, 'project');
+    const issueKey = timerGithubKeys.repositoryIssuePage(TEST_SCOPE, project.id, null);
+    const otherIssueKey = timerGithubKeys.repositoryIssuePage(TEST_SCOPE, otherProject.id, null);
+    const cachedOtherOptions = { errorMessage: null, taskOptions: [otherTask] };
+    const cachedIssuePage = { items: [], pagination: { hasNextPage: false, limit: 30, nextPageToken: null } };
+
+    await flushPromises();
+    await topBarTimer.openDialog();
+    expect(topBarTimer.taskOptions.value).toEqual([oldTask]);
+    expect(topBarTimer.selectedTask.value).toEqual(oldTask);
+    expect(queryClient.getQueryData(optionsKey)).toBeDefined();
+    queryClient.setQueryData(otherOptionsKey, cachedOtherOptions);
+    queryClient.setQueryData(otherScopeKey, cachedOtherOptions);
+    queryClient.setQueryData(issueKey, cachedIssuePage);
+    queryClient.setQueryData(otherIssueKey, cachedIssuePage);
+    if (closed) topBarTimer.closeDialog();
+
+    client.listProjectTasks.mockRejectedValue(new ApiError('Denied', { status }));
+    const callsBeforeFocus = client.listProjectTasks.mock.calls.length;
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(callsBeforeFocus + 1);
+    expect(queryClient.getQueryData(rawKey)).toBeUndefined();
+    expect(queryClient.getQueryData(optionsKey)).toBeUndefined();
+    expect(queryClient.getQueryData(issueKey)).toBeUndefined();
+    expect(queryClient.getQueryData(otherOptionsKey)).toEqual(cachedOtherOptions);
+    expect(queryClient.getQueryData(otherScopeKey)).toEqual(cachedOtherOptions);
+    expect(queryClient.getQueryData(otherIssueKey)).toEqual(cachedIssuePage);
+    expect(topBarTimer.taskOptions.value).toEqual([]);
+    expect(topBarTimer.selectedTaskId.value).toBeNull();
+    expect(topBarTimer.tasksErrorMessage.value).toBe('Denied');
+    expect(topBarTimer.isDialogPrimaryActionDisabled.value).toBe(true);
+
+    if (!closed) topBarTimer.closeDialog();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(callsBeforeFocus + 2);
+    expect(topBarTimer.taskOptions.value).toEqual([]);
+    expect(topBarTimer.tasksErrorMessage.value).toBe('Denied');
+  });
+
+  it('does not discard a cached open timer picker after a transient task failure', async () => {
+    const client = createClientMock();
+    const project = createProject(TEST_IDS.project, 'Project Orion');
+    const task = createTask(TEST_IDS.task, project.id, 'My task');
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listOwnEntries.mockResolvedValue(createOwnEntriesResponse([createCompletedEntry()]));
+    client.listProjectTasks.mockResolvedValue([task]);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+    await flushPromises();
+    await topBarTimer.openDialog();
+    const optionsKey = timerKeys.projectTaskOptions(TEST_SCOPE, project.id, 'project');
+
+    client.listProjectTasks.mockRejectedValue(new ApiError('Unavailable', { status: 503 }));
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await flushPromises();
+
+    expect(topBarTimer.taskOptions.value).toEqual([task]);
+    expect(topBarTimer.selectedTaskId.value).toBe(task.id);
+    expect(queryClient.getQueryData(optionsKey)).toEqual({ errorMessage: null, taskOptions: [task] });
+  });
+
+  it('ignores a pending GitHub issue append after the local task collection is denied', async () => {
+    const client = createClientMock();
+    const project = { ...createProject(TEST_IDS.project, 'GitHub project'), source: 'github' as const };
+    const task = createTask(TEST_IDS.task, project.id, 'Former task');
+    const issues = createDeferred<Awaited<ReturnType<TimeEntriesClient['listProjectGitHubIssues']>>>();
+    client.listVisibleProjects.mockResolvedValue([project]);
+    client.listProjectTasks.mockResolvedValue([task]);
+    client.listProjectGitHubIssues.mockReturnValue(issues.promise);
+    const mounted = mountTopBarTimer({ client });
+    wrappers.push(mounted.wrapper);
+    const { queryClient, topBarTimer } = mounted;
+
+    await flushPromises();
+    await topBarTimer.openDialog();
+    topBarTimer.setSelectedProjectId(project.id);
+    await flushPromises();
+    expect(topBarTimer.isLoadingTasks.value).toBe(true);
+    expect(client.listProjectGitHubIssues).toHaveBeenCalledTimes(1);
+
+    const rawKey = userProjectsKeys.projectTasks(TEST_SCOPE, project.id, 'project');
+    const optionsKey = timerKeys.projectTaskOptions(TEST_SCOPE, project.id, 'project');
+    const issueKey = timerGithubKeys.repositoryIssuePage(TEST_SCOPE, project.id, null);
+    await expect(queryClient.fetchQuery({
+      queryKey: rawKey,
+      queryFn: async () => { throw new ApiError('Denied', { status: 403 }); },
+      staleTime: 0,
+    })).rejects.toThrow('Denied');
+    issues.resolve({
+      items: [],
+      pagination: { hasNextPage: false, limit: 30, nextPageToken: null },
+    });
+    await flushPromises();
+
+    expect(topBarTimer.isLoadingTasks.value).toBe(false);
+    expect(topBarTimer.taskOptions.value).toEqual([]);
+    expect(topBarTimer.tasksErrorMessage.value).toBe('Denied');
+    expect(queryClient.getQueryData(optionsKey)).toBeUndefined();
+    expect(queryClient.getQueryData(issueKey)).toBeUndefined();
   });
 
   it('drops an own-time task after its last time entry is removed or moved', async () => {

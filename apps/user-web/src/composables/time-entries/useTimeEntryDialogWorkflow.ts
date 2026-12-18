@@ -4,6 +4,7 @@ import {
   type TimeEntryResponse,
 } from "@gitiempo/shared";
 import type { ConfirmLike, ToastLike } from "@gitiempo/web-shared";
+import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { computed, ref, watch, type ComputedRef } from "vue";
 
 import type { UserServerStateScope } from "@/lib/query-keys";
@@ -163,8 +164,18 @@ export function useTimeEntryDialogWorkflow({
       ) {
         dialog.setTaskValue(null);
       }
-    } catch {
-      // Keep a still-authorized selection while task scope cannot be refreshed.
+    } catch (error) {
+      if (
+        isApiErrorStatus(error, [403, 404]) &&
+        refreshId === dialogScopeRefreshId &&
+        dialog.isDialogOpen.value &&
+        dialog.dialogMode.value === "create" &&
+        dialog.dialogProjectId.value === projectId
+      ) {
+        dialog.setTaskValue(null);
+        dialog.setNewTaskTitle("");
+      }
+      // Transient failures do not prove that an existing selection is unauthorized.
     } finally {
       if (refreshId === dialogScopeRefreshId) {
         isReconcilingDialogTarget.value = false;

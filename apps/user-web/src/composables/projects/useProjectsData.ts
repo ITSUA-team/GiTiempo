@@ -33,7 +33,7 @@ export function useProjectsData({
     queryKey: computed(() => userProjectsKeys.visibleProjects(scope.value)),
     enabled,
     queryFn: () => client.listVisibleProjects(),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
   });
   const visibleProjects = computed(() =>
     (projectsQuery.data.value ?? []).filter((project) => project.isActive),

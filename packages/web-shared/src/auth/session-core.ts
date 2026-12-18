@@ -5,6 +5,7 @@ import type {
 } from "@gitiempo/shared";
 import { computed, ref, shallowRef } from "vue";
 
+import { readAccessTokenServerStateScope } from "../query/scope";
 import {
   clearRefreshToken,
   getRefreshToken,
@@ -49,14 +50,16 @@ export function createAuthSessionCore({
 
   let bootstrapPromise: Promise<void> | null = null;
   let refreshAccessPromise: Promise<string> | null = null;
+  let pendingWorkspaceSwitch: symbol | null = null;
 
   let sessionGeneration = 0;
   let appliedRefreshToken: string | null = null;
   let localSessionInvalidated = false;
 
-  function changeSessionContext(): void {
+  function changeSessionContext(preserveWorkspaceSwitch = false): void {
     sessionGeneration += 1;
     refreshAccessPromise = null;
+    if (!preserveWorkspaceSwitch) pendingWorkspaceSwitch = null;
   }
 
   function assertSessionContext(generation: number): void {
@@ -69,13 +72,36 @@ export function createAuthSessionCore({
 
   function applyTokenPair(tokenPair: TokenPairResponse): void {
     localSessionInvalidated = false;
-    accessToken.value = tokenPair.accessToken;
     appliedRefreshToken = tokenPair.refreshToken;
     setRefreshToken(tokenPair.refreshToken);
+    accessToken.value = tokenPair.accessToken;
   }
 
   function storedSessionChanged(): boolean {
     return appliedRefreshToken !== null && appliedRefreshToken !== getRefreshToken();
+  }
+
+  function rejectReplacedCredential(): never {
+    invalidateLocalSession();
+    throw new SessionContextChangedError(true);
+  }
+
+  function assertRefreshContext(generation: number, refreshToken: string): void {
+    assertSessionContext(generation);
+    if (getRefreshToken() === refreshToken) return;
+    if (appliedRefreshToken !== null && !storedSessionChanged()) {
+      throw new SessionContextChangedError();
+    }
+    rejectReplacedCredential();
+  }
+
+  function assertStoredSessionOwnership(): void {
+    if (storedSessionChanged()) rejectReplacedCredential();
+  }
+
+  function assertProfileContext(generation: number): void {
+    assertSessionContext(generation);
+    assertStoredSessionOwnership();
   }
 
   function clearSessionState(): void {
@@ -93,8 +119,8 @@ export function createAuthSessionCore({
   }
 
   function clearSession(): void {
-    clearSessionState();
     clearRefreshToken();
+    clearSessionState();
   }
 
   function completeBootstrap(): void {
@@ -108,15 +134,16 @@ export function createAuthSessionCore({
 
   async function loadCurrentUser(nextAccessToken: string): Promise<void> {
     const generation = sessionGeneration;
+    let nextProfile: UserResponse | null;
     try {
-      const nextProfile = await getAuthRuntime().getCurrentUser(nextAccessToken);
-      assertSessionContext(generation);
-      profile.value = nextProfile;
+      nextProfile = await getAuthRuntime().getCurrentUser(nextAccessToken);
     } catch (error) {
-      assertSessionContext(generation);
+      assertProfileContext(generation);
       if (error instanceof SessionContextChangedError) throw error;
-      profile.value = null;
+      nextProfile = null;
     }
+    assertProfileContext(generation);
+    profile.value = nextProfile;
   }
 
   async function restoreSessionFromRefreshToken(): Promise<void> {
@@ -128,16 +155,16 @@ export function createAuthSessionCore({
     }
 
     const generation = sessionGeneration;
+    let tokenPair: TokenPairResponse;
     try {
-      const tokenPair = await getAuthRuntime().refreshSession(refreshToken);
-      assertSessionContext(generation);
-      if (getRefreshToken() !== refreshToken) throw new SessionContextChangedError();
-      applyTokenPair(tokenPair);
-      await loadCurrentUser(tokenPair.accessToken);
+      tokenPair = await getAuthRuntime().refreshSession(refreshToken);
     } catch (error) {
-      assertSessionContext(generation);
+      assertRefreshContext(generation, refreshToken);
       throw error;
     }
+    assertRefreshContext(generation, refreshToken);
+    applyTokenPair(tokenPair);
+    await loadCurrentUser(tokenPair.accessToken);
   }
 
   async function runBootstrapSession(): Promise<void> {
@@ -166,6 +193,7 @@ export function createAuthSessionCore({
 
   async function refreshStoredAccessToken(): Promise<string> {
     if (localSessionInvalidated) throw new SessionContextChangedError();
+    if (storedSessionChanged()) rejectReplacedCredential();
     const refreshToken = getRefreshToken();
 
     if (!refreshToken) {
@@ -174,23 +202,26 @@ export function createAuthSessionCore({
     }
 
     const generation = sessionGeneration;
+    let tokenPair: TokenPairResponse;
     try {
-      const tokenPair = await getAuthRuntime().refreshSession(refreshToken);
-      assertSessionContext(generation);
-      if (getRefreshToken() !== refreshToken) throw new SessionContextChangedError();
-      applyTokenPair(tokenPair);
-      completeBootstrap();
-
-      return tokenPair.accessToken;
+      tokenPair = await getAuthRuntime().refreshSession(refreshToken);
     } catch (error) {
-      assertSessionContext(generation);
-      if (getRefreshToken() !== refreshToken) throw new SessionContextChangedError();
+      assertRefreshContext(generation, refreshToken);
       clearSessionAndCompleteBootstrap();
       throw error;
     }
+    assertRefreshContext(generation, refreshToken);
+    applyTokenPair(tokenPair);
+    completeBootstrap();
+    return tokenPair.accessToken;
   }
 
   function refreshAccessToken(): Promise<string> {
+    // Old-workspace requests must not compete for the switch's refresh token
+    // or retry with a token belonging to its destination.
+    if (pendingWorkspaceSwitch) {
+      return Promise.reject(new SessionContextChangedError());
+    }
     if (!refreshAccessPromise) {
       const pendingRefresh = refreshStoredAccessToken().finally(() => {
         if (refreshAccessPromise === pendingRefresh) refreshAccessPromise = null;
@@ -236,6 +267,28 @@ export function createAuthSessionCore({
   async function switchWorkspace(
     workspaceId: string,
   ): Promise<WorkspaceSwitchSessionResult> {
+    if (localSessionInvalidated || pendingWorkspaceSwitch) {
+      throw new SessionContextChangedError();
+    }
+    if (storedSessionChanged()) rejectReplacedCredential();
+    const generation = sessionGeneration;
+    const operation = Symbol();
+    pendingWorkspaceSwitch = operation;
+    try {
+      // Both endpoints rotate the same single-use credential. Let an existing
+      // rotation finish before sending the switch with the current token pair.
+      if (refreshAccessPromise) await refreshAccessPromise;
+      assertProfileContext(generation);
+      return await switchCurrentWorkspace(workspaceId, generation);
+    } finally {
+      if (pendingWorkspaceSwitch === operation) pendingWorkspaceSwitch = null;
+    }
+  }
+
+  async function switchCurrentWorkspace(
+    workspaceId: string,
+    generation: number,
+  ): Promise<WorkspaceSwitchSessionResult> {
     const currentAccessToken = accessToken.value;
     const currentRefreshToken = getRefreshToken();
 
@@ -243,34 +296,35 @@ export function createAuthSessionCore({
       throw new Error(SESSION_EXPIRED_MESSAGE);
     }
 
-    const generation = sessionGeneration;
-    const tokenPair = await getAuthRuntime().switchWorkspace(
-      currentAccessToken,
-      currentRefreshToken,
-      workspaceId,
-    );
-    assertSessionContext(generation);
-    changeSessionContext();
+    let tokenPair: TokenPairResponse;
+    try {
+      tokenPair = await getAuthRuntime().switchWorkspace(
+        currentAccessToken,
+        currentRefreshToken,
+        workspaceId,
+      );
+    } catch (error) {
+      assertRefreshContext(generation, currentRefreshToken);
+      throw error;
+    }
+    assertRefreshContext(generation, currentRefreshToken);
+    changeSessionContext(true);
     const switchedGeneration = sessionGeneration;
     onSessionContextChanged?.();
     applyTokenPair(tokenPair);
     profile.value = null;
 
     try {
-      const nextProfile = await getAuthRuntime().getCurrentUser(tokenPair.accessToken);
-      assertSessionContext(switchedGeneration);
+      let nextProfile: UserResponse;
+      try {
+        nextProfile = await getAuthRuntime().getCurrentUser(tokenPair.accessToken);
+      } catch (profileReloadError) {
+        assertProfileContext(switchedGeneration);
+        return { profileReloaded: false, profileReloadError };
+      }
+      assertProfileContext(switchedGeneration);
       profile.value = nextProfile;
-
-      return {
-        profileReloaded: true,
-        profileReloadError: null,
-      };
-    } catch (profileReloadError) {
-      assertSessionContext(switchedGeneration);
-      return {
-        profileReloaded: false,
-        profileReloadError,
-      };
+      return { profileReloaded: true, profileReloadError: null };
     } finally {
       completeBootstrap();
     }
@@ -365,6 +419,11 @@ export function createAuthSessionCore({
   }
 
   async function logout(): Promise<void> {
+    if (localSessionInvalidated || storedSessionChanged() ||
+      (!accessToken.value && bootstrapComplete.value && getRefreshToken())) {
+      invalidateLocalSession();
+      return;
+    }
     const refreshToken = getRefreshToken();
     const currentAccessToken = accessToken.value;
     clearSession();
@@ -376,19 +435,40 @@ export function createAuthSessionCore({
         await logoutApiSession(currentAccessToken, refreshToken);
       }
     } finally {
-      if (generation === sessionGeneration) await logoutIdentityProvider();
+      if (generation === sessionGeneration && getRefreshToken() === null) {
+        await logoutIdentityProvider();
+      }
     }
   }
 
   async function updateProfile(input: UpdateUserInput): Promise<UserResponse> {
-    if (!accessToken.value) {
+    if (storedSessionChanged()) rejectReplacedCredential();
+    const requestToken = accessToken.value;
+    if (!requestToken) {
       throw new Error(SESSION_EXPIRED_MESSAGE);
     }
+    const generation = sessionGeneration;
+    function assertUpdateContext(): void {
+      assertProfileContext(generation);
+      if (requestToken === accessToken.value) return;
+      const previous = readAccessTokenServerStateScope(requestToken);
+      const current = readAccessTokenServerStateScope(accessToken.value);
+      if (!previous.userId || !previous.workspaceId || !previous.role ||
+        previous.userId !== current.userId ||
+        previous.workspaceId !== current.workspaceId ||
+        previous.role !== current.role) {
+        throw new SessionContextChangedError();
+      }
+    }
 
-    const nextProfile = await getAuthRuntime().updateCurrentUser(
-      accessToken.value,
-      input,
-    );
+    let nextProfile: UserResponse;
+    try {
+      nextProfile = await getAuthRuntime().updateCurrentUser(requestToken, input);
+    } catch (error) {
+      assertUpdateContext();
+      throw error;
+    }
+    assertUpdateContext();
 
     profile.value = nextProfile;
 
@@ -419,6 +499,7 @@ export function createAuthSessionCore({
     ...baseSession,
     baseSession,
     invalidateLocalSession,
+    assertStoredSessionOwnership,
     clearSession,
     storedSessionChanged,
     loginWithFirebaseToken,

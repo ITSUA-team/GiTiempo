@@ -66,6 +66,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -83,10 +84,43 @@ describe("TimeEntriesFilters", () => {
     ).toBe("Select date range");
   });
 
+  it("keeps the project filter focused during a background visibility refresh", async () => {
+    const wrapper = mount(TimeEntriesFilters, {
+      attachTo: document.body,
+      props: {
+        isLoadingProjects: true,
+        isInitialLoadingProjects: true,
+        projectSuggestions: [],
+        projectsErrorMessage: null,
+        selectedDateRange: null,
+        selectedProject: null,
+        selectedTask: null,
+        taskSuggestions: [],
+      },
+      global: { plugins: [[PrimeVue, giTiempoPrimeVueOptions]] },
+    });
+    try {
+      const field = wrapper.get<HTMLInputElement>("#time-entries-project-filter");
+      expect(field.element.disabled).toBe(true);
+      await wrapper.setProps({ isLoadingProjects: false, isInitialLoadingProjects: false, projectSuggestions: [demoClient] });
+      field.element.focus();
+      expect(document.activeElement).toBe(field.element);
+
+      await wrapper.setProps({ isLoadingProjects: true });
+      expect(field.element.disabled).toBe(false);
+      expect(document.activeElement).toBe(field.element);
+      await wrapper.setProps({ isLoadingProjects: false });
+      expect(document.activeElement).toBe(field.element);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("forwards the shared picker range selection to the date range change event", async () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -114,6 +148,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -139,6 +174,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -163,6 +199,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -187,6 +224,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -222,6 +260,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -250,6 +289,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -278,6 +318,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -303,6 +344,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [demoClient],
         projectsErrorMessage: null,
         selectedDateRange: null,
@@ -328,6 +370,7 @@ describe("TimeEntriesFilters", () => {
     const wrapper = mount(TimeEntriesFilters, {
       props: {
         isLoadingProjects: false,
+        isInitialLoadingProjects: false,
         projectSuggestions: [],
         projectsErrorMessage: null,
         selectedDateRange: null,

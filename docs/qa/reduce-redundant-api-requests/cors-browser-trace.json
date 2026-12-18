@@ -1,0 +1,83 @@
+{
+  "browserVersion": "161.0.8219.4",
+  "scenarios": [
+    {
+      "version": "baseline",
+      "origin": "http://host.docker.internal:5574",
+      "api": "http://host.docker.internal:5591",
+      "spacingMs": 6500,
+      "statuses": [
+        200,
+        200
+      ],
+      "preflights": 2,
+      "events": [
+        {
+          "method": "GET",
+          "path": "/users/me",
+          "type": "Fetch",
+          "at": 51865.869682,
+          "status": 200
+        },
+        {
+          "method": "OPTIONS",
+          "path": "/users/me",
+          "type": "Other",
+          "at": 51865.872014,
+          "status": 204
+        },
+        {
+          "method": "GET",
+          "path": "/users/me",
+          "type": "Fetch",
+          "at": 51872.408763,
+          "status": 200
+        },
+        {
+          "method": "OPTIONS",
+          "path": "/users/me",
+          "type": "Other",
+          "at": 51872.416201,
+          "status": 204
+        }
+      ],
+      "pass": true
+    },
+    {
+      "version": "candidate",
+      "origin": "http://host.docker.internal:5584",
+      "api": "http://host.docker.internal:5592",
+      "spacingMs": 6500,
+      "statuses": [
+        200,
+        200
+      ],
+      "preflights": 1,
+      "events": [
+        {
+          "method": "GET",
+          "path": "/users/me",
+          "type": "Fetch",
+          "at": 51873.546896,
+          "status": 200
+        },
+        {
+          "method": "OPTIONS",
+          "path": "/users/me",
+          "type": "Other",
+          "at": 51873.547548,
+          "status": 204,
+          "maxAge": "7200"
+        },
+        {
+          "method": "GET",
+          "path": "/users/me",
+          "type": "Fetch",
+          "at": 51880.19568,
+          "status": 200
+        }
+      ],
+      "pass": true
+    }
+  ]
+}

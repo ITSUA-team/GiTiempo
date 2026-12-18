@@ -1,0 +1,4152 @@
+{
+  "generatedAt": "2026-12-18T09:43:52.667Z",
+  "sourceRuns": [
+    "user-results.json",
+    "user-rerun.json",
+    "user-final-desktop.json",
+    "user-final-mobile.json"
+  ],
+  "notes": [
+    "Chrome for Testing 161.0.8219.4 (Playwright 1.66.1 official container), 1440×900 desktop and 390×844 mobile.",
+    "Baseline and candidate used separate isolated, seeded databases and real API/auth. Test-harness API calls for login/start/stop/cleanup are excluded from browser network traces. Timer entries created by the test were stopped and deleted; no cleanup errors.",
+    "Ordinary route navigation, real external timer start/stop and successful Profile status reads use actual seeded APIs. Focus uses bubbled controlled document visibility transitions because headless tabs did not become hidden; this exercises the installed TanStack visibility listener, not physical tab backgrounding. Provider callback is a controlled same-document URL, not a real OAuth grant.",
+    "Empty projects, project-access revocation and slow/error conditions use explicitly controlled browser route responses, keeping the rest of the test on the real API. CDP Network events record browser OPTIONS separately; intercepted response cases do not prove native preflight cache. Only normalized path/method/status/relative time, no headers, tokens or request bodies.",
+    "Initial attempt failed timer setup when isolated DB disk filled. Partial repeat was affected by non-bubbling simulated visibility events, route interception matching SPA navigation, a covering error toast, and auth throttling. Corrected harness and reran; raw partial/initial outputs are retained. No production behavior altered for QA. This consolidated file selects the passing capture for each planned scenario after those harness/infrastructure fixes."
+  ],
+  "results": [
+    {
+      "build": "baseline",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      "seedUser": "seed-user-2",
+      "scenarios": [
+        {
+          "scenario": "populated-projects-initial",
+          "expectation": "Projects renders and timer shell loads from real seeded API.",
+          "status": "PASS",
+          "evidence": {
+            "projectGroups": 1,
+            "layout": "desktop"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 1274,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 1327,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 1396,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 1401,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 1517,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 1536,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 1536,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1536,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1536,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 1628,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 1631,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 1631,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 1631,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1631,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1714,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1714,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 1714,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 1777,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 1778,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1917,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "populated-projects-time-entries-projects-fresh",
+          "expectation": "Fresh route return reuses successful visible-project GET; timer reads counted separately.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 2,
+            "elapsedUnder30s": true
+          },
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "GET /projects 200": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 330,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 401,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 401,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 401,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 925,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 925,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-initial",
+          "expectation": "Real Profile status settles.",
+          "status": "PASS",
+          "evidence": {
+            "status": "loaded"
+          },
+          "counts": {
+            "OPTIONS /github/connection 204": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 160,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 160,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-fresh-return",
+          "expectation": "Fresh same-session Profile status GETs: candidate 0.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1
+          },
+          "counts": {
+            "GET /projects 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 109,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 109,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 866,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-explicit-retry-refresh",
+          "expectation": "Profile explicit refresh reads current status once even when warm.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1
+          },
+          "counts": {
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 126,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-controlled-callback",
+          "expectation": "Warm Profile provider callback URL triggers one current GET and removes callback params (not a real OAuth grant).",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1,
+            "callbackMode": "controlled same-document callback URL; no GitHub OAuth mutation"
+          },
+          "counts": {
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "GET /projects 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 43,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 44,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 102,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 102,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 607,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "projects-stale-remount",
+          "expectation": "A stale project collection triggers one visible-project GET on route return.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 1,
+            "waitedMs": 30500
+          },
+          "counts": {
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /time-entries/current 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 92,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 92,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 101,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 149,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 149,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 149,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "timer-external-start-focus",
+          "expectation": "External timer start becomes visible on focus inside 30s, one current GET, one visibility GET, unrelated fresh task collections not reread.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 2,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 419,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 419,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 419,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 437,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 487,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "timer-external-stop-focus",
+          "expectation": "External timer stop is reflected on the next focus; current and visibility checks remain authoritative.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 326,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 326,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 336,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 349,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 366,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "timer-controlled-external-start-focus",
+          "expectation": "Controlled server current-timer state changes while ordinary page cache is fresh; actual page updates on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled running current-timer response based on real seeded entry",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "OPTIONS /projects 204": 2,
+            "GET /time-entries/current 200": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 2,
+            "GET /projects/:id/tasks 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 294,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 294,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 294,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 299,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 299,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 299,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 310,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 311,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 322,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 322,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "timer-controlled-stop-access-loss-focus",
+          "expectation": "Controlled external stop and visibility revocation removes running timer and inaccessible project data on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled current=null and visible-projects=[] after real initial data",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false,
+            "projectAccessCleared": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 291,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 291,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 298,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 298,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 308,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 313,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 323,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 324,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "empty-projects-initial-controlled",
+          "expectation": "Controlled successful empty project response renders empty rather than error.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 935,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 943,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 1059,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 1059,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 1132,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 1134,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 1141,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1145,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1146,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 1210,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 1215,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 1215,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 1215,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1215,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1245,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1245,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 1273,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1273,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "empty-projects-fresh-return-controlled",
+          "expectation": "Successful empty visible-project result is loaded and reused before 30s.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 2,
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "OPTIONS /time-entries/current 204": 2,
+            "GET /projects 200": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 101,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 102,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 103,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 131,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 131,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 131,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 900,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 905,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 922,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 922,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "projects-slow-failure-retry-controlled",
+          "expectation": "Slow failure shows skeleton then request-error; explicit retry recovers.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled delay 1500ms + 503, then actual server recovery",
+            "loadingObserved": true,
+            "recovered": true
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 3,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 2,
+            "GET /github/owners 404": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 2337,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 2356,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 2472,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 2477,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 2639,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 2644,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 2647,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 2654,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 2655,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 2816,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 2816,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 2816,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 2816,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 2816,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 2902,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 2905,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 2961,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 2970,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 4965,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 4974,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 4995,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 4999,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "profile-failure-retry-controlled",
+          "expectation": "Controlled status request failure renders retry and explicit retry fetches real current status.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 503 then real current status",
+            "recovered": true
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 2,
+            "GET /github/owners 404": 1,
+            "GET /github/connection 503": 1,
+            "OPTIONS /github/connection 204": 2,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 849,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 851,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 885,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 885,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 926,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 927,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 934,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 936,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 937,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 964,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 964,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 964,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 964,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 964,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 964,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 503
+            },
+            {
+              "offsetMs": 966,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 988,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 988,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1009,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 1009,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 3541,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 3545,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        }
+      ]
+    },
+    {
+      "build": "baseline",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "seedUser": "seed-user-3",
+      "scenarios": [
+        {
+          "scenario": "populated-projects-initial",
+          "expectation": "Projects renders and timer shell loads from real seeded API.",
+          "status": "PASS",
+          "evidence": {
+            "projectGroups": 1,
+            "layout": "mobile"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 864,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 872,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 891,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 891,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 969,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 971,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 993,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1000,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1003,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 1152,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 1152,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 1152,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 1152,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1152,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1189,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1189,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 1191,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 1194,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 1209,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1242,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "populated-projects-time-entries-projects-fresh",
+          "expectation": "Fresh route return reuses successful visible-project GET; timer reads counted separately.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 2,
+            "elapsedUnder30s": true
+          },
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "GET /projects 200": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 357,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 415,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 417,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 417,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 959,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 959,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-initial",
+          "expectation": "Real Profile status settles.",
+          "status": "PASS",
+          "evidence": {
+            "status": "loaded"
+          },
+          "counts": {
+            "OPTIONS /github/connection 204": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 171,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 175,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-fresh-return",
+          "expectation": "Fresh same-session Profile status GETs: candidate 0.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1
+          },
+          "counts": {
+            "GET /projects 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 71,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 71,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 712,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-explicit-retry-refresh",
+          "expectation": "Profile explicit refresh reads current status once even when warm.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1
+          },
+          "counts": {
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 80,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-controlled-callback",
+          "expectation": "Warm Profile provider callback URL triggers one current GET and removes callback params (not a real OAuth grant).",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1,
+            "callbackMode": "controlled same-document callback URL; no GitHub OAuth mutation"
+          },
+          "counts": {
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "GET /projects 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 55,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 56,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 89,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 89,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 593,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "projects-stale-remount",
+          "expectation": "A stale project collection triggers one visible-project GET on route return.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 1,
+            "waitedMs": 30500
+          },
+          "counts": {
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /time-entries/current 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 206,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 211,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 213,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 239,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 246,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 246,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "timer-external-start-focus",
+          "expectation": "External timer start becomes visible on focus inside 30s, one current GET, one visibility GET, unrelated fresh task collections not reread.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 2,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 342,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 342,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 342,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 363,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 381,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "timer-external-stop-focus",
+          "expectation": "External timer stop is reflected on the next focus; current and visibility checks remain authoritative.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 319,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 319,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 365,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 381,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 518,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "timer-controlled-external-start-focus",
+          "expectation": "Controlled server current-timer state changes while ordinary page cache is fresh; actual page updates on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled running current-timer response based on real seeded entry",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "OPTIONS /projects 204": 2,
+            "GET /time-entries/current 200": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 2,
+            "GET /projects/:id/tasks 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 304,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 304,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 305,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 313,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 313,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 313,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 326,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 326,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 342,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 342,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "timer-controlled-stop-access-loss-focus",
+          "expectation": "Controlled external stop and visibility revocation removes running timer and inaccessible project data on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled current=null and visible-projects=[] after real initial data",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false,
+            "projectAccessCleared": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 314,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 314,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 318,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 318,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 346,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 350,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 368,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 368,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "empty-projects-initial-controlled",
+          "expectation": "Controlled successful empty project response renders empty rather than error.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 2,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 968,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 968,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 1076,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 1077,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 1160,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 1160,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 1170,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1173,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1174,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 1287,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 1287,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 1287,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 1287,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1289,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1337,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1337,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 1372,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1374,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "empty-projects-fresh-return-controlled",
+          "expectation": "Successful empty visible-project result is loaded and reused before 30s.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 2,
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "OPTIONS /time-entries/current 204": 2,
+            "GET /projects 200": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 156,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 159,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 162,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 219,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 221,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 221,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 847,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 848,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 864,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 865,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "projects-slow-failure-retry-controlled",
+          "expectation": "Slow failure shows skeleton then request-error; explicit retry recovers.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled delay 1500ms + 503, then actual server recovery",
+            "loadingObserved": true,
+            "recovered": true
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 3,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 2,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 2366,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 2373,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 2461,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 2462,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 2680,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 2680,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 2708,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 2719,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 2720,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 2937,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 2937,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 2937,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 2937,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 2937,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 2996,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 2996,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 3013,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 3013,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 4986,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 5026,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 5051,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 5054,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "profile-failure-retry-controlled",
+          "expectation": "Controlled status request failure renders retry and explicit retry fetches real current status.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 503 then real current status",
+            "recovered": true
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "OPTIONS /github/connection 204": 2,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 2,
+            "GET /github/owners 404": 1,
+            "GET /github/connection 503": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 544,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 547,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 569,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 569,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 593,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 593,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 599,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 601,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 602,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 630,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 630,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 630,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 630,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 630,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 631,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 631,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 503
+            },
+            {
+              "offsetMs": 715,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 715,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 748,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 748,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 3147,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 3152,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        }
+      ]
+    },
+    {
+      "build": "candidate",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      "seedUser": "seed-user-2",
+      "scenarios": [
+        {
+          "scenario": "populated-projects-initial",
+          "expectation": "Projects renders and timer shell loads from real seeded API.",
+          "status": "PASS",
+          "evidence": {
+            "projectGroups": 1,
+            "layout": "desktop"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 1312,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 1325,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 1416,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 1424,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 1534,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 1534,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 1543,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1543,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1543,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 1632,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 1632,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 1632,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 1632,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1632,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1694,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 1694,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1712,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 1717,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "populated-projects-time-entries-projects-fresh",
+          "expectation": "Fresh route return reuses successful visible-project GET; timer reads counted separately.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 0,
+            "elapsedUnder30s": true
+          },
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 242,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 286,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 286,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 855,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-initial",
+          "expectation": "Real Profile status settles.",
+          "status": "PASS",
+          "evidence": {
+            "status": "loaded"
+          },
+          "counts": {
+            "GET /github/connection 200": 1,
+            "OPTIONS /github/connection 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 147,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            },
+            {
+              "offsetMs": 148,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-fresh-return",
+          "expectation": "Fresh same-session Profile status GETs: candidate 0.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 0
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 112,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-explicit-retry-refresh",
+          "expectation": "Profile explicit refresh reads current status once even when warm.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1
+          },
+          "counts": {
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 54,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-controlled-callback",
+          "expectation": "Warm Profile provider callback URL triggers one current GET and removes callback params (not a real OAuth grant).",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1,
+            "callbackMode": "controlled same-document callback URL; no GitHub OAuth mutation"
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 308,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 782,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "projects-stale-remount",
+          "expectation": "A stale project collection triggers one visible-project GET on route return.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 1,
+            "waitedMs": 30500
+          },
+          "counts": {
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /time-entries/current 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 72,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 72,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 72,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "timer-external-start-focus",
+          "expectation": "External timer start becomes visible on focus inside 30s, one current GET, one visibility GET, unrelated fresh task collections not reread.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 464,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 464,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "timer-external-stop-focus",
+          "expectation": "External timer stop is reflected on the next focus; current and visibility checks remain authoritative.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 349,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 349,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 359,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 387,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "timer-controlled-external-start-focus",
+          "expectation": "Controlled server current-timer state changes while ordinary page cache is fresh; actual page updates on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled running current-timer response based on real seeded entry",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 306,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 307,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 314,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 314,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "timer-controlled-stop-access-loss-focus",
+          "expectation": "Controlled external stop and visibility revocation removes running timer and inaccessible project data on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled current=null and visible-projects=[] after real initial data",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false,
+            "projectAccessCleared": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 297,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 298,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 305,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 305,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 317,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 323,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "empty-projects-initial-controlled",
+          "expectation": "Controlled successful empty project response renders empty rather than error.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 1635,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 1653,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 1750,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 1753,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 1880,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 1880,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 1890,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1894,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1894,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 2003,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 2003,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 2003,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 2003,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 2003,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 2065,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 2065,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "empty-projects-fresh-return-controlled",
+          "expectation": "Successful empty visible-project result is loaded and reused before 30s.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 0,
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "OPTIONS /time-entries/current 204": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 83,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 87,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 111,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 111,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 635,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 671,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "projects-slow-failure-retry-controlled",
+          "expectation": "Slow failure shows skeleton then request-error; explicit retry recovers.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled delay 1500ms + 503, then actual server recovery",
+            "loadingObserved": true,
+            "recovered": true
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 853,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 857,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 886,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 886,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 929,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 931,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 937,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 942,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 942,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 986,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 986,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 986,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 986,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 986,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1017,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1017,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 2985,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 2994,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 3015,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 3017,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        },
+        {
+          "scenario": "profile-failure-retry-controlled",
+          "expectation": "Controlled status request failure renders retry and explicit retry fetches real current status.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 503 then real current status",
+            "recovered": true
+          },
+          "counts": {
+            "GET /github/connection 503": 1,
+            "OPTIONS /github/connection 204": 2,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 2541,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 503
+            },
+            {
+              "offsetMs": 2541,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 3082,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 3086,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-desktop.json"
+        }
+      ]
+    },
+    {
+      "build": "candidate",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "seedUser": "seed-user-3",
+      "scenarios": [
+        {
+          "scenario": "populated-projects-initial",
+          "expectation": "Projects renders and timer shell loads from real seeded API.",
+          "status": "PASS",
+          "evidence": {
+            "projectGroups": 1,
+            "layout": "mobile"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 2806,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 2809,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 2836,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 2837,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 2925,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 2971,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 3084,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 3088,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 3088,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 3148,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 3149,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 3149,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 3149,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 3149,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 3175,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 3175,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 3178,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 3180,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "populated-projects-time-entries-projects-fresh",
+          "expectation": "Fresh route return reuses successful visible-project GET; timer reads counted separately.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 0,
+            "elapsedUnder30s": true
+          },
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 240,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 284,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 284,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 794,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-initial",
+          "expectation": "Real Profile status settles.",
+          "status": "PASS",
+          "evidence": {
+            "status": "loaded"
+          },
+          "counts": {
+            "GET /github/connection 200": 1,
+            "OPTIONS /github/connection 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 193,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            },
+            {
+              "offsetMs": 193,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-fresh-return",
+          "expectation": "Fresh same-session Profile status GETs: candidate 0.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 0
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 40,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-explicit-retry-refresh",
+          "expectation": "Profile explicit refresh reads current status once even when warm.",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1
+          },
+          "counts": {
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 65,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "profile-controlled-callback",
+          "expectation": "Warm Profile provider callback URL triggers one current GET and removes callback params (not a real OAuth grant).",
+          "status": "PASS",
+          "evidence": {
+            "statusGets": 1,
+            "callbackMode": "controlled same-document callback URL; no GitHub OAuth mutation"
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 134,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 721,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "projects-stale-remount",
+          "expectation": "A stale project collection triggers one visible-project GET on route return.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 1,
+            "waitedMs": 30500
+          },
+          "counts": {
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /time-entries/current 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 95,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 95,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "offsetMs": 95,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-results.json"
+        },
+        {
+          "scenario": "timer-external-start-focus",
+          "expectation": "External timer start becomes visible on focus inside 30s, one current GET, one visibility GET, unrelated fresh task collections not reread.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 336,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 336,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "timer-external-stop-focus",
+          "expectation": "External timer stop is reflected on the next focus; current and visibility checks remain authoritative.",
+          "status": "PASS",
+          "evidence": {
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 315,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 315,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 331,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 344,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "timer-controlled-external-start-focus",
+          "expectation": "Controlled server current-timer state changes while ordinary page cache is fresh; actual page updates on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled running current-timer response based on real seeded entry",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          },
+          "counts": {
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 350,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 350,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 355,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 358,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "timer-controlled-stop-access-loss-focus",
+          "expectation": "Controlled external stop and visibility revocation removes running timer and inaccessible project data on focus.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled current=null and visible-projects=[] after real initial data",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false,
+            "projectAccessCleared": true
+          },
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 298,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 298,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 300,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 301,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 313,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 316,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "empty-projects-initial-controlled",
+          "expectation": "Controlled successful empty project response renders empty rather than error.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1
+          },
+          "events": [
+            {
+              "offsetMs": 1401,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 1406,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 1493,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 1495,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 1637,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 1637,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 1647,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 1651,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 1652,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 1713,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 1713,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 1713,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 1714,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 1714,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 1745,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 1745,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "empty-projects-fresh-return-controlled",
+          "expectation": "Successful empty visible-project result is loaded and reused before 30s.",
+          "status": "PASS",
+          "evidence": {
+            "visibleProjectGets": 0,
+            "mode": "controlled 200 []"
+          },
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "OPTIONS /time-entries/current 204": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "events": [
+            {
+              "offsetMs": 180,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=20",
+              "status": 204
+            },
+            {
+              "offsetMs": 208,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 384,
+              "method": "GET",
+              "path": "/time-entries?limit=20",
+              "status": 200
+            },
+            {
+              "offsetMs": 385,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 929,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 955,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-rerun.json"
+        },
+        {
+          "scenario": "projects-slow-failure-retry-controlled",
+          "expectation": "Slow failure shows skeleton then request-error; explicit retry recovers.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled delay 1500ms + 503, then actual server recovery",
+            "loadingObserved": true,
+            "recovered": true
+          },
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 485,
+              "method": "OPTIONS",
+              "path": "/auth/refresh",
+              "status": 204
+            },
+            {
+              "offsetMs": 488,
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "offsetMs": 511,
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "offsetMs": 511,
+              "method": "OPTIONS",
+              "path": "/users/me",
+              "status": 204
+            },
+            {
+              "offsetMs": 554,
+              "method": "OPTIONS",
+              "path": "/workspace",
+              "status": 204
+            },
+            {
+              "offsetMs": 554,
+              "method": "OPTIONS",
+              "path": "/users/me/workspaces",
+              "status": 204
+            },
+            {
+              "offsetMs": 560,
+              "method": "OPTIONS",
+              "path": "/time-entries/current",
+              "status": 204
+            },
+            {
+              "offsetMs": 561,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 562,
+              "method": "OPTIONS",
+              "path": "/github/owners",
+              "status": 204
+            },
+            {
+              "offsetMs": 610,
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "offsetMs": 610,
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "offsetMs": 610,
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "offsetMs": 610,
+              "method": "GET",
+              "path": "/projects",
+              "status": 503
+            },
+            {
+              "offsetMs": 610,
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "offsetMs": 641,
+              "method": "GET",
+              "path": "/time-entries?limit=1",
+              "status": 200
+            },
+            {
+              "offsetMs": 641,
+              "method": "OPTIONS",
+              "path": "/time-entries?limit=1",
+              "status": 204
+            },
+            {
+              "offsetMs": 2613,
+              "method": "OPTIONS",
+              "path": "/projects",
+              "status": 204
+            },
+            {
+              "offsetMs": 2627,
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "offsetMs": 2646,
+              "method": "OPTIONS",
+              "path": "/projects/:id/tasks",
+              "status": 204
+            },
+            {
+              "offsetMs": 2647,
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        },
+        {
+          "scenario": "profile-failure-retry-controlled",
+          "expectation": "Controlled status request failure renders retry and explicit retry fetches real current status.",
+          "status": "PASS",
+          "evidence": {
+            "mode": "controlled 503 then real current status",
+            "recovered": true
+          },
+          "counts": {
+            "GET /github/connection 503": 1,
+            "OPTIONS /github/connection 204": 2,
+            "GET /github/connection 200": 1
+          },
+          "events": [
+            {
+              "offsetMs": 2596,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 503
+            },
+            {
+              "offsetMs": 2596,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 3120,
+              "method": "OPTIONS",
+              "path": "/github/connection",
+              "status": 204
+            },
+            {
+              "offsetMs": 3125,
+              "method": "GET",
+              "path": "/github/connection",
+              "status": 200
+            }
+          ],
+          "sourceRun": "user-final-mobile.json"
+        }
+      ]
+    }
+  ]
+}

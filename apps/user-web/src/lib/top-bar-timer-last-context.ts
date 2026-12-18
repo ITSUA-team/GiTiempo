@@ -1,9 +1,11 @@
 import type {
+  CurrentTimeEntryResponse,
   ProjectResponse,
   TaskResponse,
   TimeEntryResponse,
 } from '@gitiempo/shared';
 import type { QueryClient } from '@tanstack/vue-query';
+import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
 import {
   timeEntriesKeys,
@@ -29,9 +31,15 @@ type LastTrackedContextClient = Pick<
 
 interface LoadEligibleLastTrackedContextOptions {
   client: LastTrackedContextClient;
+  explicitSelection?: SelectedTaskContext | null;
   queryClient: QueryClient;
   signal?: AbortSignal;
   scope: UserServerStateScope;
+}
+
+interface IdleTimerContexts {
+  lastTrackedContext: SelectedTaskContext | null;
+  explicitSelectionEligible: boolean | null;
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
@@ -57,7 +65,7 @@ function isCurrentWave(
 
   return (
     currentQuery?.state.isInvalidated === false &&
-    // Only the authoritative post-mutation current-timer read may satisfy
+    // Only the corresponding authoritative current-timer read may satisfy
     // this wave. A later update could represent focus or another mutation.
     currentQuery.state.dataUpdateCount === wave.currentRawDataUpdateCount + 1
   );
@@ -68,37 +76,63 @@ async function fetchAuthoritativeResource<T>({
   queryFn,
   queryKey,
   scope,
+  signal,
   wave,
 }: {
   queryClient: QueryClient;
   queryFn(): Promise<T>;
   queryKey: readonly unknown[];
   scope: UserServerStateScope;
+  signal?: AbortSignal;
   wave: EligibleLastEntryRefreshWave | null;
 }): Promise<T> {
   const query = getExactQuery(queryClient, queryKey);
   const baseline =
-    query && wave ? (wave.queryVersions[query.queryHash] ?? 0) : undefined;
+    query && wave
+      ? wave.queryVersions[query.queryHash] ??
+        (wave.capturesAllDependencies ? 0 : undefined)
+      : undefined;
+  const preexistingFetch = query && wave?.preexistingFetches?.[query.queryHash];
+  const predatesCheck = Boolean(preexistingFetch && query?.promise === preexistingFetch);
 
   if (
     isCurrentWave(queryClient, scope, wave) &&
-    baseline !== undefined &&
-    query?.state.data !== undefined &&
-    !query.state.isInvalidated &&
-    query.state.dataUpdateCount > baseline
+    !predatesCheck &&
+    query?.state.fetchStatus === 'idle'
   ) {
-    return query.state.data as T;
+    const errorBaseline =
+      wave?.queryErrorVersions?.[query.queryHash] ??
+      (wave?.capturesAllDependencies ? 0 : undefined);
+    if (
+      errorBaseline !== undefined &&
+      query.state.status === 'error' &&
+      query.state.errorUpdateCount > errorBaseline
+    ) {
+      throw query.state.error;
+    }
+    if (
+      baseline !== undefined &&
+      query.state.data !== undefined &&
+      !query.state.isInvalidated &&
+      query.state.dataUpdateCount > baseline
+    ) {
+      return query.state.data as T;
+    }
   }
 
-  if (!isCurrentWave(queryClient, scope, wave)) {
-    return queryFn();
+  // A read predating the check cannot satisfy it, but a replacement read
+  // started by another consumer during the wave can be shared.
+  if (predatesCheck && query?.state.fetchStatus !== 'idle') {
+    await queryClient.cancelQueries({ exact: true, queryKey });
+    throwIfAborted(signal);
   }
 
-  if (query?.options.queryFn) {
+  throwIfAborted(signal);
+  if (typeof query?.options.queryFn === 'function') {
     return query.fetch() as Promise<T>;
   }
 
-  return queryClient.fetchQuery({ queryKey, queryFn });
+  return queryClient.fetchQuery({ queryKey, queryFn, staleTime: 0 });
 }
 
 export function resolveEligibleLastTrackedContext({
@@ -139,12 +173,29 @@ export function resolveEligibleLastTrackedContext({
   };
 }
 
-export async function loadEligibleLastTrackedContext({
+export async function loadIdleTimerContexts({
   client,
+  explicitSelection,
   queryClient,
   scope,
   signal,
-}: LoadEligibleLastTrackedContextOptions): Promise<SelectedTaskContext | null> {
+}: LoadEligibleLastTrackedContextOptions): Promise<IdleTimerContexts> {
+  const emptyResult: IdleTimerContexts = {
+    lastTrackedContext: null,
+    explicitSelectionEligible: null,
+  };
+  // Focus may also refresh visible projects before the idle timer check
+  // completes. Wait for the same current-timer read before reusing that wave.
+  const currentQuery = getExactQuery(queryClient, timerKeys.currentRaw(scope));
+  if (currentQuery?.state.fetchStatus === 'fetching') {
+    await currentQuery.fetch();
+    throwIfAborted(signal);
+  }
+  const current = currentQuery?.state.data as CurrentTimeEntryResponse | undefined;
+  if (current?.timeEntry) {
+    return emptyResult;
+  }
+
   const waveKey = timerKeys.eligibleLastEntryWave(scope);
   const wave =
     queryClient.getQueryData<EligibleLastEntryRefreshWave>(waveKey) ?? null;
@@ -153,13 +204,18 @@ export async function loadEligibleLastTrackedContext({
     queryKey: timeEntriesKeys.list(scope, { limit: 1 }),
     queryFn: () => client.listOwnEntries({ limit: 1 }),
     scope,
+    signal,
     wave,
   });
   throwIfAborted(signal);
   const entry = response.items[0] ?? null;
+  // GitHub board drafts have no local project/task identity. Their access is
+  // verified by the server on start, not by the local visibility collection.
+  const localSelection =
+    explicitSelection?.source === 'github-project-issue' ? null : explicitSelection;
 
-  if (!entry) {
-    return null;
+  if (!entry && !localSelection) {
+    return emptyResult;
   }
 
   const visibleProjects = await fetchAuthoritativeResource({
@@ -167,33 +223,68 @@ export async function loadEligibleLastTrackedContext({
     queryKey: userProjectsKeys.visibleProjects(scope),
     queryFn: () => client.listVisibleProjects(),
     scope,
+    signal,
     wave,
   });
   throwIfAborted(signal);
-  const project = visibleProjects.find(
-    (candidate) => candidate.id === entry.project.id && candidate.isActive,
-  );
+  const findActiveProject = (projectId: string) =>
+    visibleProjects.find(
+      (candidate) => candidate.id === projectId && candidate.isActive,
+    );
 
-  if (!project) {
-    return null;
+  const tasksByProject = new Map<string, Promise<TaskResponse[]>>();
+  const getProjectTasks = (project: ProjectResponse) => {
+    let tasks = tasksByProject.get(project.id);
+    if (!tasks) {
+      tasks = fetchAuthoritativeResource({
+        queryClient,
+        queryKey: userProjectsKeys.projectTasks(
+          scope,
+          project.id,
+          project.accessScope,
+        ),
+        queryFn: () => client.listProjectTasks(project.id),
+        scope,
+        signal,
+        wave,
+      }).catch((error: unknown) => {
+        if (isApiErrorStatus(error, [403, 404])) {
+          return [];
+        }
+        throw error;
+      });
+      tasksByProject.set(project.id, tasks);
+    }
+    return tasks;
+  };
+
+  let explicitSelectionEligible: boolean | null = null;
+  if (localSelection) {
+    const project = findActiveProject(localSelection.projectId);
+    if (!project) {
+      explicitSelectionEligible = false;
+    } else if (localSelection.source === 'github-issue') {
+      explicitSelectionEligible = project.accessScope === 'project';
+    } else {
+      const tasks = await getProjectTasks(project);
+      throwIfAborted(signal);
+      explicitSelectionEligible = tasks.some(
+        (task) => task.id === localSelection.taskId && task.isActive && task.status === 'open',
+      );
+    }
   }
 
-  const projectTasks = await fetchAuthoritativeResource({
-    queryClient,
-    queryKey: userProjectsKeys.projectTasks(
-      scope,
-      project.id,
-      project.accessScope,
-    ),
-    queryFn: () => client.listProjectTasks(project.id),
-    scope,
-    wave,
-  });
-  throwIfAborted(signal);
+  let lastTrackedContext: SelectedTaskContext | null = null;
+  const lastProject = entry ? findActiveProject(entry.project.id) : undefined;
+  if (entry && lastProject) {
+    const projectTasks = await getProjectTasks(lastProject);
+    throwIfAborted(signal);
+    lastTrackedContext = resolveEligibleLastTrackedContext({
+      entry,
+      projectTasks,
+      visibleProjects,
+    });
+  }
 
-  return resolveEligibleLastTrackedContext({
-    entry,
-    projectTasks,
-    visibleProjects,
-  });
+  return { lastTrackedContext, explicitSelectionEligible };
 }

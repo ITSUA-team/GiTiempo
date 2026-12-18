@@ -15,6 +15,7 @@ import type { TimeEntryDateRange } from "@/composables/time-entries/useTimeEntry
 
 interface TimeEntriesFiltersProps {
   isLoadingProjects: boolean;
+  isInitialLoadingProjects: boolean;
   projectSuggestions: ProjectResponse[];
   projectsErrorMessage: string | null;
   selectedDateRange: TimeEntryDateRange;
@@ -127,7 +128,7 @@ function updateTaskValue(value: TaskLookupValue | undefined): void {
           option-label="name"
           placeholder="All projects"
           :suggestions="projectSuggestions"
-          :disabled="isLoadingProjects"
+          :disabled="isInitialLoadingProjects"
           :loading="isLoadingProjects"
           :model-value="projectModel"
           show-clear

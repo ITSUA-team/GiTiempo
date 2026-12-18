@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
+import { QueryObserver } from "@tanstack/vue-query";
 import type {
   CurrentUserWorkspaceMembershipListResponse,
   UserResponse,
@@ -94,10 +95,16 @@ function createRuntimeMock(overrides?: Partial<AuthRuntime>): AuthRuntime {
 
 describe("useAuthStore", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     setActivePinia(createPinia());
     clearRefreshToken();
     queryClient.clear();
     resetAuthRuntimeForTesting();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("exposes guest auth labels from the app wrapper", () => {
@@ -212,6 +219,35 @@ describe("useAuthStore", () => {
       expect(store.workspaceMemberships[0]).toMatchObject({ role, isCurrent: true, workspaceId: expected.workspaceId });
     });
 
+    it("rejects an older focus result following own-role renewal", async () => {
+      const store = await arrange("pm");
+      const runtime = createRuntimeMock();
+      const profile = { ...await runtime.getCurrentUser("unused"), id: expected.userId };
+      let resolveOld!: (profile: UserResponse) => void;
+      const listCurrentUserWorkspaces = vi.fn(async (accessToken: string) => ({
+        items: [{ isCurrent: true, role: accessToken === token("admin") ? "admin" as const : "pm" as const,
+          workspaceId: expected.workspaceId, workspaceName: "Workspace" }],
+      }));
+      setAuthRuntimeForTesting(createRuntimeMock({
+        getCurrentUser: vi.fn<AuthRuntime["getCurrentUser"]>(async () => ({ ...profile, role: "pm" }))
+          .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; })),
+        listCurrentUserWorkspaces,
+        refreshSession: async () => ({
+          accessToken: token("pm"), refreshToken: "renewed", accessTokenExpiresIn: 900,
+        }),
+      }));
+      const older = store.refreshAuthorizationContext();
+      await expect(store.reconcileOwnRoleChange(expected, "pm")).resolves.toBe("restricted");
+      seedAuthenticatedQueryCache();
+      resolveOld(profile);
+      await expect(older).resolves.toBe(false);
+      expect(store.profile?.role).toBe("pm");
+      expect(store.workspaceMemberships[0]?.role).toBe("pm");
+      expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(2);
+    });
+
     it("rotates again when an in-flight refresh returns the old role", async () => {
       const store = await arrange("member");
       const nextRuntime = createRuntimeMock();
@@ -306,41 +342,205 @@ describe("useAuthStore", () => {
     });
   });
 
-  it("invalidates active scoped queries when membership role is unchanged", async () => {
+  it("keeps even stale active page queries intact for unchanged access and display updates", async () => {
     const authStore = useAuthStore();
     authStore.accessToken = "existing-access-token";
-    authStore.profile = {
-      avatarUrl: null,
-      canViewInvoices: true,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      displayName: "PM User",
-      email: "pm@example.com",
-      id: "pm-user-id",
-      role: "pm",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    authStore.workspaceMemberships = [
-      {
-        isCurrent: true,
-        role: "pm",
-        workspaceId: "workspace-id",
-        workspaceName: "Workspace Alpha",
-      },
-    ];
-    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
-    setAuthRuntimeForTesting(
-      createRuntimeMock({
-        getCurrentUser: async () => authStore.profile!,
-        listCurrentUserWorkspaces: async () => ({
-          items: authStore.workspaceMemberships,
-        }),
-      }),
-    );
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("token");
+    const memberships = (await runtime.listCurrentUserWorkspaces("token")).items;
+    memberships.push({ isCurrent: false, role: "pm", workspaceId: "other", workspaceName: "Other" });
+    authStore.profile = profile;
+    authStore.workspaceMemberships = memberships;
 
-    await expect(authStore.refreshAuthorizationContext()).resolves.toBe(false);
+    let nextProfile = profile;
+    let nextMemberships = memberships;
+    setAuthRuntimeForTesting(createRuntimeMock({
+      getCurrentUser: async () => nextProfile,
+      listCurrentUserWorkspaces: async () => ({ items: nextMemberships }),
+    }));
+    const pageRead = vi.fn(async () => "page");
+    await queryClient.fetchQuery({ queryKey: ["page"], queryFn: pageRead });
+    const observer = new QueryObserver(queryClient, { queryKey: ["page"], queryFn: pageRead });
+    const stop = observer.subscribe(() => undefined);
+    const clear = vi.spyOn(queryClient, "clear");
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    try {
+      vi.setSystemTime(Date.now() + 30_000);
+      await expect(authStore.refreshAuthorizationContext()).resolves.toBe(false);
+      nextProfile = { ...profile, displayName: "Renamed user" };
+      nextMemberships = [...memberships].reverse().map((membership) => ({
+        ...membership,
+        workspaceName: membership.isCurrent ? "Renamed workspace" : membership.workspaceName,
+      }));
+      vi.setSystemTime(Date.now() + 60_000);
+      await expect(authStore.refreshAuthorizationContext()).resolves.toBe(false);
 
-    expect(invalidateQueries).toHaveBeenCalledOnce();
+      expect(authStore.profile?.displayName).toBe("Renamed user");
+      expect(authStore.workspaceName).toBe("Renamed workspace");
+      expect(authStore.workspaceMemberships).toEqual(nextMemberships);
+      expect(clear).not.toHaveBeenCalled();
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(pageRead).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(["page"])).toBe("page");
+    } finally {
+      stop();
+    }
   });
+
+  it.each(["removed", "role", "display"] as const)(
+    "reconciles a %s membership change detected by the shell after ordinary rotation",
+    async (change) => {
+      const runtime = createRuntimeMock();
+      const profile = await runtime.getCurrentUser("unused");
+      const [current] = (await runtime.listCurrentUserWorkspaces("unused")).items;
+      if (!current) throw new Error("Test membership is missing");
+      const other = { isCurrent: false, role: "admin" as const, workspaceId: "other", workspaceName: "Other" };
+      const token = (expires: number) =>
+        `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId: current.workspaceId, role: "admin", exp: expires }))}.signature`;
+      const initialMemberships = [current, other];
+      let memberships: CurrentUserWorkspaceMembershipListResponse["items"] = initialMemberships;
+      const readProfile = vi.fn(async () => profile);
+      const readMemberships = vi.fn(async () => ({ items: memberships }));
+      setAuthRuntimeForTesting(createRuntimeMock({
+        getCurrentUser: readProfile,
+        listCurrentUserWorkspaces: readMemberships,
+        refreshSession: async () => ({ accessToken: token(2), refreshToken: "next", accessTokenExpiresIn: 900 }),
+      }));
+      const store = useAuthStore();
+      await store.establishSessionFromTokenPair({ accessToken: token(1), refreshToken: "initial", accessTokenExpiresIn: 900 });
+      seedAuthenticatedQueryCache();
+      await store.loadWorkspaceMemberships();
+      // Initial shell loading does not clear a freshly populated authorized page.
+      expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+
+      memberships = change === "removed" ? [current]
+        : change === "role" ? [current, { ...other, role: "pm" }]
+        : [{ ...other, workspaceName: "Renamed" }, current];
+      vi.setSystemTime(Date.now() + 1_000);
+      const dataVersion = store.authenticatedDataVersion;
+      const sessionVersion = store.authenticatedSessionVersion;
+      await store.refreshAccessToken();
+      await store.loadWorkspaceMemberships();
+      expect(store.workspaceMemberships).toEqual(memberships);
+      expect(store.authenticatedSessionVersion).toBe(sessionVersion);
+
+      expect(store.authenticatedDataVersion).toBe(dataVersion + (change === "display" ? 0 : 1));
+      expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe(
+        change === "display" ? "stale-data" : undefined,
+      );
+      queryClient.setQueryData(authenticatedQueryCacheProbeKey, "reloaded");
+      readProfile.mockClear();
+      readMemberships.mockClear();
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+      expect(readProfile).toHaveBeenCalledTimes(change === "display" ? 0 : 1);
+      expect(readMemberships).toHaveBeenCalledTimes(change === "display" ? 0 : 1);
+      expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("reloaded");
+    },
+  );
+
+  it("hides the old page context when a standalone shell read detects a conflicting current membership", async () => {
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("unused");
+    const memberships = (await runtime.listCurrentUserWorkspaces("unused")).items;
+    let current = memberships;
+    const readProfile = vi.fn(async () => profile);
+    setAuthRuntimeForTesting(createRuntimeMock({
+      getCurrentUser: readProfile,
+      listCurrentUserWorkspaces: async () => ({ items: current }),
+    }));
+    const store = useAuthStore();
+    store.accessToken = "current-token";
+    store.profile = profile;
+    await store.loadWorkspaceMemberships();
+    await store.refreshAuthorizationContext();
+    seedAuthenticatedQueryCache();
+
+    current = memberships.map((membership) => ({ ...membership, role: "pm" }));
+    await expect(store.loadWorkspaceMemberships()).rejects.toThrow("Incomplete or inconsistent authorization context");
+    expect(store.profile).toBeNull();
+    expect(store.workspaceMemberships).toEqual([]);
+    expectAuthenticatedQueryCacheCleared();
+    current = memberships;
+    readProfile.mockClear();
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+    expect(readProfile).toHaveBeenCalledTimes(1);
+    expect(store.profile).toEqual(profile);
+  });
+
+  it.each(["profile-id", "role", "invoice", "membership", "membership-role", "current"] as const)(
+    "clears unsafe page cache for an effective %s change", async (change) => {
+      const store = useAuthStore();
+      store.accessToken = "token";
+      const runtime = createRuntimeMock();
+      const profile = await runtime.getCurrentUser("token");
+      const memberships = [
+        ...(await runtime.listCurrentUserWorkspaces("token")).items,
+        { isCurrent: false, role: "admin" as const, workspaceId: "other-workspace", workspaceName: "Other" },
+      ];
+      store.profile = profile;
+      store.workspaceMemberships = memberships;
+      seedAuthenticatedQueryCache();
+
+      const nextProfile = change === "profile-id" ? { ...profile, id: "different" }
+        : change === "role" ? { ...profile, role: "pm" as const }
+        : change === "invoice" ? { ...profile, canViewInvoices: false } : profile;
+      const nextMemberships = change === "membership" ? memberships.filter((membership) => membership.isCurrent) : memberships.map((membership) => ({
+        ...membership,
+        role: change === "role" && membership.isCurrent || change === "membership-role" && !membership.isCurrent
+          ? "pm" as const : membership.role,
+        isCurrent: change === "current" ? !membership.isCurrent : membership.isCurrent,
+      }));
+      setAuthRuntimeForTesting(createRuntimeMock({
+        getCurrentUser: async () => nextProfile,
+        listCurrentUserWorkspaces: async () => ({ items: nextMemberships }),
+      }));
+
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+      expectAuthenticatedQueryCacheCleared();
+      expect(store.profile).toEqual(nextProfile);
+      expect(store.workspaceMemberships).toEqual(nextMemberships);
+    },
+  );
+
+  it.each(["missing-current", "multiple-current", "role-mismatch"] as const)(
+    "rejects an inconsistent authorization pair (%s) without granting freshness", async (problem) => {
+      const store = useAuthStore();
+      const runtime = createRuntimeMock();
+      const profile = await runtime.getCurrentUser("token");
+      const { items } = await runtime.listCurrentUserWorkspaces("token");
+      const token = `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId: items[0]!.workspaceId, role: profile.role }))}.signature`;
+      setAuthRuntimeForTesting(runtime);
+      await store.establishSessionFromTokenPair({ accessToken: token, refreshToken: "original", accessTokenExpiresIn: 900 });
+      await store.refreshAuthorizationContext();
+      vi.setSystemTime(Date.now() + 60_000);
+      seedAuthenticatedQueryCache();
+
+      const badMemberships = problem === "missing-current" ? []
+        : problem === "multiple-current" ? [...items, { ...items[0]!, workspaceId: "other" }]
+        : items.map((membership) => ({ ...membership, role: "pm" as const }));
+      const readMemberships = vi.fn(runtime.listCurrentUserWorkspaces)
+        .mockResolvedValueOnce({ items: badMemberships });
+      const readUser = vi.fn(runtime.getCurrentUser);
+      const refreshSession = vi.fn(runtime.refreshSession);
+      setAuthRuntimeForTesting({ ...runtime, getCurrentUser: readUser, listCurrentUserWorkspaces: readMemberships, refreshSession });
+
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+      expect(store.profile).toBeNull();
+      expect(store.workspaceMemberships).toEqual([]);
+      expect(store.accessToken).toBe(token);
+      expectAuthenticatedQueryCacheCleared();
+
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+      expect(store.profile).toEqual(profile);
+      expect(store.workspaceMemberships).toEqual(items);
+      expect(readUser).toHaveBeenCalledTimes(2);
+      expect(readMemberships).toHaveBeenCalledTimes(2);
+      expect(refreshSession).not.toHaveBeenCalled();
+      await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+      expect(readUser).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("ignores a stale focus refresh after the access token changes", async () => {
     let resolveProfile!: (profile: UserResponse) => void;
@@ -383,38 +583,39 @@ describe("useAuthStore", () => {
     expect(authStore.profile?.id).toBe("new-user-id");
   });
 
-  it("does not let an older focus refresh overwrite newer memberships", async () => {
-    const profiles: Array<(profile: UserResponse) => void> = [];
-    const memberships: Array<
-      (value: CurrentUserWorkspaceMembershipListResponse) => void
-    > = [];
-    const authStore = useAuthStore();
-    authStore.accessToken = "access-token";
-    setAuthRuntimeForTesting(
-      createRuntimeMock({
-        getCurrentUser: () => new Promise((resolve) => profiles.push(resolve)),
-        listCurrentUserWorkspaces: () =>
-          new Promise((resolve) => memberships.push(resolve)),
-      }),
+  it("coalesces a slow first focus and uses the completion-based 60-second window without sliding it", async () => {
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("token");
+    const membershipResponse = await runtime.listCurrentUserWorkspaces("token");
+    let resolveProfile!: (profile: UserResponse) => void;
+    let resolveMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+    const getCurrentUser = vi.fn(runtime.getCurrentUser).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveProfile = resolve; }),
     );
+    const listCurrentUserWorkspaces = vi.fn(runtime.listCurrentUserWorkspaces).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveMemberships = resolve; }),
+    );
+    setAuthRuntimeForTesting({ ...runtime, getCurrentUser, listCurrentUserWorkspaces });
+    const store = useAuthStore();
+    store.accessToken = "token";
+    const first = store.refreshAuthorizationContext();
+    vi.setSystemTime(Date.now() + 90_000);
+    const overlapping = store.refreshAuthorizationContext();
+    expect(getCurrentUser).toHaveBeenCalledTimes(1);
+    expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+    resolveProfile(profile);
+    resolveMemberships(membershipResponse);
+    await expect(Promise.all([first, overlapping])).resolves.toEqual([true, true]);
 
-    const older = authStore.refreshAuthorizationContext();
-    const newer = authStore.refreshAuthorizationContext();
-    await Promise.resolve();
-    profiles[1]!({ avatarUrl: null, canViewInvoices: true, createdAt: "2026-01-01T00:00:00.000Z", displayName: "New", email: "new@example.com", id: "new", role: "admin", updatedAt: "2026-01-01T00:00:00.000Z" });
-    memberships[1]!({
-      items: [{ isCurrent: true, role: "admin", workspaceId: "new", workspaceName: "New" }],
-    });
-    await newer;
-    profiles[0]!({ avatarUrl: null, canViewInvoices: true, createdAt: "2026-01-01T00:00:00.000Z", displayName: "Old", email: "old@example.com", id: "old", role: "member", updatedAt: "2026-01-01T00:00:00.000Z" });
-    memberships[0]!({
-      items: [{ isCurrent: true, role: "member", workspaceId: "old", workspaceName: "Old" }],
-    });
-    await older;
-
-    expect(authStore.workspaceMemberships[0]?.workspaceId).toBe("new");
-    expect(authStore.profile?.id).toBe("new");
-    expect(authStore.workspaceName).toBe("New");
+    const completedAt = Date.now();
+    vi.setSystemTime(completedAt + 59_999);
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+    expect(getCurrentUser).toHaveBeenCalledTimes(1);
+    expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(completedAt + 60_000);
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+    expect(getCurrentUser).toHaveBeenCalledTimes(2);
+    expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(2);
   });
 
   it("retains the session after a failed authorization read and recovers on retry", async () => {
@@ -424,6 +625,7 @@ describe("useAuthStore", () => {
     const runtime = createRuntimeMock();
     setAuthRuntimeForTesting(runtime);
     await authStore.refreshAuthorizationContext();
+    vi.setSystemTime(Date.now() + 60_000);
     seedAuthenticatedQueryCache();
     setAuthRuntimeForTesting({
       ...runtime,
@@ -465,7 +667,9 @@ describe("useAuthStore", () => {
     setAuthRuntimeForTesting({ ...runtime, getCurrentUser: readUser,
       listCurrentUserWorkspaces: readMemberships, refreshSession });
 
-    await expect(authStore.refreshAuthorizationContext()).resolves.toBe(true);
+    const first = authStore.refreshAuthorizationContext();
+    const second = authStore.refreshAuthorizationContext();
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
 
     expect(refreshSession).toHaveBeenCalledExactlyOnceWith("persisted-refresh-token");
     expect(readUser.mock.calls.map(([token]) => token)).toEqual([
@@ -486,6 +690,7 @@ describe("useAuthStore", () => {
     const runtime = createRuntimeMock();
     setAuthRuntimeForTesting(runtime);
     await authStore.refreshAuthorizationContext();
+    vi.setSystemTime(Date.now() + 60_000);
     seedAuthenticatedQueryCache();
     const refreshSession = vi.fn(runtime.refreshSession);
     setAuthRuntimeForTesting({ ...runtime, refreshSession,
@@ -521,6 +726,54 @@ describe("useAuthStore", () => {
 
     expect(refreshSession).not.toHaveBeenCalled();
     expect(authStore.accessToken).toBe("new-access-token");
+  });
+
+  it("does not renew with another tab's replacement credential after a pending focus returns 401", async () => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    setAuthRuntimeForTesting(runtime);
+    await store.establishSessionFromTokenPair({
+      accessToken: "original-access-token", refreshToken: "original-refresh-token", accessTokenExpiresIn: 900,
+    });
+    seedAuthenticatedQueryCache();
+    let rejectProfile!: (error: Error) => void;
+    const refreshSession = vi.fn(runtime.refreshSession);
+    setAuthRuntimeForTesting({ ...runtime, refreshSession,
+      getCurrentUser: () => new Promise<UserResponse>((_resolve, reject) => { rejectProfile = reject; }),
+    });
+    const first = store.refreshAuthorizationContext();
+    const second = store.refreshAuthorizationContext();
+    setRefreshToken("another-session-refresh-token");
+    rejectProfile(new ApiError("Expired", { status: 401 }));
+
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(getRefreshToken()).toBe("another-session-refresh-token");
+    expect(store.isAuthenticated).toBe(false);
+    expect(store.profile).toBeNull();
+    expect(store.workspaceMemberships).toEqual([]);
+    expectAuthenticatedQueryCacheCleared();
+  });
+
+  it("does not reuse a fresh authorization check when another tab replaces the session", async () => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    const readUser = vi.fn(runtime.getCurrentUser);
+    const refreshSession = vi.fn(runtime.refreshSession);
+    setAuthRuntimeForTesting({ ...runtime, getCurrentUser: readUser, refreshSession });
+    await store.establishSessionFromTokenPair({
+      accessToken: "original-access-token", refreshToken: "original-refresh-token", accessTokenExpiresIn: 900,
+    });
+    await store.refreshAuthorizationContext();
+    seedAuthenticatedQueryCache();
+    setRefreshToken("another-session-refresh-token");
+
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+    expect(getRefreshToken()).toBe("another-session-refresh-token");
+    expect(readUser).toHaveBeenCalledTimes(2);
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(store.isAuthenticated).toBe(false);
+    expectAuthenticatedQueryCacheCleared();
   });
 
   it("clears the session when the expired-token refresh is rejected", async () => {
@@ -568,6 +821,156 @@ describe("useAuthStore", () => {
     expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
   });
 
+  it("discards late authorization and shell membership reads after logout", async () => {
+    const store = useAuthStore();
+    store.accessToken = "token";
+    const runtime = createRuntimeMock();
+    let resolveProfile!: (profile: UserResponse) => void;
+    let resolveMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+    setAuthRuntimeForTesting({ ...runtime,
+      getCurrentUser: () => new Promise(resolve => { resolveProfile = resolve; }),
+      listCurrentUserWorkspaces: () => new Promise(resolve => { resolveMemberships = resolve; }),
+    });
+    const shell = store.loadWorkspaceMemberships().catch(error => error);
+    const focus = store.refreshAuthorizationContext();
+    await store.logout();
+    resolveProfile(await runtime.getCurrentUser("token"));
+    resolveMemberships(await runtime.listCurrentUserWorkspaces("token"));
+    await expect(focus).resolves.toBe(false);
+    await shell;
+    expect(store.profile).toBeNull();
+    expect(store.workspaceMemberships).toEqual([]);
+    expect(store.workspaceName).toBe("Workspace Admin");
+  });
+
+  it("supersedes a pending focus read immediately on workspace switch", async () => {
+    const store = useAuthStore();
+    store.accessToken = "old";
+    setRefreshToken("persisted");
+    const runtime = createRuntimeMock();
+    let resolveOld!: (profile: UserResponse) => void;
+    const profile = await runtime.getCurrentUser("old");
+    setAuthRuntimeForTesting({ ...runtime,
+      getCurrentUser: vi.fn<AuthRuntime["getCurrentUser"]>(async () => ({ ...profile, role: "pm" }))
+        .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; })),
+      listCurrentUserWorkspaces: async (token) => ({
+        items: [{ role: token === "old" ? "admin" : "pm", isCurrent: true,
+          workspaceId: token === "old" ? "old" : "new", workspaceName: token === "old" ? "Old" : "New" }],
+      }),
+    });
+    const oldFocus = store.refreshAuthorizationContext();
+    await expect(store.switchWorkspace("new")).resolves.toMatchObject({
+      profileReloaded: true,
+      membershipsReloaded: true,
+    });
+    seedAuthenticatedQueryCache();
+    resolveOld(profile);
+    await expect(oldFocus).resolves.toBe(false);
+    expect(store.profile?.role).toBe("pm");
+    expect(store.workspaceMemberships[0]?.workspaceId).toBe("new");
+    expect(store.workspaceName).toBe("New");
+    expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+  });
+
+  it("uses the newly rotated credential for a switch while superseding the focus that renewed it", async () => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    setAuthRuntimeForTesting(runtime);
+    await store.establishSessionFromTokenPair({
+      accessToken: "old", refreshToken: "persisted", accessTokenExpiresIn: 900,
+    });
+    const profile = await runtime.getCurrentUser("old");
+    const getCurrentUser = vi.fn<AuthRuntime["getCurrentUser"]>(async (token) => {
+      if (token === "old") throw new ApiError("Expired access token", { status: 401 });
+      return token === "switched" ? { ...profile, role: "pm" } : profile;
+    });
+    const listCurrentUserWorkspaces = vi.fn<AuthRuntime["listCurrentUserWorkspaces"]>(async (token) => ({
+      items: [{ role: token === "switched" ? "pm" : "admin", isCurrent: true,
+        workspaceId: token === "switched" ? "new" : "old", workspaceName: token === "switched" ? "New" : "Old" }],
+    }));
+    let finishRefresh!: (pair: Awaited<ReturnType<AuthRuntime["refreshSession"]>>) => void;
+    const refreshSession = vi.fn<AuthRuntime["refreshSession"]>(() => new Promise(resolve => { finishRefresh = resolve; }));
+    const switchWorkspace = vi.fn<AuthRuntime["switchWorkspace"]>(async (accessToken, refreshToken) => {
+      if (accessToken !== "renewed" || refreshToken !== "rotated") {
+        throw new ApiError("Credential already used", { status: 401 });
+      }
+      return { accessToken: "switched", refreshToken: "destination", accessTokenExpiresIn: 900 };
+    });
+    setAuthRuntimeForTesting({ ...runtime, getCurrentUser, listCurrentUserWorkspaces, refreshSession, switchWorkspace });
+    const version = store.authenticatedSessionVersion;
+    const focus = store.refreshAuthorizationContext();
+    await vi.waitFor(() => expect(refreshSession).toHaveBeenCalledExactlyOnceWith("persisted"));
+    const switching = store.switchWorkspace("new");
+    expect(store.switchingWorkspaceId).toBe("new");
+    expect(switchWorkspace).not.toHaveBeenCalled();
+    finishRefresh({ accessToken: "renewed", refreshToken: "rotated", accessTokenExpiresIn: 900 });
+
+    await expect(focus).resolves.toBe(false);
+    await expect(switching).resolves.toMatchObject({ profileReloaded: true, membershipsReloaded: true });
+    expect(switchWorkspace).toHaveBeenCalledExactlyOnceWith("renewed", "rotated", "new");
+    expect(store.authenticatedSessionVersion).toBe(version + 1);
+    expect(store.accessToken).toBe("switched");
+    expect(getRefreshToken()).toBe("destination");
+    expect(store.profile?.role).toBe("pm");
+    expect(store.workspaceName).toBe("New");
+    expect(getCurrentUser.mock.calls.map(([token]) => token)).toEqual(["old", "switched"]);
+    expect(listCurrentUserWorkspaces.mock.calls.map(([token]) => token)).toEqual(["old", "switched"]);
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+  });
+
+  it("does not let a duplicate switch attempt supersede the in-progress switch", async () => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    setAuthRuntimeForTesting(runtime);
+    await store.establishSessionFromTokenPair({
+      accessToken: "old", refreshToken: "persisted", accessTokenExpiresIn: 900,
+    });
+    let finishSwitch!: (pair: Awaited<ReturnType<AuthRuntime["switchWorkspace"]>>) => void;
+    const switchWorkspace = vi.fn<AuthRuntime["switchWorkspace"]>(() => new Promise(resolve => { finishSwitch = resolve; }));
+    const listCurrentUserWorkspaces = vi.fn<AuthRuntime["listCurrentUserWorkspaces"]>(async () => ({
+      items: [{ workspaceId: "new", workspaceName: "New", role: "admin", isCurrent: true }],
+    }));
+    setAuthRuntimeForTesting({ ...runtime, switchWorkspace, listCurrentUserWorkspaces });
+    const switching = store.switchWorkspace("new");
+    const version = store.authorizationContextVersion;
+    await expect(store.switchWorkspace("duplicate")).rejects.toHaveProperty("name", "SessionContextChangedError");
+    expect(store.authorizationContextVersion).toBe(version);
+    expect(store.switchingWorkspaceId).toBe("new");
+    finishSwitch({ accessToken: "switched", refreshToken: "switched-refresh", accessTokenExpiresIn: 900 });
+    await expect(switching).resolves.toMatchObject({ profileReloaded: true, membershipsReloaded: true });
+    expect(switchWorkspace).toHaveBeenCalledExactlyOnceWith("old", "persisted", "new");
+    expect(store.workspaceName).toBe("New");
+    expect(store.switchingWorkspaceId).toBeNull();
+  });
+
+  it("does not accept a switched context when another tab replaces its credential during membership loading", async () => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    setAuthRuntimeForTesting(runtime);
+    await store.establishSessionFromTokenPair({
+      accessToken: "old", refreshToken: "persisted", accessTokenExpiresIn: 900,
+    });
+    let finishMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+    const listCurrentUserWorkspaces = vi.fn<AuthRuntime["listCurrentUserWorkspaces"]>(
+      () => new Promise(resolve => { finishMemberships = resolve; }),
+    );
+    setAuthRuntimeForTesting({ ...runtime, listCurrentUserWorkspaces });
+    const switching = store.switchWorkspace("new");
+    await vi.waitFor(() => expect(listCurrentUserWorkspaces).toHaveBeenCalledOnce());
+    expect(store.accessToken).toBe("switched-access-token");
+    expect(store.profile?.role).toBe("admin");
+    seedAuthenticatedQueryCache();
+    setRefreshToken("unrelated-session");
+    finishMemberships({ items: [{ workspaceId: "new", workspaceName: "New", role: "admin", isCurrent: true }] });
+    await expect(switching).rejects.toMatchObject({ name: "SessionContextChangedError", localSessionInvalidated: true });
+    expect(store.isAuthenticated).toBe(false);
+    expect(store.profile).toBeNull();
+    expect(store.workspaceMemberships).toEqual([]);
+    expect(store.workspaceName).toBe("Workspace Admin");
+    expect(getRefreshToken()).toBe("unrelated-session");
+    expectAuthenticatedQueryCacheCleared();
+  });
+
   it("does not clear a newer session when an older authorization read fails", async () => {
     let rejectProfile!: (error: Error) => void;
     const authStore = useAuthStore();
@@ -582,6 +985,7 @@ describe("useAuthStore", () => {
     authStore.accessToken = "new-access-token";
     setAuthRuntimeForTesting(createRuntimeMock());
     await authStore.refreshAuthorizationContext();
+    vi.setSystemTime(Date.now() + 60_000);
     seedAuthenticatedQueryCache();
     rejectProfile(new Error("old request failed"));
 
@@ -893,6 +1297,36 @@ describe("useAuthStore", () => {
     expect(authStore.workspaceName).toBe("Workspace Beta");
     expect(authStore.switchingWorkspaceId).toBeNull();
     expectAuthenticatedQueryCacheCleared();
+  });
+
+  it("rejects an inconsistent switched context and checks again immediately", async () => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("token");
+    const membership = (await runtime.listCurrentUserWorkspaces("token")).items[0]!;
+    const workspaceId = "destination";
+    const switchedToken = `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId, role: "admin" }))}.signature`;
+    const destination = { ...membership, workspaceId };
+    const readMemberships = vi.fn(runtime.listCurrentUserWorkspaces)
+      .mockResolvedValueOnce({ items: [{ ...destination, role: "pm" }] })
+      .mockResolvedValue({ items: [destination] });
+    setAuthRuntimeForTesting({ ...runtime,
+      listCurrentUserWorkspaces: readMemberships,
+      switchWorkspace: async () => ({ accessToken: switchedToken, refreshToken: "switched", accessTokenExpiresIn: 900 }),
+    });
+    await store.establishSessionFromTokenPair({ accessToken: "old", refreshToken: "original", accessTokenExpiresIn: 900 });
+    seedAuthenticatedQueryCache();
+
+    await expect(store.switchWorkspace(workspaceId)).resolves.toMatchObject({ profileReloaded: false });
+    expect(store.profile).toBeNull();
+    expect(store.workspaceMemberships).toEqual([]);
+    expectAuthenticatedQueryCacheCleared();
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+    expect(store.profile).toEqual(profile);
+    expect(store.workspaceMemberships).toEqual([destination]);
+    expect(readMemberships).toHaveBeenCalledTimes(2);
+    await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+    expect(readMemberships).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the switched admin session when membership reload fails after switching", async () => {

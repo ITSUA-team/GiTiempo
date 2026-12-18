@@ -25,11 +25,11 @@ const QueryProbe = defineComponent({
 });
 
 describe("test QueryClient helper", () => {
-  it("keeps app Query defaults aligned with manual-load semantics", () => {
+  it("keeps app Query defaults aligned with bounded freshness", () => {
     const queryClient = createAppQueryClient();
 
     expect(queryClient.getDefaultOptions().queries?.retry).toBe(false);
-    expect(queryClient.getDefaultOptions().queries?.staleTime).toBe(0);
+    expect(queryClient.getDefaultOptions().queries?.staleTime).toBe(30_000);
     expect(
       queryClient.getDefaultOptions().queries?.refetchOnWindowFocus,
     ).toBe(false);
@@ -39,6 +39,7 @@ describe("test QueryClient helper", () => {
   it("provides an isolated QueryClient with retries disabled", async () => {
     const queryClient = createTestQueryClient();
 
+    const otherClient = createTestQueryClient();
     const wrapper = mount(QueryProbe, {
       global: {
         plugins: [createTestQueryPlugin(queryClient)],
@@ -48,12 +49,16 @@ describe("test QueryClient helper", () => {
     await flushPromises();
 
     expect(queryClient.getDefaultOptions().queries?.retry).toBe(false);
-    expect(queryClient.getDefaultOptions().queries?.staleTime).toBe(0);
+    expect(queryClient.getDefaultOptions().queries?.staleTime).toBe(30_000);
     expect(
       queryClient.getDefaultOptions().queries?.refetchOnWindowFocus,
     ).toBe(false);
     expect(wrapper.get('[data-testid="query-probe"]').text()).toBe(
       "client:ready",
     );
+    expect(otherClient.getQueryData(["query-smoke"])).toBeUndefined();
+    expect(otherClient.getDefaultOptions()).toEqual(queryClient.getDefaultOptions());
+    wrapper.unmount();
+    queryClient.clear();
   });
 });

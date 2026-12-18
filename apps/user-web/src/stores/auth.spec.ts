@@ -380,6 +380,77 @@ describe("useAuthStore", () => {
     expectAuthenticatedQueryCacheCleared();
   });
 
+  it.each(["resolve", "reject"] as const)("rejects a switched membership read after another tab replaces the credential (%s)", async (outcome) => {
+    let finishRead!: (value: CurrentUserWorkspaceMembershipListResponse) => void;
+    let rejectRead!: (reason: Error) => void;
+    let readStarted!: () => void;
+    const started = new Promise<void>((resolve) => { readStarted = resolve; });
+    setAuthRuntimeForTesting(createRuntimeMock({
+      listCurrentUserWorkspaces: () => new Promise((resolve, reject) => {
+        finishRead = resolve;
+        rejectRead = reject;
+        readStarted();
+      }),
+    }));
+    const authStore = useAuthStore();
+    await authStore.loginWithFirebaseToken("firebase-id-token");
+    const pending = authStore.switchWorkspace("018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002");
+    const rejected = expect(pending).rejects.toMatchObject({ localSessionInvalidated: true });
+    await started;
+    expect(authStore.accessToken).toBe("switched-access-token");
+    setRefreshToken("another-tab-refresh");
+    if (outcome === "resolve") {
+      finishRead({ items: [{
+        workspaceId: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002",
+        workspaceName: "Obsolete membership",
+        role: "member",
+        isCurrent: true,
+      }] });
+    } else {
+      rejectRead(new Error("membership request failed"));
+    }
+    await rejected;
+    expect(authStore.accessToken).toBeNull();
+    expect(authStore.profile).toBeNull();
+    expect(authStore.workspaceMemberships).toEqual([]);
+    expect(authStore.workspaceName).toBe("Workspace");
+    expect(authStore.switchingWorkspaceId).toBeNull();
+    expect(getRefreshToken()).toBe("another-tab-refresh");
+  });
+
+  it("discards a switched membership read superseded by a newer same-tab session", async () => {
+    let finishRead!: (value: CurrentUserWorkspaceMembershipListResponse) => void;
+    let readStarted!: () => void;
+    const started = new Promise<void>((resolve) => { readStarted = resolve; });
+    setAuthRuntimeForTesting(createRuntimeMock({
+      listCurrentUserWorkspaces: () => new Promise((resolve) => {
+        finishRead = resolve;
+        readStarted();
+      }),
+    }));
+    const authStore = useAuthStore();
+    await authStore.loginWithFirebaseToken("firebase-id-token");
+    const pending = authStore.switchWorkspace("018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002");
+    const rejected = expect(pending).rejects.toMatchObject({ name: "SessionContextChangedError" });
+    await started;
+    await authStore.establishSessionFromTokenPair({
+      accessToken: "new-access",
+      refreshToken: "new-refresh",
+      accessTokenExpiresIn: 900,
+    });
+    finishRead({ items: [{
+      workspaceId: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002",
+      workspaceName: "Obsolete membership",
+      role: "member",
+      isCurrent: true,
+    }] });
+    await rejected;
+    expect(authStore.accessToken).toBe("new-access");
+    expect(authStore.workspaceMemberships).toEqual([]);
+    expect(getRefreshToken()).toBe("new-refresh");
+    expect(authStore.switchingWorkspaceId).toBeNull();
+  });
+
   it("keeps the switched session when membership reload fails after switching", async () => {
     const currentUser: UserResponse = {
       avatarUrl: null,

@@ -1,7 +1,8 @@
 import type { ProjectResponse, TaskResponse } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
+import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { useQueryClient, type QueryKey } from "@tanstack/vue-query";
-import { ref, type ComputedRef } from "vue";
+import { onScopeDispose, ref, type ComputedRef } from "vue";
 
 import {
   appendUnsyncedProjectGitHubIssueOptions,
@@ -17,6 +18,8 @@ import {
   getGitHubProjectIssueTaskOptionId,
 } from "@/lib/top-bar-timer-helpers";
 import {
+  getScopeKey,
+  readProjectTasksQueryKey,
   timerGithubKeys,
   timerKeys,
   userProjectsKeys,
@@ -54,6 +57,24 @@ export function useTopBarTaskOptions({
   const isLoadingGitHubProjects = ref(false);
   const isLoadingTasks = ref(false);
   let taskRequestId = 0;
+
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "error") return;
+    const project = readProjectTasksQueryKey(event.query.queryKey);
+    if (
+      project && getScopeKey(project.scope) === getScopeKey(scope.value) &&
+      project.projectId === picker.selectedProjectId.value &&
+      isApiErrorStatus(event.action.error, [403, 404])
+    ) {
+      // A pending GitHub append may still hold the previously authorized tasks.
+      taskRequestId++;
+      picker.setTasks([]);
+      picker.setSelectedTaskId(null);
+      picker.setTasksError(getErrorMessage(event.action.error));
+      isLoadingTasks.value = false;
+    }
+  });
+  onScopeDispose(unsubscribe);
 
   function isQueryDataCurrent(queryKey: QueryKey): boolean {
     const queryState = queryClient.getQueryState(queryKey);

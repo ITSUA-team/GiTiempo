@@ -9,7 +9,7 @@ export function createAppQueryClient(): QueryClient {
       queries: {
         refetchOnWindowFocus: false,
         retry: false,
-        staleTime: 0,
+        staleTime: 30_000,
       },
     },
   });

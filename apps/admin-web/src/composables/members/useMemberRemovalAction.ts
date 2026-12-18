@@ -1,3 +1,4 @@
+import type { TrackMemberMutation } from './useMemberMutationCache';
 import type { ComputedRef, Ref } from 'vue';
 import type { WorkspaceMemberResponse } from '@gitiempo/shared';
 
@@ -9,6 +10,7 @@ import { getMemberDisplayName } from '@/lib/member-management';
 
 interface UseMemberRemovalActionOptions {
   getVisit?: () => number;
+  trackMutation?: TrackMemberMutation;
   accessToken: Ref<string | null> | ComputedRef<string | null>;
   client?: Pick<AdminMembersClient, 'removeMember'>;
   onError: (message: string, error: unknown, action: string) => void;
@@ -28,6 +30,7 @@ function getErrorMessage(error: unknown): string {
 export function useMemberRemovalAction({
   accessToken,
   getVisit = () => 0,
+  trackMutation,
   client = adminMembersClient,
   onError,
   refreshMembers,
@@ -46,14 +49,18 @@ export function useMemberRemovalAction({
           return;
         }
 
+        const cacheMutation = trackMutation?.();
         try {
           await client.removeMember(member.id);
+          cacheMutation?.committed();
           if (visit !== getVisit()) return;
           await refreshMembers();
           if (visit !== getVisit()) return;
         } catch (error) {
           if (visit !== getVisit()) return;
           onError(getErrorMessage(error), error, 'remove-member');
+        } finally {
+          cacheMutation?.stop();
         }
       },
     );

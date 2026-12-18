@@ -4,10 +4,11 @@ import type {
   TimeEntryListResponse,
   TimeEntryResponse,
 } from '@gitiempo/shared';
+import { QueryObserver, skipToken } from '@tanstack/vue-query';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  loadEligibleLastTrackedContext,
+  loadIdleTimerContexts,
   resolveEligibleLastTrackedContext,
 } from './top-bar-timer-last-context';
 import { createTestQueryClient } from '@/test/query-client';
@@ -179,7 +180,7 @@ describe('resolveEligibleLastTrackedContext', () => {
   });
 });
 
-describe('loadEligibleLastTrackedContext', () => {
+describe('loadIdleTimerContexts', () => {
   it('loads only the most recent own entry before resolving context', async () => {
     const client = createClientMock({
       entries: [createCompletedEntry()],
@@ -187,7 +188,7 @@ describe('loadEligibleLastTrackedContext', () => {
       tasks: [createTask()],
     });
 
-    const context = await loadEligibleLastTrackedContext({
+    const context = await loadIdleTimerContexts({
       client,
       queryClient: createTestQueryClient(),
       scope: { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace },
@@ -196,22 +197,47 @@ describe('loadEligibleLastTrackedContext', () => {
     expect(client.listOwnEntries).toHaveBeenCalledWith({ limit: 1 });
     expect(client.listVisibleProjects).toHaveBeenCalledWith();
     expect(client.listProjectTasks).toHaveBeenCalledWith(TEST_IDS.project);
-    expect(context?.taskId).toBe(TEST_IDS.task);
+    expect(context.lastTrackedContext?.taskId).toBe(TEST_IDS.task);
   });
 
   it('skips project and task loading when no recent entry exists', async () => {
     const client = createClientMock();
 
     await expect(
-      loadEligibleLastTrackedContext({
+      loadIdleTimerContexts({
         client,
         queryClient: createTestQueryClient(),
         scope: { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace },
       }),
-    ).resolves.toBeNull();
+    ).resolves.toEqual({ lastTrackedContext: null, explicitSelectionEligible: null });
 
     expect(client.listVisibleProjects).not.toHaveBeenCalled();
     expect(client.listProjectTasks).not.toHaveBeenCalled();
+  });
+
+  it('supplies a real fetcher when a cache-only observer uses skipToken for the task key', async () => {
+    const client = createClientMock({
+      entries: [createCompletedEntry()],
+      projects: [createProject()],
+      tasks: [createTask()],
+    });
+    const queryClient = createTestQueryClient();
+    const scope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace };
+    const tasksKey = userProjectsKeys.projectTasks(scope, TEST_IDS.project, 'project');
+    queryClient.setQueryData(tasksKey, [createTask({ title: 'Cached task' })]);
+    const observer = new QueryObserver(queryClient, { queryKey: tasksKey, queryFn: skipToken });
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      expect(queryClient.getQueryCache().find({ exact: true, queryKey: tasksKey })?.options.queryFn).toBe(skipToken);
+
+      const result = await loadIdleTimerContexts({ client, queryClient, scope });
+
+      expect(result.lastTrackedContext?.taskTitle).toBe('Improve reports filters');
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
   });
 
   it('reuses resources completed in the post-stop refresh wave', async () => {
@@ -266,9 +292,9 @@ describe('loadEligibleLastTrackedContext', () => {
     queryClient.setQueryData(tasksKey, [createTask()]);
 
     await expect(
-      loadEligibleLastTrackedContext({ client, queryClient, scope }),
+      loadIdleTimerContexts({ client, queryClient, scope }),
     ).resolves.toMatchObject({
-      taskId: TEST_IDS.task,
+      lastTrackedContext: { taskId: TEST_IDS.task },
     });
     expect(client.listOwnEntries).not.toHaveBeenCalled();
     expect(client.listVisibleProjects).not.toHaveBeenCalled();
@@ -326,12 +352,24 @@ describe('loadEligibleLastTrackedContext', () => {
     queryClient.setQueryData(tasksKey, [createTask({ title: 'Stale cache task' })]);
     queryClient.setQueryData(currentKey, { timeEntry: null });
 
-    const context = await loadEligibleLastTrackedContext({ client, queryClient, scope });
+    const context = await loadIdleTimerContexts({ client, queryClient, scope });
 
     expect(client.listOwnEntries).toHaveBeenCalledTimes(1);
     expect(client.listVisibleProjects).toHaveBeenCalledTimes(1);
     expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
-    expect(context?.taskTitle).toBe('Improve reports filters');
+    expect(context.lastTrackedContext?.taskTitle).toBe('Improve reports filters');
+
+    // A current visibility read must be visible to consumers even when
+    // the saved timer wave has been superseded.
+    client.listVisibleProjects.mockResolvedValueOnce([]);
+    const afterRevocation = await loadIdleTimerContexts({ client, queryClient, scope });
+    expect(afterRevocation.lastTrackedContext).toBeNull();
+    expect(queryClient.getQueryData(projectsKey)).toEqual([]);
+    expect(queryClient.getQueryData(userProjectsKeys.visibilityHistory(scope)))
+      .toMatchObject({ revision: 1, revokedAt: { [TEST_IDS.project]: 1 } });
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(2);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    queryClient.clear();
   });
 
   it('stops before project and task reads when the signal aborts after entries load', async () => {
@@ -347,7 +385,7 @@ describe('loadEligibleLastTrackedContext', () => {
     });
 
     await expect(
-      loadEligibleLastTrackedContext({
+      loadIdleTimerContexts({
         client,
         queryClient: createTestQueryClient(),
         scope: { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace },
