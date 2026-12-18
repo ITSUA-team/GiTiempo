@@ -1,6 +1,7 @@
 import type { TimeEntryListQuery } from "@gitiempo/shared";
 
 export interface UserServerStateScope {
+  role?: string | null;
   userId?: string | null;
   workspaceId?: string | null;
 }
@@ -14,6 +15,8 @@ export interface EligibleLastEntryRefreshWave {
    * reuse so the eligibility resolver performs its own reads.
    */
   currentRawDataUpdateCount: number;
+  authoritativeReadRevision: number;
+  waveId: number;
   queryVersions: Record<string, number>;
   queryErrorVersions?: Record<string, number>;
   preexistingFetches?: Record<string, Promise<unknown>>;
@@ -26,7 +29,9 @@ function normalizeString(value: string | null | undefined): string | null {
 }
 
 function normalizeScope(scope: UserServerStateScope = {}) {
+  const role = normalizeString(scope.role);
   return {
+    ...(role ? { role } : {}),
     userId: normalizeString(scope.userId),
     workspaceId: normalizeString(scope.workspaceId),
   };

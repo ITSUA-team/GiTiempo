@@ -49,6 +49,8 @@ export function useTopBarTaskCreation({
       return false;
     }
 
+    if (taskOptions.isLoadingTasks.value) return false;
+
     const parsed = picker.validateCreateTaskInput();
 
     if (!parsed) {

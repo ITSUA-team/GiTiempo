@@ -16,6 +16,7 @@ import type {
 } from "@gitiempo/shared";
 import { computed, toValue, watch, type MaybeRefOrGetter } from "vue";
 
+import { captureAuthoritativeReadWave } from "@/lib/authoritative-query-read";
 import {
   timeEntriesKeys,
   timerKeys,
@@ -340,6 +341,7 @@ export function createEligibleLastEntryRefreshWave(
   // the authoritative post-mutation read for this invalidation wave.
   return {
     currentRawDataUpdateCount: currentQuery.state.dataUpdateCount,
+    ...captureAuthoritativeReadWave(queryClient),
     queryVersions,
     queryErrorVersions,
     ...(captureAllDependencies ? { capturesAllDependencies: true } : {}),

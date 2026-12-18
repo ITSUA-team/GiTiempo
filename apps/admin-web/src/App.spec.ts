@@ -97,6 +97,9 @@ async function mountAppAt(
         ReportsView: {
           template: '<div data-testid="reports-view" />',
         },
+        SettingsView: {
+          template: '<div data-testid="settings-view" />',
+        },
         Toast: ToastHostStub,
       },
     },
@@ -163,6 +166,64 @@ describe("admin App", () => {
     });
     expect(wrapper.findAll('[data-testid="confirm-dialog-host"]')).toHaveLength(1);
     wrapper.unmount();
+  });
+
+  it("does not enter the invoices route after a stale initial profile grants access revoked by a newer focus", async () => {
+    setRefreshToken("persisted-refresh");
+    const oldProfile = createProfile("pm");
+    const deniedProfile = { ...oldProfile, canViewInvoices: false };
+    let finishBootstrap!: (value: UserResponse) => void;
+    const getCurrentUser = vi.fn(async () => deniedProfile)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishBootstrap = resolve; }));
+    const listCurrentUserWorkspaces = vi.fn(async () => ({
+      items: [{ isCurrent: true as const, role: "pm" as const, workspaceId: "workspace", workspaceName: "Workspace" }],
+    }));
+    const refreshSession = vi.fn(async () => ({
+      accessToken: "bootstrap-access", refreshToken: "bootstrap-refresh", accessTokenExpiresIn: 900,
+    }));
+    setAuthRuntimeForTesting({
+      ...getAuthRuntime(), getCurrentUser, listCurrentUserWorkspaces, refreshSession,
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const authStore = useAuthStore(pinia);
+    const history = createMemoryHistory();
+    history.push("/invoices");
+    const router = createAppRouter({ history, pinia });
+    const wrapper = mount(App, {
+      global: {
+        plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions]],
+        stubs: {
+          WorkspaceHeader: true, WorkspaceNavigation: true,
+          Toast: ToastHostStub, ConfirmDialog: ConfirmDialogHostStub,
+          InvoicesView: { template: '<div data-testid="invoices-view" />' },
+          ForbiddenView: { template: '<div data-testid="forbidden-view" />' },
+        },
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(1));
+      expect(authStore.isBootstrapping).toBe(true);
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(authStore.profile).toEqual(deniedProfile));
+      expect(authStore.bootstrapComplete).toBe(false);
+      expect(wrapper.find('[data-testid="invoices-view"]').exists()).toBe(false);
+      finishBootstrap(oldProfile);
+      await router.isReady();
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(routeNames.forbidden));
+      expect(authStore.profile).toEqual(deniedProfile);
+      expect(wrapper.find('[data-testid="invoices-view"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="forbidden-view"]').exists()).toBe(true);
+      window.dispatchEvent(new Event("focus"));
+      await flushPromises();
+      expect(getCurrentUser).toHaveBeenCalledTimes(2);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+      expect(refreshSession).toHaveBeenCalledExactlyOnceWith("persisted-refresh");
+      expect(toastMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("refreshes authorization on focus and redirects a demoted active report route", async () => {
@@ -394,6 +455,211 @@ describe("admin App", () => {
 
     expect(toastMocks.errorToast).not.toHaveBeenCalled();
     wrapper.unmount();
+  });
+
+  it("returns to login once when the authorization retry rejects the renewed token", async () => {
+    const profile = createProfile("admin");
+    const memberships: CurrentUserWorkspaceMembershipListResponse = {
+      items: [{ isCurrent: true, role: "admin", workspaceId: "workspace", workspaceName: "Workspace" }],
+    };
+    const getCurrentUser = vi.fn(async (_token: string) => profile);
+    const listCurrentUserWorkspaces = vi.fn(async (_token: string) => memberships);
+    const refreshSession = vi.fn(async (_token: string) => ({
+      accessToken: "renewed-access", refreshToken: "renewed-refresh", accessTokenExpiresIn: 900,
+    }));
+    setAuthRuntimeForTesting({
+      ...getAuthRuntime(), getCurrentUser, listCurrentUserWorkspaces, refreshSession,
+    });
+    const { authStore, router, wrapper } = await mountAppAt("/reports", async (store) => {
+      await store.establishSessionFromTokenPair({
+        accessToken: "initial-access", refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+      });
+    }, true);
+    const replace = vi.spyOn(router, "replace");
+    try {
+      getCurrentUser.mockClear().mockRejectedValue(new ApiError("Unauthorized", { status: 401 }));
+      listCurrentUserWorkspaces.mockClear();
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(routeNames.login));
+      await flushPromises();
+      expect(refreshSession).toHaveBeenCalledExactlyOnceWith("initial-refresh");
+      expect(getCurrentUser.mock.calls.map(([token]) => token)).toEqual(["initial-access", "renewed-access"]);
+      expect(listCurrentUserWorkspaces.mock.calls.map(([token]) => token)).toEqual(["initial-access", "renewed-access"]);
+      expect(replace).toHaveBeenCalledOnce();
+      expect(authStore.isAuthenticated).toBe(false);
+      expect(getRefreshToken()).toBeNull();
+      expect(wrapper.find('[data-testid="reports-view"]').exists()).toBe(false);
+      expect(toastMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keeps a same-document GitHub callback when an obsolete focus check returns 401 before its exchange finishes", async () => {
+    const profile = createProfile("admin");
+    const memberships: CurrentUserWorkspaceMembershipListResponse = {
+      items: [{ isCurrent: true, role: "admin", workspaceId: "workspace", workspaceName: "Workspace" }],
+    };
+    let rejectOldProfile!: (error: Error) => void;
+    let rejectOldMemberships!: (error: Error) => void;
+    let completeExchange!: (pair: TokenPairResponse) => void;
+    const getCurrentUser = vi.fn(async (_token: string) => profile);
+    const listCurrentUserWorkspaces = vi.fn(async (_token: string) => memberships);
+    const exchangeGithubSession = vi.fn((_code: string) => new Promise<TokenPairResponse>((resolve) => {
+      completeExchange = resolve;
+    }));
+    const refreshSession = vi.fn(async () => {
+      throw new ApiError("Revoked old credential", { status: 401 });
+    });
+    setAuthRuntimeForTesting({
+      ...getAuthRuntime(), getCurrentUser, listCurrentUserWorkspaces, exchangeGithubSession, refreshSession,
+    });
+    const { authStore, router, wrapper } = await mountAppAt("/reports", async (store) => {
+      await store.establishSessionFromTokenPair({
+        accessToken: "initial-access", refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+      });
+    }, true);
+    const replace = vi.spyOn(router, "replace");
+    try {
+      getCurrentUser.mockImplementationOnce(() => new Promise((_, reject) => { rejectOldProfile = reject; }));
+      listCurrentUserWorkspaces.mockImplementationOnce(() => new Promise((_, reject) => { rejectOldMemberships = reject; }));
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => {
+        expect(getCurrentUser).toHaveBeenCalledTimes(2);
+        expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(2);
+      });
+      await router.push("/auth/github/callback?code=handoff&redirect=%2Freports");
+      await vi.waitFor(() => expect(exchangeGithubSession).toHaveBeenCalledExactlyOnceWith("handoff"));
+
+      rejectOldProfile(new ApiError("Expired old token", { status: 401 }));
+      rejectOldMemberships(new ApiError("Expired old token", { status: 401 }));
+      await flushPromises();
+      expect(authStore.isSubmitting).toBe(true);
+      expect(getRefreshToken()).toBe("initial-refresh");
+      expect(refreshSession).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+
+      completeExchange({ accessToken: "replacement-access", refreshToken: "replacement-refresh", accessTokenExpiresIn: 900 });
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(routeNames.reports));
+      expect(authStore.isSubmitting).toBe(false);
+      expect(authStore.accessToken).toBe("replacement-access");
+      expect(getRefreshToken()).toBe("replacement-refresh");
+      expect(getCurrentUser).toHaveBeenLastCalledWith("replacement-access");
+      expect(wrapper.find('[data-testid="reports-view"]').exists()).toBe(true);
+      expect(refreshSession).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledExactlyOnceWith("/reports");
+      expect(toastMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["admin", "pm"] as const)("reconciles a normal token rotation to %s without a window focus", async (role) => {
+    const initialProfile = createProfile("admin");
+    let profile = initialProfile;
+    function token(role: UserResponse["role"], exp: number): string {
+      return `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId: "workspace", role, exp }))}.signature`;
+    }
+    const initialToken = token("admin", 1);
+    const rotatedToken = token(role, 2);
+    const getCurrentUser = vi.fn(async (_token: string) => profile);
+    const listCurrentUserWorkspaces = vi.fn(async (_token: string) => ({
+      items: [{ isCurrent: true, role: profile.role, workspaceId: "workspace", workspaceName: "Workspace" }],
+    }));
+    const refreshSession = vi.fn(async (_token: string) => ({
+      accessToken: rotatedToken, refreshToken: "renewed-refresh", accessTokenExpiresIn: 900,
+    }));
+    setAuthRuntimeForTesting({
+      ...getAuthRuntime(), getCurrentUser, listCurrentUserWorkspaces, refreshSession,
+    });
+    const { authStore, router, wrapper } = await mountAppAt("/settings", async (store) => {
+      await store.establishSessionFromTokenPair({
+        accessToken: initialToken, refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+      });
+    }, true);
+    const replace = vi.spyOn(router, "replace");
+    try {
+      expect(wrapper.find('[data-testid="settings-view"]').exists()).toBe(true);
+      const dataVersion = authStore.authenticatedDataVersion;
+      getCurrentUser.mockClear();
+      listCurrentUserWorkspaces.mockClear();
+      profile = { ...initialProfile, role };
+
+      await authStore.refreshAccessToken();
+      await vi.waitFor(() => expect(authStore.workspaceMemberships[0]?.role).toBe(role));
+      await flushPromises();
+
+      expect(refreshSession).toHaveBeenCalledExactlyOnceWith("initial-refresh");
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledExactlyOnceWith(rotatedToken);
+      expect(authStore.profile?.role).toBe(role);
+      if (role === "pm") {
+        await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(routeNames.forbidden));
+        expect(wrapper.find('[data-testid="settings-view"]').exists()).toBe(false);
+        expect(getCurrentUser).toHaveBeenCalledExactlyOnceWith(rotatedToken);
+        expect(replace).toHaveBeenCalledOnce();
+        expect(authStore.authenticatedDataVersion).toBe(dataVersion + 1);
+      } else {
+        expect(router.currentRoute.value.name).toBe(routeNames.settings);
+        expect(wrapper.find('[data-testid="settings-view"]').exists()).toBe(true);
+        expect(getCurrentUser).not.toHaveBeenCalled();
+        expect(replace).not.toHaveBeenCalled();
+        expect(authStore.authenticatedDataVersion).toBe(dataVersion);
+      }
+      expect(toastMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("handles the rotated authorization result while a focus read for the previous token is pending", async () => {
+    const profile = createProfile("admin");
+    const renewedProfile = createProfile("pm");
+    const token = (role: UserResponse["role"]) =>
+      `header.${btoa(JSON.stringify({ sub: profile.id, workspaceId: "workspace", role }))}.signature`;
+    const initialToken = token("admin");
+    const rotatedToken = token("pm");
+    const getCurrentUser = vi.fn(async (_token: string) => profile);
+    const listCurrentUserWorkspaces = vi.fn(async (accessToken: string) => ({
+      items: [{ isCurrent: true, role: accessToken === initialToken ? "admin" as const : "pm" as const, workspaceId: "workspace", workspaceName: "Workspace" }],
+    }));
+    const refreshSession = vi.fn(async (_token: string) => ({
+      accessToken: rotatedToken, refreshToken: "renewed-refresh", accessTokenExpiresIn: 900,
+    }));
+    setAuthRuntimeForTesting({
+      ...getAuthRuntime(), getCurrentUser, listCurrentUserWorkspaces, refreshSession,
+    });
+    const { authStore, router, wrapper } = await mountAppAt("/settings", async (store) => {
+      await store.establishSessionFromTokenPair({
+        accessToken: initialToken, refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+      });
+    }, true);
+    const replace = vi.spyOn(router, "replace");
+    try {
+      let resolveOldProfile!: (profile: UserResponse) => void;
+      getCurrentUser.mockClear().mockImplementation((accessToken) =>
+        accessToken === initialToken
+          ? new Promise<UserResponse>((resolve) => { resolveOldProfile = resolve; })
+          : Promise.resolve(renewedProfile));
+      listCurrentUserWorkspaces.mockClear();
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(resolveOldProfile).toBeTypeOf("function"));
+
+      await authStore.refreshAccessToken();
+      await vi.waitFor(() => expect(router.currentRoute.value.name).toBe(routeNames.forbidden));
+      resolveOldProfile(profile);
+      await flushPromises();
+
+      expect(authStore.profile?.role).toBe("pm");
+      expect(authStore.workspaceMemberships[0]?.role).toBe("pm");
+      expect(getCurrentUser.mock.calls.map(([accessToken]) => accessToken)).toEqual([initialToken, rotatedToken]);
+      expect(listCurrentUserWorkspaces.mock.calls.map(([accessToken]) => accessToken)).toEqual([initialToken, rotatedToken]);
+      expect(refreshSession).toHaveBeenCalledOnce();
+      expect(replace).toHaveBeenCalledOnce();
+      expect(toastMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each(["success", "failure"] as const)(

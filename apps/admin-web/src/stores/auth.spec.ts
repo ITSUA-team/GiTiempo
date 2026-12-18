@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { QueryObserver } from "@tanstack/vue-query";
 import type {
   CurrentUserWorkspaceMembershipListResponse,
+  TokenPairResponse,
   UserResponse,
 } from "@gitiempo/shared";
 
@@ -129,6 +130,77 @@ describe("useAuthStore", () => {
     expect(authStore.bootstrapComplete).toBe(true);
     expect(authStore.displayName).toBe("Admin User");
   });
+
+  it.each(["focus-first", "bootstrap-first", "bootstrap-error", "focus-error"] as const)(
+    "does not commit obsolete bootstrap permissions when a newer authorization check starts (%s)",
+    async (order) => {
+      setRefreshToken("persisted-refresh");
+      const store = useAuthStore();
+      const runtime = createRuntimeMock();
+      const oldProfile = { ...(await runtime.getCurrentUser("fixture")), role: "pm" as const, canViewInvoices: true };
+      const deniedProfile = { ...oldProfile, canViewInvoices: false };
+      const memberships = { items: (await runtime.listCurrentUserWorkspaces("fixture")).items.map((item) => ({
+        ...item, role: "pm" as const,
+      })) };
+      let resolveBootstrap!: (profile: UserResponse) => void;
+      let rejectBootstrap!: (error: Error) => void;
+      let resolveFocus!: (profile: UserResponse) => void;
+      let rejectFocus!: (error: Error) => void;
+      const getCurrentUser = vi.fn<AuthRuntime["getCurrentUser"]>(async () => deniedProfile)
+        .mockImplementationOnce(() => new Promise((resolve, reject) => {
+          resolveBootstrap = resolve;
+          rejectBootstrap = reject;
+        }))
+        .mockImplementationOnce(() => new Promise((resolve, reject) => {
+          resolveFocus = resolve;
+          rejectFocus = reject;
+        }));
+      const listCurrentUserWorkspaces = vi.fn(async () => memberships);
+      setAuthRuntimeForTesting({ ...runtime, getCurrentUser, listCurrentUserWorkspaces });
+      const bootstrap = store.bootstrapSession();
+      await vi.waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(1));
+      const focus = store.refreshAuthorizationContext();
+      const coalescedFocus = store.refreshAuthorizationContext();
+      await vi.waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(2));
+
+      if (order === "bootstrap-first") {
+        resolveBootstrap(oldProfile);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(store.bootstrapComplete).toBe(false);
+        expect(store.profile).toBeNull();
+        resolveFocus(deniedProfile);
+        await focus;
+      } else {
+        if (order === "focus-error") rejectFocus(new ApiError("Unavailable", { status: 503 }));
+        else resolveFocus(deniedProfile);
+        await focus;
+        expect(store.profile).toEqual(order === "focus-error" ? null : deniedProfile);
+        if (order === "bootstrap-error") rejectBootstrap(new ApiError("Obsolete failure", { status: 503 }));
+        else resolveBootstrap(oldProfile);
+      }
+      await bootstrap;
+      expect(await coalescedFocus).toBe(await focus);
+      expect(store.bootstrapComplete).toBe(true);
+      expect(store.isBootstrapping).toBe(false);
+      expect(store.profile).toEqual(order === "focus-error" ? null : deniedProfile);
+      expect(store.isAuthenticated).toBe(true);
+      expect(getCurrentUser).toHaveBeenCalledTimes(2);
+      expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+      if (order === "focus-error") {
+        expect(store.workspaceMemberships).toEqual([]);
+        await expect(store.refreshAuthorizationContext()).resolves.toBe(true);
+        expect(getCurrentUser).toHaveBeenCalledTimes(3);
+        expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(2);
+        expect(store.profile).toEqual(deniedProfile);
+      } else {
+        await expect(store.loadWorkspaceMemberships()).resolves.toEqual(memberships.items);
+        await expect(store.refreshAuthorizationContext()).resolves.toBe(false);
+        expect(getCurrentUser).toHaveBeenCalledTimes(2);
+        expect(listCurrentUserWorkspaces).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it("refreshes the current authorization context and clears broader cached data", async () => {
     let role: UserResponse["role"] = "admin";
@@ -747,7 +819,7 @@ describe("useAuthStore", () => {
     expect(authStore.profile?.role).toBe("admin");
   });
 
-  it("clears protected data if the authorization retry also returns 401", async () => {
+  it("clears the session and protected data if the authorization retry also returns 401", async () => {
     setRefreshToken("persisted-refresh-token");
     const authStore = useAuthStore();
     authStore.accessToken = "expired-access-token";
@@ -766,9 +838,56 @@ describe("useAuthStore", () => {
     await expect(authStore.refreshAuthorizationContext()).resolves.toBe(true);
 
     expect(refreshSession).toHaveBeenCalledOnce();
+    expect(authStore.accessToken).toBeNull();
+    expect(authStore.isAuthenticated).toBe(false);
+    expect(getRefreshToken()).toBeNull();
     expect(authStore.profile).toBeNull();
     expect(authStore.workspaceMemberships).toEqual([]);
     expectAuthenticatedQueryCacheCleared();
+  });
+
+  it.each(["local login", "another tab"] as const)("does not clear the replacement credential when the renewed authorization retry fails after %s", async (replacement) => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    setAuthRuntimeForTesting(runtime);
+    await store.establishSessionFromTokenPair({
+      accessToken: "original-access", refreshToken: "original-refresh", accessTokenExpiresIn: 900,
+    });
+    let rejectRetry!: (error: Error) => void;
+    const refreshSession = vi.fn(runtime.refreshSession);
+    setAuthRuntimeForTesting({
+      ...runtime, refreshSession,
+      getCurrentUser: async (token) => {
+        if (token === "original-access") throw new ApiError("Expired", { status: 401 });
+        if (token === "restored-access-token") {
+          return new Promise<UserResponse>((_resolve, reject) => { rejectRetry = reject; });
+        }
+        return runtime.getCurrentUser(token);
+      },
+    });
+    const pending = store.refreshAuthorizationContext();
+    await vi.waitFor(() => expect(rejectRetry).toBeTypeOf("function"));
+    if (replacement === "local login") {
+      await store.establishSessionFromTokenPair({
+        accessToken: "replacement-access", refreshToken: "replacement-refresh", accessTokenExpiresIn: 900,
+      });
+      seedAuthenticatedQueryCache();
+    } else {
+      setRefreshToken("replacement-refresh");
+    }
+    rejectRetry(new ApiError("Retry rejected", { status: 401 }));
+    await expect(pending).resolves.toBe(replacement === "another tab");
+    expect(refreshSession).toHaveBeenCalledOnce();
+    expect(getRefreshToken()).toBe("replacement-refresh");
+    if (replacement === "local login") {
+      expect(store.accessToken).toBe("replacement-access");
+      expect(store.profile).not.toBeNull();
+      expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+    } else {
+      expect(store.isAuthenticated).toBe(false);
+      expect(store.profile).toBeNull();
+      expectAuthenticatedQueryCacheCleared();
+    }
   });
 
   it("ignores an older 401 instead of refreshing a newer session", async () => {
@@ -883,6 +1002,43 @@ describe("useAuthStore", () => {
 
     expect(authStore.profile?.role).toBe("admin");
     expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+  });
+
+  it.each(["success", "failure"] as const)("discards an older focus read ending in %s while the replacement login is still exchanging", async (outcome) => {
+    const store = useAuthStore();
+    const runtime = createRuntimeMock();
+    const profile = await runtime.getCurrentUser("old-access");
+    let finishProfile!: (profile: UserResponse) => void;
+    let rejectProfile!: (error: Error) => void;
+    let finishExchange!: (pair: TokenPairResponse) => void;
+    const getCurrentUser = vi.fn(runtime.getCurrentUser);
+    setAuthRuntimeForTesting({ ...runtime, getCurrentUser,
+      exchangeGithubSession: () => new Promise(resolve => { finishExchange = resolve; }),
+    });
+    await store.establishSessionFromTokenPair({
+      accessToken: "old-access", refreshToken: "old-refresh", accessTokenExpiresIn: 900,
+    });
+    getCurrentUser.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finishProfile = resolve;
+      rejectProfile = reject;
+    }));
+    const focus = store.refreshAuthorizationContext();
+    const login = store.loginWithGithubSession("new-handoff");
+    seedAuthenticatedQueryCache();
+    if (outcome === "success") finishProfile({ ...profile, role: "pm" });
+    else rejectProfile(new ApiError("Unavailable", { status: 503 }));
+    await expect(focus).resolves.toBe(false);
+    expect(store.isSubmitting).toBe(true);
+    expect(store.profile).toEqual(profile);
+    expect(getRefreshToken()).toBe("old-refresh");
+    expect(queryClient.getQueryData(authenticatedQueryCacheProbeKey)).toBe("stale-data");
+
+    finishExchange({ accessToken: "new-access", refreshToken: "new-refresh", accessTokenExpiresIn: 900 });
+    await login;
+    expect(store.profile).toEqual(profile);
+    expect(store.accessToken).toBe("new-access");
+    expect(getRefreshToken()).toBe("new-refresh");
+    expectAuthenticatedQueryCacheCleared();
   });
 
   it("discards late authorization and shell membership reads after logout", async () => {

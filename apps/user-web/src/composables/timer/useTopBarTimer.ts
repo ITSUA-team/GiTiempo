@@ -41,6 +41,7 @@ export function useTopBarTimer(options: UseTopBarTimerOptions = {}) {
   const summary = useTopBarTimerSummary({
     client,
     enabled: isAuthenticated,
+    isPickerOpen: picker.isDialogOpen,
     scope,
     toast,
   });
@@ -78,6 +79,7 @@ export function useTopBarTimer(options: UseTopBarTimerOptions = {}) {
   const viewModel = useTopBarTimerViewModel({
     clearIntervalFn,
     isSelectionUpdatePending: selectionUpdate.isUpdatingSelection,
+    isLoadingTasks: taskOptions.isLoadingTasks,
     isTimerRunning,
     now,
     picker,

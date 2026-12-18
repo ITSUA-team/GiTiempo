@@ -3,7 +3,6 @@ import type {
   GitHubProjectIssueItem,
   SyncedGitHubIssue,
 } from "@gitiempo/shared";
-import { getErrorMessage } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 
 import type { TimeEntriesClient } from "@/services/time-entries-client";
@@ -74,7 +73,7 @@ export async function loadOrganizationGitHubProjects(input: {
       return { ...EMPTY_PROJECTS, availability: "no-connection" };
     }
 
-    return { ...EMPTY_PROJECTS, errorMessage: getErrorMessage(error) };
+    throw error;
   }
 
   const organizations = owners.items.filter(
@@ -133,7 +132,7 @@ export async function loadOrganizationGitHubProjects(input: {
     }
   } catch (error) {
     assertGitHubReadCurrent(input);
-    return { ...EMPTY_PROJECTS, errorMessage: getErrorMessage(error) };
+    throw error;
   }
 
   return {
@@ -193,12 +192,7 @@ export async function loadGitHubProjectIssues(input: {
     } while (pageToken !== undefined);
   } catch (error) {
     assertGitHubReadCurrent(input);
-    return {
-      draftCount: 0,
-      errorMessage: getErrorMessage(error),
-      isTruncated: false,
-      issues: [],
-    };
+    throw error;
   }
 
   return {

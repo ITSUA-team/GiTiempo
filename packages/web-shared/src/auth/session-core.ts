@@ -21,8 +21,18 @@ import { SessionContextChangedError } from "./session-context-changed-error";
 const SESSION_EXPIRED_MESSAGE =
   "Your session has expired. Please sign in again.";
 
+function hasAccessScopeChanged(previousToken: string | null, nextToken: string): boolean {
+  if (!previousToken) return false;
+  const previous = readAccessTokenServerStateScope(previousToken);
+  const next = readAccessTokenServerStateScope(nextToken);
+  return previous.role !== next.role || previous.userId !== next.userId ||
+    previous.workspaceId !== next.workspaceId;
+}
+
 interface AuthSessionCoreOptions {
   getAuthRuntime(): AuthRuntime;
+  onLoginStarted?: () => void;
+  onRefreshScopeChanged?: () => void;
   onClearSession?: () => void;
   onSessionContextChanged?: () => void;
 }
@@ -39,6 +49,8 @@ export type WorkspaceSwitchSessionResult =
 
 export function createAuthSessionCore({
   getAuthRuntime,
+  onLoginStarted,
+  onRefreshScopeChanged,
   onClearSession,
   onSessionContextChanged,
 }: AuthSessionCoreOptions) {
@@ -49,6 +61,7 @@ export function createAuthSessionCore({
   const isSubmitting = ref(false);
 
   let bootstrapPromise: Promise<void> | null = null;
+  let bootstrapProfileReplacement: Promise<unknown> | null = null;
   let refreshAccessPromise: Promise<string> | null = null;
   let pendingWorkspaceSwitch: symbol | null = null;
   let activeLogin: symbol | null = null;
@@ -63,6 +76,7 @@ export function createAuthSessionCore({
   } = {}): void {
     sessionGeneration += 1;
     refreshAccessPromise = null;
+    bootstrapProfileReplacement = null;
     if (!preserveWorkspaceSwitch) pendingWorkspaceSwitch = null;
     if (!preserveLogin && activeLogin) {
       activeLogin = null;
@@ -140,7 +154,11 @@ export function createAuthSessionCore({
     completeBootstrap();
   }
 
-  async function loadCurrentUser(nextAccessToken: string): Promise<void> {
+  function supersedeBootstrapProfileWith(replacement: Promise<unknown>): void {
+    if (isBootstrapping.value) bootstrapProfileReplacement = replacement;
+  }
+
+  async function loadCurrentUser(nextAccessToken: string, fromBootstrap = false): Promise<void> {
     const generation = sessionGeneration;
     let nextProfile: UserResponse | null;
     try {
@@ -151,6 +169,7 @@ export function createAuthSessionCore({
       nextProfile = null;
     }
     assertProfileContext(generation);
+    if (fromBootstrap && bootstrapProfileReplacement) return;
     profile.value = nextProfile;
   }
 
@@ -172,7 +191,14 @@ export function createAuthSessionCore({
     }
     assertRefreshContext(generation, refreshToken);
     applyTokenPair(tokenPair);
-    await loadCurrentUser(tokenPair.accessToken);
+    await loadCurrentUser(tokenPair.accessToken, true);
+    // A newer authorization check owns the profile even if the initial GET
+    // finishes first. Do not release the initial route guard before it settles.
+    while (bootstrapProfileReplacement) {
+      const replacement = bootstrapProfileReplacement;
+      await replacement;
+      if (bootstrapProfileReplacement === replacement) break;
+    }
   }
 
   async function runBootstrapSession(): Promise<void> {
@@ -186,10 +212,12 @@ export function createAuthSessionCore({
       completeBootstrap();
       isBootstrapping.value = false;
       bootstrapPromise = null;
+      bootstrapProfileReplacement = null;
     }
   }
 
   function bootstrapSession(): Promise<void> {
+    if (bootstrapProfileReplacement && bootstrapPromise) return bootstrapPromise;
     if (bootstrapComplete.value) {
       return Promise.resolve();
     }
@@ -207,6 +235,7 @@ export function createAuthSessionCore({
     const refreshToken = getRefreshToken();
 
     if (!refreshToken) {
+      if (activeLogin) throw new SessionContextChangedError();
       clearSessionAndCompleteBootstrap();
       throw new Error(SESSION_EXPIRED_MESSAGE);
     }
@@ -217,10 +246,14 @@ export function createAuthSessionCore({
       tokenPair = await getAuthRuntime().refreshSession(refreshToken);
     } catch (error) {
       assertRefreshContext(generation, refreshToken);
+      if (activeLogin) throw new SessionContextChangedError();
       clearSessionAndCompleteBootstrap();
       throw error;
     }
     assertRefreshContext(generation, refreshToken);
+    if (hasAccessScopeChanged(accessToken.value, tokenPair.accessToken)) {
+      onRefreshScopeChanged?.();
+    }
     applyTokenPair(tokenPair);
     completeBootstrap();
     return tokenPair.accessToken;
@@ -239,6 +272,15 @@ export function createAuthSessionCore({
       refreshAccessPromise = pendingRefresh;
     }
     return refreshAccessPromise;
+  }
+
+  async function refreshAccessTokenForRequest(): Promise<string> {
+    const previousToken = accessToken.value;
+    const token = await refreshAccessToken();
+    // A new permission scope owns its own requests. Do not replay an old
+    // scope's failed read or mutation using its replacement credential.
+    if (hasAccessScopeChanged(previousToken, token)) throw new SessionContextChangedError();
+    return token;
   }
 
   function exchangeFirebaseIdToken(
@@ -343,6 +385,7 @@ export function createAuthSessionCore({
     const operation = Symbol();
     activeLogin = operation;
     isSubmitting.value = true;
+    onLoginStarted?.();
 
     function ownsStoredCredential(): boolean {
       return appliedRefreshToken !== null && !storedSessionChanged();
@@ -530,6 +573,7 @@ export function createAuthSessionCore({
     logout,
     profile,
     refreshAccessToken,
+    refreshAccessTokenForRequest,
     requestPasswordReset,
     switchWorkspace,
     verifyPasswordResetCode,
@@ -538,6 +582,7 @@ export function createAuthSessionCore({
   return {
     ...baseSession,
     baseSession,
+    supersedeBootstrapProfileWith,
     invalidateLocalSession,
     assertStoredSessionOwnership,
     clearSession,

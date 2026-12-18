@@ -835,6 +835,33 @@ describe("createAuthSessionCore", () => {
   );
 
   it.each(["success", "failure"] as const)(
+    "supersedes a rejected refresh during a login exchange that finishes with %s",
+    async (outcome) => {
+      const pending = deferred<TokenPairResponse>();
+      const refresh = deferred<TokenPairResponse>();
+      const session = createAuthSessionCore({ getAuthRuntime: () => createRuntimeMock({
+        exchangeGithubSession: () => pending.promise,
+        refreshSession: () => refresh.promise,
+      }) });
+      await session.establishSessionFromTokenPair(oldPair);
+      const login = session.loginWithGithubSession("handoff");
+      const completed = outcome === "success" ? login : expect(login).rejects.toThrow("exchange failed");
+      const rejected = expect(session.refreshAccessToken()).rejects.toBeInstanceOf(SessionContextChangedError);
+      refresh.reject(new Error("old refresh rejected"));
+      await rejected;
+      expect(session.isSubmitting.value).toBe(true);
+      expect(session.accessToken.value).toBe(oldPair.accessToken);
+      expect(getRefreshToken()).toBe(oldPair.refreshToken);
+      if (outcome === "success") pending.resolve(newPair);
+      else pending.reject(new Error("exchange failed"));
+      await completed;
+      expect(session.accessToken.value).toBe(outcome === "success" ? newPair.accessToken : null);
+      expect(getRefreshToken()).toBe(outcome === "success" ? newPair.refreshToken : null);
+      expect(session.isSubmitting.value).toBe(false);
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
     "rejects login when a different tab replaces the credential during its profile read (%s)",
     async (outcome) => {
       const pendingProfile = deferred<UserResponse>();

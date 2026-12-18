@@ -3,7 +3,7 @@ import { WorkspaceRoles } from "@gitiempo/shared";
 import { hasAllowedRole } from "@gitiempo/web-shared/router";
 import ConfirmDialog from "primevue/confirmdialog";
 import Toast from "primevue/toast";
-import { onBeforeUnmount, onMounted } from "vue";
+import { onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { routeNames } from "@/constants/routes";
@@ -17,9 +17,10 @@ const { errorToast } = useToasts();
 
 let pendingFocus: { version: number } | null = null;
 
-async function refreshAuthorizationOnFocus(): Promise<void> {
+async function refreshAuthorization(reconcileRotatedRole = false): Promise<void> {
   const version = authStore.authorizationContextVersion;
-  if (pendingFocus && (pendingFocus.version === version || !authStore.isAuthenticated)) return;
+  if (pendingFocus && (!authStore.isAuthenticated ||
+      (!reconcileRotatedRole && pendingFocus.version === version))) return;
 
   const operation = { version };
   pendingFocus = operation;
@@ -32,6 +33,10 @@ async function refreshAuthorizationOnFocus(): Promise<void> {
   } finally {
     if (pendingFocus === operation) pendingFocus = null;
   }
+}
+
+function refreshAuthorizationOnFocus(): void {
+  void refreshAuthorization();
 }
 
 async function handleAuthorizationOutcome(authorizationChanged: boolean): Promise<void> {
@@ -66,6 +71,16 @@ async function handleAuthorizationOutcome(authorizationChanged: boolean): Promis
     return;
   }
 }
+
+watch(
+  [() => authStore.accessToken, () => authStore.authorizationContextVersion],
+  ([token, version], [previousToken, previousVersion]) => {
+    if (token && previousToken && token !== previousToken && version === previousVersion &&
+        authStore.hasTokenRoleMismatch && !authStore.switchingWorkspaceId && !authStore.isSubmitting) {
+      void refreshAuthorization(true);
+    }
+  },
+);
 
 onMounted(() => {
   window.addEventListener("focus", refreshAuthorizationOnFocus);

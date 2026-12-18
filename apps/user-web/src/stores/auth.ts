@@ -18,6 +18,10 @@ export const useAuthStore = defineStore("auth", () => {
   let resetWorkspaceContext = (): void => undefined;
   const session = createAuthSessionCore({
     getAuthRuntime,
+    onRefreshScopeChanged: () => {
+      clearWorkspaceMemberships();
+      clearAuthenticatedQueryCache();
+    },
     onClearSession: () => {
       resetWorkspaceContext();
       clearAuthenticatedQueryCache();

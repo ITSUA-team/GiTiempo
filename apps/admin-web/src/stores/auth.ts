@@ -56,6 +56,7 @@ export const useAuthStore = defineStore("auth", () => {
     authenticatedDataVersion.value += 1;
   }
   let lastAuthorizationCheck: { token: string; completedAt: number } | null = null;
+  let bootstrapAuthorizationToken: string | null = null;
   let focusCheck: { token: string; renewing: boolean; promise: Promise<boolean> } | null = null;
   let membershipReadVersion = 0;
   let membershipRead: {
@@ -66,6 +67,7 @@ export const useAuthStore = defineStore("auth", () => {
   function resetAuthorizationCheck(): void {
     authorizationContextVersion.value += 1;
     lastAuthorizationCheck = null;
+    bootstrapAuthorizationToken = null;
     focusCheck = null;
     membershipReadVersion += 1;
     membershipRead = null;
@@ -73,6 +75,11 @@ export const useAuthStore = defineStore("auth", () => {
   let roleRenewal: symbol | null = null;
   const session = createAuthSessionCore({
     getAuthRuntime,
+    onRefreshScopeChanged: () => queryClient.clear(),
+    onLoginStarted: () => {
+      roleRenewal = null;
+      resetAuthorizationCheck();
+    },
     onClearSession: () => {
       roleRenewal = null;
       authenticatedSessionVersion.value += 1;
@@ -101,6 +108,11 @@ export const useAuthStore = defineStore("auth", () => {
     displayNameFallback: "Admin User",
   });
   const workspaceName = computed(() => workspaceSession.currentWorkspaceName.value);
+  const hasTokenRoleMismatch = computed(() => {
+    const profile = session.profile.value;
+    const scope = readAccessTokenServerStateScope(session.accessToken.value);
+    return !!profile && scope.userId === profile.id && !!scope.role && scope.role !== profile.role;
+  });
 
   function readMemberships(token: string): Promise<CurrentUserWorkspaceMembershipListResponse> {
     if (membershipRead?.token === token) return membershipRead.promise;
@@ -132,6 +144,17 @@ export const useAuthStore = defineStore("auth", () => {
     if (!token) {
       clearWorkspaceMemberships();
       return [];
+    }
+    if (bootstrapAuthorizationToken === token && lastAuthorizationCheck?.token === token &&
+      session.profile.value && currentMembershipForProfile(session.profile.value, workspaceSession.workspaceMemberships.value) &&
+      Date.now() - lastAuthorizationCheck.completedAt < AUTHORIZATION_FRESHNESS_MS) {
+      session.assertStoredSessionOwnership();
+      bootstrapAuthorizationToken = null;
+      return workspaceSession.workspaceMemberships.value;
+    }
+    if (hasTokenRoleMismatch.value) {
+      await refreshAuthorizationContext();
+      return workspaceSession.workspaceMemberships.value;
     }
     const version = membershipReadVersion;
     let result: { response: CurrentUserWorkspaceMembershipListResponse } | { error: unknown };
@@ -174,23 +197,34 @@ export const useAuthStore = defineStore("auth", () => {
     return response.items;
   }
 
-  async function switchWorkspace(workspaceId: string) {
-    if (workspaceSession.switchingWorkspaceId.value) {
+  async function switchWorkspace(workspaceId: string, onProfileReloaded?: () => Promise<void>) {
+    if (workspaceSession.switchingWorkspaceId.value || session.isSubmitting.value) {
       throw new SessionContextChangedError();
     }
     roleRenewal = null;
     resetAuthorizationCheck();
     const version = authorizationContextVersion.value;
-    const result = await workspaceSession.switchWorkspace(workspaceId);
+    function assertSwitchContext(): void {
+      // The session core advances the context once when it accepts the switch.
+      if (authorizationContextVersion.value !== version + 1) {
+        throw new SessionContextChangedError();
+      }
+      session.assertStoredSessionOwnership();
+    }
+    const result = await workspaceSession.switchWorkspace(workspaceId, onProfileReloaded && (async () => {
+      assertSwitchContext();
+      const profile = session.profile.value;
+      const scope = readAccessTokenServerStateScope(session.accessToken.value);
+      if (profile &&
+        (!scope.userId || scope.userId === profile.id) &&
+        (!scope.role || scope.role === profile.role) &&
+        (!scope.workspaceId || scope.workspaceId === workspaceId)) {
+        await onProfileReloaded();
+      }
+      assertSwitchContext();
+    }));
+    assertSwitchContext();
     const token = session.accessToken.value;
-    // The session core advances the context once when it accepts the switch.
-    if (authorizationContextVersion.value !== version + 1) {
-      throw new SessionContextChangedError();
-    }
-    if (session.storedSessionChanged()) {
-      session.invalidateLocalSession();
-      throw new SessionContextChangedError(true);
-    }
     if (result.profileReloaded && result.membershipsReloaded && token) {
       const profile = session.profile.value;
       const membership = profile && currentMembershipForProfile(profile, workspaceSession.workspaceMemberships.value);
@@ -246,6 +280,7 @@ export const useAuthStore = defineStore("auth", () => {
     expectedRole: WorkspaceRole,
     fromFocus = false,
   ): Promise<"admin" | "restricted" | "unavailable" | "superseded"> {
+    if (session.isSubmitting.value) return "superseded";
     const scope = readAccessTokenServerStateScope(session.accessToken.value);
     if (
       scope.userId !== expected.userId ||
@@ -340,6 +375,7 @@ export const useAuthStore = defineStore("auth", () => {
     if (
       lastCheck &&
       sameTokenScope(lastCheck.token, token) &&
+      !hasTokenRoleMismatch.value &&
       session.profile.value &&
       currentMembershipForProfile(session.profile.value, workspaceSession.workspaceMemberships.value) &&
       Date.now() - lastCheck.completedAt < AUTHORIZATION_FRESHNESS_MS
@@ -348,12 +384,20 @@ export const useAuthStore = defineStore("auth", () => {
     }
 
     const version = authorizationContextVersion.value;
+    const isBootstrapCheck = session.isBootstrapping.value;
     const operation = { token, renewing: false, promise: Promise.resolve(false) };
     // The operation is registered before any retry can rotate the token.
     focusCheck = operation;
-    operation.promise = runAuthorizationCheck(operation, version).finally(() => {
+    operation.promise = runAuthorizationCheck(operation, version).then((changed) => {
+      if (isBootstrapCheck && focusCheck === operation && lastAuthorizationCheck &&
+        lastAuthorizationCheck.token === session.accessToken.value) {
+        bootstrapAuthorizationToken = lastAuthorizationCheck.token;
+      }
+      return changed;
+    }).finally(() => {
       if (focusCheck === operation) focusCheck = null;
     });
+    session.supersedeBootstrapProfileWith(operation.promise);
     return operation.promise;
   }
 
@@ -442,6 +486,11 @@ export const useAuthStore = defineStore("auth", () => {
         session.invalidateLocalSession();
         return true;
       }
+      if (isApiErrorStatus(error, [401])) {
+        // The only remaining 401 is from the retry with the renewed token.
+        session.clearSession();
+        return true;
+      }
       clearUnsafeAuthorizationContext();
       return true;
     }
@@ -453,6 +502,7 @@ export const useAuthStore = defineStore("auth", () => {
     authorizationContextVersion,
     authenticatedSessionVersion,
     authenticatedDataVersion,
+    hasTokenRoleMismatch,
     hasAlternativeWorkspaces: workspaceSession.hasAlternativeWorkspaces,
     loadWorkspaceMemberships,
     reconcileOwnRoleChange,

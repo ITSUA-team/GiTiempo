@@ -111,7 +111,17 @@ async function handleSignOut(): Promise<void> {
 
 async function handleSwitchWorkspace(workspaceId: string): Promise<void> {
   try {
-    const switchResult = await authStore.switchWorkspace(workspaceId);
+    const switchResult = await authStore.switchWorkspace(workspaceId, async () => {
+      if (route.meta.requiresInvoiceViewPermission &&
+        authStore.profile?.role === WorkspaceRoles.PM &&
+        !authStore.profile.canViewInvoices) {
+        try {
+          await router.push({ name: routeNames.dashboard });
+        } catch {
+          // Let the workspace switch reconcile memberships before retrying navigation.
+        }
+      }
+    });
 
     if (switchResult.profileReloaded === false) {
       window.location.reload();

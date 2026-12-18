@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
+import { watch } from "vue";
 import type {
   CurrentUserWorkspaceMembershipListResponse,
   UserResponse,
@@ -16,6 +17,8 @@ import {
   type AuthRuntime,
 } from "@/services/auth-runtime";
 import { queryClient } from "@/query-client";
+import { getUserServerStateScope } from "@/lib/server-state-scope";
+import { userProjectsKeys } from "@/lib/query-keys";
 import { useAuthStore } from "@/stores/auth";
 
 const authenticatedQueryCacheProbeKey = ["auth-cache-probe"];
@@ -194,6 +197,70 @@ describe("useAuthStore", () => {
     expect(authStore.bootstrapComplete).toBe(true);
     expectAuthenticatedQueryCacheCleared();
   });
+
+  it.each(["same-scope", "role", "workspace", "user"] as const)(
+    "does not replay old scoped API requests or reuse cached projects after a changed refresh scope (%s)",
+    async (change) => {
+      const token = (role: string, workspaceId: string, sub: string, exp: number) =>
+        `header.${btoa(JSON.stringify({ role, workspaceId, sub, exp }))}.signature`;
+      const oldToken = token("admin", "workspace", "user", 1);
+      const newToken = token(change === "role" ? "member" : "admin",
+        change === "workspace" ? "different-workspace" : "workspace",
+        change === "user" ? "different-user" : "user", 2);
+      const refreshSession = vi.fn(async () => ({
+        accessToken: newToken, refreshToken: "new-refresh", accessTokenExpiresIn: 900,
+      }));
+      const runtime = createRuntimeMock({ refreshSession });
+      setAuthRuntimeForTesting(runtime);
+      const store = useAuthStore();
+      await store.establishSessionFromTokenPair({
+        accessToken: oldToken, refreshToken: "old-refresh", accessTokenExpiresIn: 900,
+      });
+      await store.loadWorkspaceMemberships();
+      const previousKey = userProjectsKeys.visibleProjects(getUserServerStateScope(oldToken));
+      const nextKey = userProjectsKeys.visibleProjects(getUserServerStateScope(newToken));
+      queryClient.setQueryData(previousKey, ["private-project"]);
+      let completeOldRead!: (data: string[]) => void;
+      const oldRead = queryClient.fetchQuery({
+        queryKey: previousKey,
+        queryFn: () => new Promise<string[]>((resolve) => { completeOldRead = resolve; }),
+        staleTime: 0,
+      }).catch(() => undefined);
+      let cacheAtRotation: unknown;
+      const stopWatching = watch(() => store.accessToken, () => {
+        cacheAtRotation = queryClient.getQueryData(previousKey);
+      }, { flush: "sync" });
+
+      try {
+        const refresh = store.refreshAccessTokenForRequest();
+        if (change === "same-scope") {
+          await expect(refresh).resolves.toBe(newToken);
+          expect(cacheAtRotation).toEqual(["private-project"]);
+          expect(nextKey).toEqual(previousKey);
+          expect(store.workspaceMemberships).not.toEqual([]);
+          completeOldRead(["still-authorized"]);
+          await oldRead;
+          expect(queryClient.getQueryData(nextKey)).toEqual(["still-authorized"]);
+        } else {
+          await expect(refresh).rejects.toMatchObject({ name: "SessionContextChangedError" });
+          expect(cacheAtRotation).toBeUndefined();
+          expect(nextKey).not.toEqual(previousKey);
+          expect(store.workspaceMemberships).toEqual([]);
+          await queryClient.fetchQuery({ queryKey: nextKey, queryFn: async () => ["visible-project"] });
+          completeOldRead(["private-project"]);
+          await oldRead;
+          expect(queryClient.getQueryData(previousKey)).toBeUndefined();
+          expect(queryClient.getQueryData(nextKey)).toEqual(["visible-project"]);
+        }
+        expect(store.accessToken).toBe(newToken);
+        expect(store.isAuthenticated).toBe(true);
+        expect(getRefreshToken()).toBe("new-refresh");
+        expect(refreshSession).toHaveBeenCalledExactlyOnceWith("old-refresh");
+      } finally {
+        stopWatching();
+      }
+    },
+  );
 
   it("logs in with email/password and persists rotated token pair", async () => {
     setAuthRuntimeForTesting(createRuntimeMock());

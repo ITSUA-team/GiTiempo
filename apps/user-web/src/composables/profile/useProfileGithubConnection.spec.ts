@@ -638,6 +638,46 @@ describe("useProfileGithubConnection", () => {
     expect(client.getConnectionStatus).toHaveBeenCalledTimes(4);
   });
 
+  it("replaces a stale remount read when Refresh status is pressed and shares the explicit read", async () => {
+    vi.useFakeTimers();
+    const client = createClientMock();
+    const queryClient = createTestQueryClient();
+    const first = mountProfileGithub({ client, queryClient });
+    await flushPromises();
+    const disconnected = first.profileGithub.connection.value!;
+    expect(disconnected.status).toBe("disconnected");
+    first.wrapper.unmount();
+    await vi.advanceTimersByTimeAsync(30_001);
+
+    let resolveOld!: (status: GitHubConnectionStatusResponse) => void;
+    let resolveFresh!: (status: GitHubConnectionStatusResponse) => void;
+    client.getConnectionStatus
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveFresh = resolve; }));
+    const reopened = mountProfileGithub({ client, queryClient });
+    await flushPromises();
+    expect(client.getConnectionStatus).toHaveBeenCalledTimes(2);
+    expect(reopened.profileGithub.state.value).toBe("disconnected");
+
+    const timerKey = timerGithubKeys.boards(scope);
+    queryClient.setQueryData(timerKey, ["old-board"]);
+    const refresh = reopened.profileGithub.refreshConnectionStatus();
+    const overlapping = reopened.profileGithub.refreshConnectionStatus();
+    await flushPromises();
+    expect(client.getConnectionStatus).toHaveBeenCalledTimes(3);
+
+    resolveFresh(createConnectedStatus());
+    await Promise.all([refresh, overlapping]);
+    expect(reopened.profileGithub.state.value).toBe("connected");
+    expect(queryClient.getQueryState(timerKey)?.isInvalidated).toBe(true);
+
+    resolveOld(disconnected);
+    await flushPromises();
+    expect(reopened.profileGithub.state.value).toBe("connected");
+    expect(reopened.toast.add).not.toHaveBeenCalled();
+    expect(client.getConnectionStatus).toHaveBeenCalledTimes(3);
+  });
+
   it("does not reuse fresh status from another authenticated scope", async () => {
     const queryClient = createTestQueryClient();
     const client = createClientMock();

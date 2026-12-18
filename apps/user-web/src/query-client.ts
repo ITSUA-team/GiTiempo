@@ -1,5 +1,6 @@
 import { QueryCache, QueryClient, type VueQueryPluginOptions } from "@tanstack/vue-query";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
+import { trackAuthoritativeReads } from "@/lib/authoritative-query-read";
 import { trackProjectVisibility } from "@/lib/project-visibility-cache";
 import { trackTaskLookupAccess } from "@/lib/task-lookup-access";
 import { readProjectTasksQueryKey, readVisibleProjectsQueryKey, timerGithubKeys, timerKeys, userProjectsKeys } from "@/lib/query-keys";
@@ -52,6 +53,7 @@ export function createAppQueryClient(): QueryClient {
       },
     },
   });
+  trackAuthoritativeReads(client);
   trackProjectVisibility(client);
   trackTaskLookupAccess(client);
   return client;

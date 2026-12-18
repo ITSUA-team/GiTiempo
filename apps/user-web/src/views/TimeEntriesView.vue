@@ -76,7 +76,6 @@ watch(
     }
 
     filters.applyFiltersFromNavigation(query);
-    void data.loadEntries();
   },
 );
 
@@ -258,6 +257,12 @@ const selectedProjectTasksQuery = useQuery(
     };
   }),
 );
+watch(taskOptions.authoritativeProjectsRevision, () => {
+  const project = selectedTaskProject.value;
+  if (!isAuthenticated.value || !selectedTaskOption.value || project?.accessScope !== "own-time") return;
+  // The open entry dialog and selected filter use one authoritative lookup.
+  void taskOptions.refreshOwnTimeProjectTasks(project.id).catch(() => undefined);
+});
 const confirmedSelectedTask = computed(() =>
   selectedProjectTasksQuery.data.value?.find(
     (task) =>
@@ -298,7 +303,7 @@ const filteredEntryTaskOptions = computed<TaskLookupOption[]>(() => {
 
   for (const entry of entries.value) {
     const project = visibleById.get(entry.projectId);
-    if (project && maySuggestHistoricalTask(taskLookupAccess.data.value, project, entry.task.id, entry.createdAt) && !optionsByTaskId.has(entry.task.id)) {
+    if (project && !taskOptions.isOwnTimeAccessPending(project.id) && maySuggestHistoricalTask(taskLookupAccess.data.value, project, entry.task.id, entry.createdAt) && !optionsByTaskId.has(entry.task.id)) {
       optionsByTaskId.set(entry.task.id, toEntryTaskOption(entry));
     }
   }
@@ -314,16 +319,9 @@ function handleProjectFilterComplete(query: string): void {
   );
 }
 
-async function applyFilters(): Promise<void> {
-  filters.resetPagination();
-  await data.loadEntries();
-}
-
-async function setDateRange(
-  range: TimeEntryDateRange,
-): Promise<void> {
+function setDateRange(range: TimeEntryDateRange): void {
   filters.setDateRange(range);
-  await applyFilters();
+  filters.resetPagination();
 }
 
 function setSelectedProjectFilterValue(
@@ -336,6 +334,7 @@ function setSelectedTaskFilter(value: TaskLookupValue): void {
   const project = isTaskLookupOption(value)
     ? visibleProjects.value.find(({ id }) => id === value.projectId)
     : undefined;
+  if (project && taskOptions.isOwnTimeAccessPending(project.id)) return;
   pendingSelectedTask.value = project && isTaskLookupOption(value)
     ? { accessScope: project.accessScope, scopeKey: getScopeKey(scope.value), task: value }
     : undefined;
@@ -371,6 +370,7 @@ watch(
     selectedProjectTasksQuery.error,
     selectedProjectTasksQuery.isSuccess,
     selectedProjectTasksQuery.isFetching,
+    () => selectedTaskProjectId.value && taskOptions.isOwnTimeAccessPending(selectedTaskProjectId.value),
     confirmedSelectedTask,
   ],
   () => {
@@ -394,6 +394,7 @@ watch(
     if (!selectedTaskOption.value) {
       return;
     }
+    if (selectedTaskProjectId.value && taskOptions.isOwnTimeAccessPending(selectedTaskProjectId.value)) return;
 
     const taskProjectUnavailable = selectedTaskProjectId.value && !selectedTaskProject.value;
     const taskLookupRejected =
@@ -413,9 +414,8 @@ watch(
   { immediate: true },
 );
 
-async function setPage(page: number): Promise<void> {
+function setPage(page: number): void {
   filters.setPage(page);
-  await data.loadEntries();
 }
 
 async function openActiveTimerDialog(entryId: string): Promise<void> {

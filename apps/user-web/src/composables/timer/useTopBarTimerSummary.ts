@@ -14,6 +14,7 @@ import {
   shallowRef,
   watch,
   type ComputedRef,
+  type Ref,
 } from "vue";
 
 import { createEligibleLastEntryRefreshWave, useCurrentTimerQuery } from "@/composables/query";
@@ -29,6 +30,7 @@ import type { TimeEntriesClient } from "@/services/time-entries-client";
 interface UseTopBarTimerSummaryOptions {
   client: TimeEntriesClient;
   enabled: ComputedRef<boolean>;
+  isPickerOpen?: Readonly<Ref<boolean>>;
   scope: ComputedRef<UserServerStateScope>;
   toast: ToastLike;
 }
@@ -36,6 +38,7 @@ interface UseTopBarTimerSummaryOptions {
 export function useTopBarTimerSummary({
   client,
   enabled,
+  isPickerOpen,
   scope,
   toast,
 }: UseTopBarTimerSummaryOptions) {
@@ -159,16 +162,32 @@ export function useTopBarTimerSummary({
 
     // Snapshot before QueryClient's focus listener resumes paused mutations
     // and starts its refetches, independent of query cache insertion order.
+    const projectsKey = userProjectsKeys.visibleProjects(requestScope);
+    const projectsQuery = queryClient.getQueryCache().find({ queryKey: projectsKey, exact: true });
+    const hasProjectsObserver = projectsQuery?.isActive() === true;
+    const refreshPickerProjects = isPickerOpen?.value && !isCrossWorkspaceTimer.value;
+
     for (const queryKey of [
       timerKeys.currentRaw(requestScope),
       timerKeys.eligibleLastEntry(requestScope, { limit: 1 }),
-      userProjectsKeys.visibleProjects(requestScope),
+      ...(refreshPickerProjects || hasProjectsObserver || isCurrentTimerIdle.value ? [projectsKey] : []),
     ]) {
       if (queryClient.getQueryState(queryKey)?.fetchStatus !== "idle") {
         void queryClient.cancelQueries({ queryKey, exact: true });
       }
     }
     queryClient.setQueryData(timerKeys.eligibleLastEntryWave(requestScope), wave);
+
+    // Profile and similar routes have no visible-project observer. Give an
+    // open picker the same focus check, using the shared eligibility wave.
+    // On routes with an active observer, its always-focus read owns this key.
+    if (refreshPickerProjects && !hasProjectsObserver) {
+      void queryClient.fetchQuery({
+        queryKey: projectsKey,
+        queryFn: () => client.listVisibleProjects(),
+        staleTime: 0,
+      }).catch(() => undefined);
+    }
   });
   onScopeDispose(unsubscribeFocus);
   const isLoadingSummary = computed(
@@ -294,8 +313,7 @@ export function useTopBarTimerSummary({
       if (
         !isEnabled ||
         !wasEnabled ||
-        previousScope.userId !== nextScope.userId ||
-        previousScope.workspaceId !== nextScope.workspaceId
+        getScopeKey(previousScope) !== getScopeKey(nextScope)
       ) {
         clearSummaryState();
         queryClient.removeQueries({

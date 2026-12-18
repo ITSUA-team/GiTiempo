@@ -7,6 +7,7 @@ import type {
 import type { QueryClient } from '@tanstack/vue-query';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
+import { getAuthoritativeRead, getAuthoritativeWaveRead } from '@/lib/authoritative-query-read';
 import {
   timeEntriesKeys,
   timerKeys,
@@ -64,10 +65,12 @@ function isCurrentWave(
   const currentQuery = getExactQuery(queryClient, timerKeys.currentRaw(scope));
 
   return (
+    queryClient.getQueryData<EligibleLastEntryRefreshWave>(timerKeys.eligibleLastEntryWave(scope))?.waveId === wave.waveId &&
     currentQuery?.state.isInvalidated === false &&
     // Only the corresponding authoritative current-timer read may satisfy
     // this wave. A later update could represent focus or another mutation.
-    currentQuery.state.dataUpdateCount === wave.currentRawDataUpdateCount + 1
+    currentQuery.state.dataUpdateCount === wave.currentRawDataUpdateCount + 1 &&
+    getAuthoritativeRead(queryClient, currentQuery)?.type === 'success'
   );
 }
 
@@ -86,48 +89,26 @@ async function fetchAuthoritativeResource<T>({
   signal?: AbortSignal;
   wave: EligibleLastEntryRefreshWave | null;
 }): Promise<T> {
-  const query = getExactQuery(queryClient, queryKey);
-  const baseline =
-    query && wave
-      ? wave.queryVersions[query.queryHash] ??
-        (wave.capturesAllDependencies ? 0 : undefined)
-      : undefined;
+  throwIfAborted(signal);
+  let query = getExactQuery(queryClient, queryKey);
+  const currentWaveRead = () => query && wave && isCurrentWave(queryClient, scope, wave)
+    ? getAuthoritativeWaveRead(queryClient, query, wave)
+    : null;
   const preexistingFetch = query && wave?.preexistingFetches?.[query.queryHash];
   const predatesCheck = Boolean(preexistingFetch && query?.promise === preexistingFetch);
-
-  if (
-    isCurrentWave(queryClient, scope, wave) &&
-    !predatesCheck &&
-    query?.state.fetchStatus === 'idle'
-  ) {
-    const errorBaseline =
-      wave?.queryErrorVersions?.[query.queryHash] ??
-      (wave?.capturesAllDependencies ? 0 : undefined);
-    if (
-      errorBaseline !== undefined &&
-      query.state.status === 'error' &&
-      query.state.errorUpdateCount > errorBaseline
-    ) {
-      throw query.state.error;
-    }
-    if (
-      baseline !== undefined &&
-      query.state.data !== undefined &&
-      !query.state.isInvalidated &&
-      query.state.dataUpdateCount > baseline
-    ) {
-      return query.state.data as T;
-    }
-  }
 
   // A read predating the check cannot satisfy it, but a replacement read
   // started by another consumer during the wave can be shared.
   if (predatesCheck && query?.state.fetchStatus !== 'idle') {
     await queryClient.cancelQueries({ exact: true, queryKey });
     throwIfAborted(signal);
+    query = getExactQuery(queryClient, queryKey);
   }
 
-  throwIfAborted(signal);
+  const result = currentWaveRead();
+  if (query && result === 'error') throw query.state.error;
+  if (query && result === 'success') return query.state.data as T;
+
   if (typeof query?.options.queryFn === 'function') {
     return query.fetch() as Promise<T>;
   }

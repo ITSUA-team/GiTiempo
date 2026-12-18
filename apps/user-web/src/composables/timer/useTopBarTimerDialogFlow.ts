@@ -132,6 +132,10 @@ export function useTopBarTimerDialogFlow({
       return;
     }
 
+    if (projectId !== null && !picker.activeProjects.value.some((project) => project.id === projectId)) {
+      return;
+    }
+
     clearDialogActionErrors();
     const shouldClearSelectedTask =
       picker.selectedProjectId.value !== projectId;
@@ -170,10 +174,13 @@ export function useTopBarTimerDialogFlow({
   }
 
   async function confirmSelectedTask(): Promise<void> {
-    if (summary.isCrossWorkspaceTimer.value) {
+    if (summary.isCrossWorkspaceTimer.value || taskOptions.isLoadingTasks.value ||
+        selectionUpdate.isUpdatingSelection.value || timerActions.isPrimaryActionPending.value) {
       return;
     }
 
+    const expectedTimerId = summary.currentTimer.value?.id ?? null;
+    const isCurrentDialog = taskOptions.captureDialogContext();
     const wasTimerRunning = isTimerRunning.value;
 
     if (wasTimerRunning && !hasRunningTimerChanges.value) {
@@ -183,41 +190,46 @@ export function useTopBarTimerDialogFlow({
     if (isNewTaskSelected.value) {
       const didCreateTask = await taskCreation.createTaskFromDialog();
 
-      if (!didCreateTask || !wasTimerRunning) {
+      if (!didCreateTask || !wasTimerRunning || !isCurrentDialog()) {
         return;
       }
     }
 
-    const didApplySelection = await selectionUpdate.applySelectedTaskContext();
+    const didApplySelection = await selectionUpdate.applySelectedTaskContext(expectedTimerId);
 
-    if (didApplySelection) {
+    if (didApplySelection && isCurrentDialog()) {
       closeDialog();
     }
   }
 
   async function handleDialogPrimaryAction(): Promise<void> {
-    if (selectionUpdate.isUpdatingSelection.value) {
+    if (selectionUpdate.isUpdatingSelection.value || timerActions.isPrimaryActionPending.value) {
       return;
     }
 
     selectionUpdate.clearSelectionUpdateError();
+    const expectedTimerId = summary.currentTimer.value?.id ?? null;
+    const wasCrossWorkspaceTimer = summary.isCrossWorkspaceTimer.value;
+    const isCurrentDialog = taskOptions.captureDialogContext();
 
-    if (!isTimerRunning.value) {
+    if (expectedTimerId === null) {
+      if (taskOptions.isLoadingTasks.value) return;
+
       if (isNewTaskSelected.value) {
         await taskCreation.createTaskFromDialog();
         return;
       }
 
-      const didApplySelection = await selectionUpdate.applySelectedTaskContext();
-
-      if (!didApplySelection) {
-        return;
-      }
+      const didStartTimer = await selectionUpdate.applySelectedTaskContext(
+        expectedTimerId,
+        () => timerActions.handlePrimaryAction(expectedTimerId),
+      );
+      if (didStartTimer && isCurrentDialog()) closeDialog();
+      return;
     }
 
-    const wasCrossWorkspaceTimer = summary.isCrossWorkspaceTimer.value;
-    const didMutateTimer = await timerActions.handlePrimaryAction();
-
+    const didMutateTimer = await timerActions.handlePrimaryAction(expectedTimerId);
+    if (!isCurrentDialog()) return;
     if (didMutateTimer) {
       if (wasCrossWorkspaceTimer) {
         await openDialog();

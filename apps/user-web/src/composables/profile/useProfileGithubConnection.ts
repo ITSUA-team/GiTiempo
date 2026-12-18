@@ -81,6 +81,7 @@ export function useProfileGithubConnection(
   const isDisconnecting = ref(false);
   let disposed = false;
   let reconciledCallbackScope: string | null = null;
+  let explicitRefresh: { query: object; promise: Promise<void> } | null = null;
   type ConnectionQueryKey = ReturnType<typeof profileGithubKeys.connection>;
 
   async function reconcileTimerCaches(
@@ -170,14 +171,28 @@ export function useProfileGithubConnection(
   );
 
   async function refreshConnectionStatus(): Promise<void> {
-    const requestScopeKey = getScopeKey(scope.value);
-    await queryClient.invalidateQueries({
-      queryKey: profileGithubKeys.connection(scope.value),
-      exact: true,
-      refetchType: "none",
-    });
-    if (!disposed && authStore.accessToken && requestScopeKey === getScopeKey(scope.value)) {
-      await connectionQuery.refetch({ cancelRefetch: false });
+    const requestScope = scope.value;
+    const queryKey = profileGithubKeys.connection(requestScope);
+    const originalQuery = queryClient.getQueryCache().find({ queryKey, exact: true });
+    const isCurrent = () =>
+      !disposed && Boolean(authStore.accessToken) &&
+      getScopeKey(requestScope) === getScopeKey(scope.value) &&
+      originalQuery === queryClient.getQueryCache().find({ queryKey, exact: true });
+    if (!originalQuery || !isCurrent()) return;
+    if (explicitRefresh?.query === originalQuery) return explicitRefresh.promise;
+
+    const promise = (async () => {
+      // A background read may have captured provider state before the user's refresh.
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      if (!isCurrent()) return;
+      await queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+      if (isCurrent()) await connectionQuery.refetch({ cancelRefetch: false });
+    })();
+    explicitRefresh = { query: originalQuery, promise };
+    try {
+      await promise;
+    } finally {
+      if (explicitRefresh?.promise === promise) explicitRefresh = null;
     }
   }
 

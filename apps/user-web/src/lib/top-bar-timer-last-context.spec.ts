@@ -5,6 +5,7 @@ import type {
   TimeEntryResponse,
 } from '@gitiempo/shared';
 import { QueryObserver, skipToken } from '@tanstack/vue-query';
+import { ApiError } from '@gitiempo/web-shared/http';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -12,8 +13,9 @@ import {
   resolveEligibleLastTrackedContext,
 } from './top-bar-timer-last-context';
 import { createTestQueryClient } from '@/test/query-client';
+import { createEligibleLastEntryRefreshWave } from '@/composables/query';
 import type { TimeEntriesClient } from '@/services/time-entries-client';
-import { timeEntriesKeys, timerKeys, userProjectsKeys } from './query-keys';
+import { timeEntriesKeys, timerKeys, userProjectsKeys, type EligibleLastEntryRefreshWave } from './query-keys';
 
 const TEST_IDS = {
   project: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9101',
@@ -137,6 +139,34 @@ function createClientMock(overrides?: {
   };
 }
 
+const scope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace };
+const currentKey = timerKeys.currentRaw(scope);
+const entriesKey = timeEntriesKeys.list(scope, { limit: 1 });
+const projectsKey = userProjectsKeys.visibleProjects(scope);
+const tasksKey = userProjectsKeys.projectTasks(scope, TEST_IDS.project, 'project');
+
+function beginWave(queryClient: ReturnType<typeof createTestQueryClient>) {
+  const observer = new QueryObserver(queryClient, {
+    enabled: false,
+    queryKey: currentKey,
+    queryFn: skipToken,
+  });
+  const unsubscribe = observer.subscribe(() => undefined);
+  const wave = createEligibleLastEntryRefreshWave(
+    queryClient,
+    scope,
+    [timeEntriesKeys.all(scope), userProjectsKeys.all(scope)],
+    { captureAllDependencies: true, excludePending: true },
+  );
+  expect(wave).not.toBeNull();
+  queryClient.setQueryData(timerKeys.eligibleLastEntryWave(scope), wave);
+  return unsubscribe;
+}
+
+function readCurrent(queryClient: ReturnType<typeof createTestQueryClient>) {
+  return queryClient.fetchQuery({ queryKey: currentKey, queryFn: async () => ({ timeEntry: null }), staleTime: 0 });
+}
+
 describe('resolveEligibleLastTrackedContext', () => {
   it('returns the selected task context for the last visible open task', () => {
     const context = resolveEligibleLastTrackedContext({
@@ -247,58 +277,183 @@ describe('loadIdleTimerContexts', () => {
       tasks: [createTask()],
     });
     const queryClient = createTestQueryClient();
-    const scope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace };
-    const currentKey = timerKeys.currentRaw(scope);
-    const entriesKey = timeEntriesKeys.list(scope, { limit: 1 });
-    const projectsKey = userProjectsKeys.visibleProjects(scope);
-    const tasksKey = userProjectsKeys.projectTasks(
-      scope,
-      TEST_IDS.project,
-      'project',
-    );
-
     queryClient.setQueryData(currentKey, { timeEntry: null });
     queryClient.setQueryData(entriesKey, createOwnEntriesResponse([]));
     queryClient.setQueryData(projectsKey, []);
     queryClient.setQueryData(tasksKey, []);
+    const unsubscribe = beginWave(queryClient);
+    try {
+      await Promise.all([
+        readCurrent(queryClient),
+        queryClient.fetchQuery({ queryKey: entriesKey, queryFn: () => client.listOwnEntries({ limit: 1 }), staleTime: 0 }),
+        queryClient.fetchQuery({ queryKey: projectsKey, queryFn: client.listVisibleProjects, staleTime: 0 }),
+        queryClient.fetchQuery({ queryKey: tasksKey, queryFn: () => client.listProjectTasks(TEST_IDS.project), staleTime: 0 }),
+      ]);
 
-    const currentQuery = queryClient
-      .getQueryCache()
-      .find({ exact: true, queryKey: currentKey })!;
-    const entriesQuery = queryClient
-      .getQueryCache()
-      .find({ exact: true, queryKey: entriesKey })!;
-    const projectsQuery = queryClient
-      .getQueryCache()
-      .find({ exact: true, queryKey: projectsKey })!;
-    const tasksQuery = queryClient
-      .getQueryCache()
-      .find({ exact: true, queryKey: tasksKey })!;
-    queryClient.setQueryData(timerKeys.eligibleLastEntryWave(scope), {
-      currentRawDataUpdateCount: currentQuery.state.dataUpdateCount,
-      queryVersions: {
-        [entriesQuery.queryHash]: entriesQuery.state.dataUpdateCount,
-        [projectsQuery.queryHash]: projectsQuery.state.dataUpdateCount,
-        [tasksQuery.queryHash]: tasksQuery.state.dataUpdateCount,
-      },
+      await expect(
+        loadIdleTimerContexts({ client, queryClient, scope }),
+      ).resolves.toMatchObject({
+        lastTrackedContext: { taskId: TEST_IDS.task },
+      });
+      expect(client.listOwnEntries).toHaveBeenCalledTimes(1);
+      expect(client.listVisibleProjects).toHaveBeenCalledTimes(1);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it.each(['manual-write', 'pre-wave-read'] as const)(
+    'rejects a %s after focus while the last entry is delayed',
+    async (kind) => {
+      const queryClient = createTestQueryClient();
+      const obsoleteTask = createTask();
+      const peer = createTask({ id: 'peer', title: 'Peer task' });
+      const client = createClientMock({
+        entries: [createCompletedEntry()],
+        projects: [createProject()],
+        tasks: [createTask({ status: 'closed' }), peer],
+      });
+      const listTasks = () => client.listProjectTasks(TEST_IDS.project);
+      client.listProjectTasks.mockResolvedValueOnce([obsoleteTask, peer]);
+      await queryClient.fetchQuery({ queryKey: tasksKey, queryFn: listTasks, staleTime: 0 });
+
+      let oldRead: Promise<TaskResponse[]> | null = null;
+      let resolveOldRead!: (tasks: TaskResponse[]) => void;
+      if (kind === 'pre-wave-read') {
+        client.listProjectTasks.mockImplementationOnce(() => new Promise((resolve) => { resolveOldRead = resolve; }));
+        oldRead = queryClient.fetchQuery({ queryKey: tasksKey, queryFn: listTasks, staleTime: 0 });
+      }
+      const unsubscribe = beginWave(queryClient);
+      try {
+        await readCurrent(queryClient);
+        let resolveEntries!: (response: TimeEntryListResponse) => void;
+        client.listOwnEntries.mockImplementationOnce(() => new Promise((resolve) => { resolveEntries = resolve; }));
+        const eligibility = loadIdleTimerContexts({ client, queryClient, scope });
+        await vi.waitFor(() => expect(client.listOwnEntries).toHaveBeenCalledTimes(1));
+
+        if (oldRead) {
+          resolveOldRead([obsoleteTask, peer]);
+          await oldRead;
+        }
+        // The Projects mutation upserts its peer after focus, but has not
+        // verified whether the former last-entry task is still eligible.
+        queryClient.setQueryData<TaskResponse[]>(tasksKey, [obsoleteTask, { ...peer, title: 'Edited peer' }]);
+        resolveEntries(createOwnEntriesResponse([createCompletedEntry()]));
+
+        await expect(eligibility).resolves.toEqual({ lastTrackedContext: null, explicitSelectionEligible: null });
+        expect(client.listProjectTasks).toHaveBeenCalledTimes(kind === 'pre-wave-read' ? 3 : 2);
+        expect(queryClient.getQueryData<TaskResponse[]>(tasksKey)?.find((task) => task.id === TEST_IDS.task)?.status).toBe('closed');
+      } finally {
+        unsubscribe();
+        queryClient.clear();
+      }
+    },
+  );
+
+  it('rejects a completed pre-wave task GET even without a later manual cache write', async () => {
+    const queryClient = createTestQueryClient();
+    const client = createClientMock({
+      entries: [createCompletedEntry()],
+      projects: [createProject()],
+      tasks: [createTask({ status: 'closed' })],
     });
-
-    queryClient.setQueryData(currentKey, { timeEntry: null });
-    queryClient.setQueryData(
-      entriesKey,
-      createOwnEntriesResponse([createCompletedEntry()]),
-    );
-    queryClient.setQueryData(projectsKey, [createProject()]);
+    const listTasks = () => client.listProjectTasks(TEST_IDS.project);
+    let resolveOldRead!: (tasks: TaskResponse[]) => void;
     queryClient.setQueryData(tasksKey, [createTask()]);
+    client.listProjectTasks.mockImplementationOnce(() => new Promise((resolve) => { resolveOldRead = resolve; }));
+    const oldRead = queryClient.fetchQuery({ queryKey: tasksKey, queryFn: listTasks, staleTime: 0 });
+    const unsubscribe = beginWave(queryClient);
+    try {
+      await readCurrent(queryClient);
+      resolveOldRead([createTask()]);
+      await oldRead;
+      await expect(loadIdleTimerContexts({ client, queryClient, scope })).resolves.toMatchObject({ lastTrackedContext: null });
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
 
-    await expect(
-      loadIdleTimerContexts({ client, queryClient, scope }),
-    ).resolves.toMatchObject({
-      lastTrackedContext: { taskId: TEST_IDS.task },
+  it.each([
+    { error: new ApiError('Denied', { status: 403 }), denied: true },
+    { error: new Error('Temporary server error'), denied: false },
+  ])('shares a real same-wave task failure once ($denied)', async ({ error, denied }) => {
+    const queryClient = createTestQueryClient();
+    const client = createClientMock({ entries: [createCompletedEntry()], projects: [createProject()] });
+    queryClient.setQueryData(tasksKey, [createTask()]);
+    const unsubscribe = beginWave(queryClient);
+    try {
+      await readCurrent(queryClient);
+      client.listProjectTasks.mockRejectedValueOnce(error);
+      await expect(queryClient.fetchQuery({
+        queryKey: tasksKey, queryFn: () => client.listProjectTasks(TEST_IDS.project), staleTime: 0,
+      })).rejects.toBe(error);
+      const result = loadIdleTimerContexts({ client, queryClient, scope });
+      if (denied) await expect(result).resolves.toMatchObject({ lastTrackedContext: null });
+      else await expect(result).rejects.toBe(error);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it('does not authorize a wave with only a manual current-timer update', async () => {
+    const queryClient = createTestQueryClient();
+    const client = createClientMock({
+      entries: [createCompletedEntry()], projects: [createProject()], tasks: [createTask({ status: 'closed' })],
     });
-    expect(client.listOwnEntries).not.toHaveBeenCalled();
-    expect(client.listVisibleProjects).not.toHaveBeenCalled();
-    expect(client.listProjectTasks).not.toHaveBeenCalled();
+    queryClient.setQueryData(currentKey, { timeEntry: null });
+    const unsubscribe = beginWave(queryClient);
+    try {
+      client.listProjectTasks.mockResolvedValueOnce([createTask()]);
+      await queryClient.fetchQuery({ queryKey: tasksKey, queryFn: () => client.listProjectTasks(TEST_IDS.project), staleTime: 0 });
+      queryClient.setQueryData(currentKey, { timeEntry: null });
+      await expect(loadIdleTimerContexts({ client, queryClient, scope })).resolves.toMatchObject({ lastTrackedContext: null });
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
+  });
+
+  it('rejects an older wave replaced by a new wave at the same current-timer baseline', async () => {
+    const queryClient = createTestQueryClient();
+    const client = createClientMock({
+      entries: [createCompletedEntry()], projects: [createProject()], tasks: [createTask({ status: 'closed' })],
+    });
+    const waveKey = timerKeys.eligibleLastEntryWave(scope);
+    queryClient.setQueryData(currentKey, { timeEntry: null });
+    const unsubscribeOld = beginWave(queryClient);
+    const firstWave = queryClient.getQueryData<EligibleLastEntryRefreshWave>(waveKey)!;
+    let resolveEntries!: (entries: TimeEntryListResponse) => void;
+    client.listOwnEntries.mockImplementationOnce(() => new Promise((resolve) => { resolveEntries = resolve; }));
+    const olderCheck = loadIdleTimerContexts({ client, queryClient, scope });
+    await vi.waitFor(() => expect(client.listOwnEntries).toHaveBeenCalledTimes(1));
+    const unsubscribeNew = beginWave(queryClient);
+    const secondWave = queryClient.getQueryData<EligibleLastEntryRefreshWave>(waveKey)!;
+
+    try {
+      expect(secondWave.currentRawDataUpdateCount).toBe(firstWave.currentRawDataUpdateCount);
+      expect(secondWave.authoritativeReadRevision).toBe(firstWave.authoritativeReadRevision);
+      expect(secondWave.waveId).not.toBe(firstWave.waveId);
+      await readCurrent(queryClient);
+      client.listProjectTasks.mockResolvedValueOnce([createTask()]);
+      await Promise.all([
+        queryClient.fetchQuery({ queryKey: projectsKey, queryFn: client.listVisibleProjects, staleTime: 0 }),
+        queryClient.fetchQuery({ queryKey: tasksKey, queryFn: () => client.listProjectTasks(TEST_IDS.project), staleTime: 0 }),
+      ]);
+      resolveEntries(createOwnEntriesResponse([createCompletedEntry()]));
+      await expect(olderCheck).resolves.toMatchObject({ lastTrackedContext: null });
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribeOld();
+      unsubscribeNew();
+      queryClient.clear();
+    }
   });
 
   it('does not reuse a wave after another current-timer update', async () => {
@@ -308,68 +463,39 @@ describe('loadIdleTimerContexts', () => {
       tasks: [createTask()],
     });
     const queryClient = createTestQueryClient();
-    const scope = { userId: TEST_IDS.user, workspaceId: TEST_IDS.workspace };
-    const currentKey = timerKeys.currentRaw(scope);
-    const entriesKey = timeEntriesKeys.list(scope, { limit: 1 });
-    const projectsKey = userProjectsKeys.visibleProjects(scope);
-    const tasksKey = userProjectsKeys.projectTasks(
-      scope,
-      TEST_IDS.project,
-      'project',
-    );
-
     queryClient.setQueryData(currentKey, { timeEntry: null });
-    const currentQuery = queryClient.getQueryCache().find({
-      exact: true,
-      queryKey: currentKey,
-    })!;
     queryClient.setQueryData(entriesKey, createOwnEntriesResponse([]));
     queryClient.setQueryData(projectsKey, []);
     queryClient.setQueryData(tasksKey, []);
-    const entriesQuery = queryClient.getQueryCache().find({
-      exact: true,
-      queryKey: entriesKey,
-    })!;
-    const projectsQuery = queryClient.getQueryCache().find({
-      exact: true,
-      queryKey: projectsKey,
-    })!;
-    const tasksQuery = queryClient.getQueryCache().find({
-      exact: true,
-      queryKey: tasksKey,
-    })!;
-    queryClient.setQueryData(timerKeys.eligibleLastEntryWave(scope), {
-      currentRawDataUpdateCount: currentQuery.state.dataUpdateCount,
-      queryVersions: {
-        [entriesQuery.queryHash]: entriesQuery.state.dataUpdateCount,
-        [projectsQuery.queryHash]: projectsQuery.state.dataUpdateCount,
-        [tasksQuery.queryHash]: tasksQuery.state.dataUpdateCount,
-      },
-    });
-    queryClient.setQueryData(currentKey, { timeEntry: null });
-    queryClient.setQueryData(entriesKey, createOwnEntriesResponse([createCompletedEntry()]));
-    queryClient.setQueryData(projectsKey, [createProject()]);
-    queryClient.setQueryData(tasksKey, [createTask({ title: 'Stale cache task' })]);
-    queryClient.setQueryData(currentKey, { timeEntry: null });
+    const unsubscribe = beginWave(queryClient);
+    try {
+      await Promise.all([
+        readCurrent(queryClient),
+        queryClient.fetchQuery({ queryKey: entriesKey, queryFn: () => client.listOwnEntries({ limit: 1 }), staleTime: 0 }),
+        queryClient.fetchQuery({ queryKey: projectsKey, queryFn: client.listVisibleProjects, staleTime: 0 }),
+        queryClient.fetchQuery({ queryKey: tasksKey, queryFn: () => client.listProjectTasks(TEST_IDS.project), staleTime: 0 }),
+      ]);
+      await readCurrent(queryClient);
 
-    const context = await loadIdleTimerContexts({ client, queryClient, scope });
+      const context = await loadIdleTimerContexts({ client, queryClient, scope });
 
-    expect(client.listOwnEntries).toHaveBeenCalledTimes(1);
-    expect(client.listVisibleProjects).toHaveBeenCalledTimes(1);
-    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
-    expect(context.lastTrackedContext?.taskTitle).toBe('Improve reports filters');
+      expect(client.listOwnEntries).toHaveBeenCalledTimes(2);
+      expect(client.listVisibleProjects).toHaveBeenCalledTimes(2);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+      expect(context.lastTrackedContext?.taskTitle).toBe('Improve reports filters');
 
-    // A current visibility read must be visible to consumers even when
-    // the saved timer wave has been superseded.
-    client.listVisibleProjects.mockResolvedValueOnce([]);
-    const afterRevocation = await loadIdleTimerContexts({ client, queryClient, scope });
-    expect(afterRevocation.lastTrackedContext).toBeNull();
-    expect(queryClient.getQueryData(projectsKey)).toEqual([]);
-    expect(queryClient.getQueryData(userProjectsKeys.visibilityHistory(scope)))
-      .toMatchObject({ revision: 1, revokedAt: { [TEST_IDS.project]: 1 } });
-    expect(client.listVisibleProjects).toHaveBeenCalledTimes(2);
-    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
-    queryClient.clear();
+      client.listVisibleProjects.mockResolvedValueOnce([]);
+      const afterRevocation = await loadIdleTimerContexts({ client, queryClient, scope });
+      expect(afterRevocation.lastTrackedContext).toBeNull();
+      expect(queryClient.getQueryData(projectsKey)).toEqual([]);
+      expect(queryClient.getQueryData(userProjectsKeys.visibilityHistory(scope)))
+        .toMatchObject({ revision: 1, revokedAt: { [TEST_IDS.project]: 1 } });
+      expect(client.listVisibleProjects).toHaveBeenCalledTimes(3);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      queryClient.clear();
+    }
   });
 
   it('stops before project and task reads when the signal aborts after entries load', async () => {

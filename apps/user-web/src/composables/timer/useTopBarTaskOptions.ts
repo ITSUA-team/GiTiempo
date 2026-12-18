@@ -1,9 +1,11 @@
 import type { ProjectResponse, TaskResponse } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
-import { isCancelledError, replaceEqualDeep, useQueryClient, type QueryKey } from "@tanstack/vue-query";
+import { focusManager, isCancelledError, replaceEqualDeep, useQueryClient, type Query, type QueryKey } from "@tanstack/vue-query";
 import { onScopeDispose, ref, watch, type ComputedRef } from "vue";
 
+import { createEligibleLastEntryRefreshWave } from "@/composables/query";
+import { getAuthoritativeWaveRead } from "@/lib/authoritative-query-read";
 import { isInlineNewTaskId } from "@/lib/inline-new-task";
 import {
   appendUnsyncedProjectGitHubIssueOptions,
@@ -23,6 +25,7 @@ import {
   timerGithubKeys,
   timerKeys,
   userProjectsKeys,
+  type EligibleLastEntryRefreshWave,
   type UserServerStateScope,
 } from "@/lib/query-keys";
 import { TIMER_OPTIONS_STALE_TIME } from "@/lib/timer-options-cache";
@@ -65,6 +68,8 @@ export function useTopBarTaskOptions({
   let githubProjectsRequestId = 0;
   let taskRequestId = 0;
   let hasLocalTaskError = false;
+  let focusVisibilityWave: EligibleLastEntryRefreshWave | null = null;
+  let visibilityReadWave: EligibleLastEntryRefreshWave | null = null;
 
   function containsSameGitHubIssue(left: TaskResponse, right: TaskResponse): boolean {
     return left.githubIssue !== null && right.githubIssue !== null &&
@@ -112,21 +117,135 @@ export function useTopBarTaskOptions({
     return () => isCurrentDialog() && generation === selectionGeneration.value;
   }
 
+  function hasChangedTaskAccess(previous: ProjectResponse, next: ProjectResponse): boolean {
+    return previous.accessScope !== next.accessScope ||
+      previous.capabilities.canManageTasks !== next.capabilities.canManageTasks ||
+      previous.source !== next.source ||
+      previous.referenceProvenance !== next.referenceProvenance;
+  }
+
+  function reconcileVisibleProjects(
+    projects: ProjectResponse[],
+    authoritative = false,
+    visibilityWave: EligibleLastEntryRefreshWave | null = null,
+  ): void {
+    const previousProjects = picker.projects.value;
+    const nextProjectsById = new Map(projects.map((project) => [project.id, project]));
+    const selectedId = picker.selectedProjectId.value;
+    const previousSelection = picker.selectedProject.value;
+    const nextSelection = selectedId ? nextProjectsById.get(selectedId) : undefined;
+    const selectionRemoved = selectedId !== null && !nextSelection?.isActive;
+    const selectionChanged = previousSelection !== null && nextSelection?.isActive === true &&
+      hasChangedTaskAccess(previousSelection, nextSelection);
+
+    if (selectionRemoved || selectionChanged) {
+      invalidateTaskRequests();
+      selectionGeneration.value++;
+      picker.setTasks([]);
+      picker.setTasksError(null);
+    }
+
+    // Clear the changed project's cached lookups. If access changes without a
+    // different key, retain the observer identity but cancel the old read.
+    for (const previous of previousProjects) {
+      const next = nextProjectsById.get(previous.id);
+      const removed = !next || (!next.isActive && previous.isActive);
+      if (next && !removed && !hasChangedTaskAccess(previous, next)) continue;
+      const previousTasksKey = userProjectsKeys.projectTasks(scope.value, previous.id, previous.accessScope);
+      if (removed) {
+        queryClient.removeQueries({ queryKey: userProjectsKeys.projectTasksAll(scope.value, previous.id) });
+      } else if (previous.accessScope !== next?.accessScope) {
+        queryClient.removeQueries({ queryKey: previousTasksKey, exact: true });
+      } else {
+        void queryClient.cancelQueries({ queryKey: previousTasksKey, exact: true });
+        void queryClient.invalidateQueries({ queryKey: previousTasksKey, exact: true, refetchType: "none" });
+      }
+      queryClient.removeQueries({ queryKey: timerKeys.projectTaskOptionsAll(scope.value, previous.id) });
+      queryClient.removeQueries({ queryKey: timerGithubKeys.repositoryIssuePagesAll(scope.value, previous.id) });
+    }
+
+    picker.setProjects(replaceEqualDeep(previousProjects, projects));
+    picker.setProjectsError(null);
+
+    if (selectionRemoved) {
+      picker.setSelectedProjectId(null);
+      picker.setSelectedTaskId(null);
+      picker.setCreateTaskTitle("");
+      return;
+    }
+
+    if (selectionChanged) {
+      if (isInlineNewTaskId(picker.selectedTaskId.value) && !nextSelection.capabilities.canManageTasks) {
+        picker.setSelectedTaskId(null);
+      }
+
+      if (picker.isDialogOpen.value && !isLoadingProjects.value && selectedId) {
+        // The loader owns transient errors and only publishes results for
+        // its current selection. A stop action remains independent of it.
+        void loadTasksForProject(selectedId).catch(() => undefined);
+      }
+    } else if (authoritative && picker.isDialogOpen.value && !isLoadingProjects.value &&
+      selectedId !== null && nextSelection?.accessScope === "own-time") {
+      // The project may have unchanged metadata while the user's last entry
+      // for one of its tasks disappears in another tab.
+      void loadTasksForProject(selectedId, {
+        requireCurrentRead: true, preserveOnError: true, visibilityWave,
+      }).catch(() => undefined);
+    }
+  }
+
+  function captureVisibilityRead(): EligibleLastEntryRefreshWave | null {
+    if (!picker.isDialogOpen.value) return null;
+    return createEligibleLastEntryRefreshWave(
+      queryClient, scope.value, [userProjectsKeys.all(scope.value)],
+      { captureAllDependencies: true, excludePending: true },
+    );
+  }
+
+  const unsubscribeFocus = focusManager.subscribe((focused) => {
+    if (!focused || !enabled.value) return;
+    focusVisibilityWave = picker.isDialogOpen.value
+      ? queryClient.getQueryData<EligibleLastEntryRefreshWave>(timerKeys.eligibleLastEntryWave(scope.value)) ?? null
+      : null;
+  });
+
+  function consumeVisibilityWave(query: Query): EligibleLastEntryRefreshWave | null {
+    const wave = focusVisibilityWave ?? visibilityReadWave;
+    focusVisibilityWave = null;
+    visibilityReadWave = null;
+    if (!wave) return null;
+    const baseline = wave.queryVersions[query.queryHash] ?? (wave.capturesAllDependencies ? 0 : undefined);
+    // A later standalone visibility GET cannot reuse an older focus check.
+    return baseline !== undefined && query.state.dataUpdateCount === baseline + 1 &&
+      getAuthoritativeWaveRead(queryClient, query, wave) === "success"
+      ? wave
+      : null;
+  }
+
   const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated") return;
-    if (event.action.type === "error" && enabled.value &&
-        event.query === queryClient.getQueryCache().find({
-          queryKey: userProjectsKeys.visibleProjects(scope.value), exact: true,
-        }) && isApiErrorStatus(event.action.error, [403, 404])) {
-      picker.setProjects([]);
-      if (picker.selectedProjectId.value !== null) {
-        invalidateTaskRequests();
-        picker.setSelectedProjectId(null);
-        picker.setSelectedTaskId(null);
-        picker.setTasks([]);
-        picker.setCreateTaskTitle("");
+    const isVisibleProjectsQuery = enabled.value &&
+      event.query === queryClient.getQueryCache().find({
+        queryKey: userProjectsKeys.visibleProjects(scope.value), exact: true,
+      });
+    if (isVisibleProjectsQuery) {
+      if (event.action.type === "fetch") {
+        visibilityReadWave = captureVisibilityRead();
+      } else if (event.action.type === "success" && Array.isArray(event.query.state.data)) {
+        const authoritative = !event.action.manual;
+        reconcileVisibleProjects(
+          event.query.state.data as ProjectResponse[],
+          authoritative,
+          authoritative ? consumeVisibilityWave(event.query) : null,
+        );
+      } else if (event.action.type === "error") {
+        focusVisibilityWave = null;
+        visibilityReadWave = null;
+        if (isApiErrorStatus(event.action.error, [403, 404])) {
+          reconcileVisibleProjects([]);
+          picker.setProjectsError(getErrorMessage(event.action.error));
+        }
       }
-      picker.setProjectsError(getErrorMessage(event.action.error));
       return;
     }
     const project = readProjectTasksQueryKey(event.query.queryKey);
@@ -136,7 +255,7 @@ export function useTopBarTaskOptions({
     const isSelectedProject = enabled.value &&
       getScopeKey(project.scope) === getScopeKey(scope.value) &&
       project.projectId === picker.selectedProjectId.value &&
-      (picker.selectedProject.value?.accessScope ?? null) === accessScope;
+      picker.selectedProject.value?.accessScope === accessScope;
     if (event.action.type === "error" && isSelectedProject &&
         isApiErrorStatus(event.action.error, [403, 404])) {
       // A pending GitHub append may still hold the previously authorized tasks.
@@ -173,6 +292,8 @@ export function useTopBarTaskOptions({
   }
 
   function invalidateDialogRequests(): void {
+    focusVisibilityWave = null;
+    visibilityReadWave = null;
     dialogGeneration.value++;
     projectsRequestId++;
     githubProjectsRequestId++;
@@ -213,6 +334,7 @@ export function useTopBarTaskOptions({
   ], () => { selectionGeneration.value++; }, { flush: "sync" });
   onScopeDispose(() => {
     invalidateDialogRequests();
+    unsubscribeFocus();
     unsubscribe();
   });
 
@@ -258,31 +380,37 @@ export function useTopBarTaskOptions({
     picker.setProjectsError(null);
 
     try {
-      const previousProjectsById = new Map(
-        picker.projects.value.map((project) => [project.id, project]),
-      );
-      const projects = await queryClient.fetchQuery({
-        queryKey: userProjectsKeys.visibleProjects(requestScope),
-        queryFn: () => client.listVisibleProjects(),
-        staleTime: TIMER_OPTIONS_STALE_TIME,
-      });
-
-      if (!isCurrentRequest()) return null;
-
-      for (const project of projects) {
-        const previousProject = previousProjectsById.get(project.id);
-
-        if (previousProject && (
-          previousProject.source !== project.source ||
-          previousProject.accessScope !== project.accessScope
-        )) {
-          queryClient.removeQueries({
-            queryKey: getTaskOptionsQueryKey(project.id),
+      const queryKey = userProjectsKeys.visibleProjects(requestScope);
+      let staleTime = TIMER_OPTIONS_STALE_TIME;
+      while (isCurrentRequest()) {
+        const before = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+        try {
+          await queryClient.fetchQuery({
+            queryKey,
+            queryFn: () => client.listVisibleProjects(),
+            staleTime,
           });
+          break;
+        } catch (error) {
+          if (!isCancelledError(error) || !isCurrentRequest()) throw error;
+          const state = queryClient.getQueryState(queryKey);
+          if (state?.status === "success" && state.fetchStatus === "idle" &&
+              state.dataUpdateCount > before && !state.isInvalidated) break;
+          // Focus may supersede an in-flight open-dialog read. Join its new
+          // authoritative read rather than ending the picker load early.
+          staleTime = 0;
         }
       }
 
-      picker.setProjects(projects);
+      if (!isCurrentRequest()) return null;
+
+      const state = queryClient.getQueryState<ProjectResponse[]>(queryKey);
+      if (!state?.data) {
+        if (state?.error) throw state.error;
+        return null;
+      }
+
+      reconcileVisibleProjects(state.data);
       return picker.projects.value;
     } catch (error) {
       if (!isCurrentRequest() || isCancelledError(error)) return null;
@@ -328,6 +456,8 @@ export function useTopBarTaskOptions({
     } catch (error) {
       if (!isCurrentRequest() || isCancelledError(error)) return false;
       picker.setGitHubProjects([]);
+      picker.setGitHubProjectAvailability("available");
+      picker.setGitHubProjectsTruncated(false);
       picker.setGitHubProjectsError(getErrorMessage(error));
       return true;
     } finally {
@@ -385,42 +515,50 @@ export function useTopBarTaskOptions({
     } catch (error) {
       if (!isCurrentRequest() || isCancelledError(error)) return picker.tasks.value;
       picker.setTasks([]);
+      picker.setGitHubProjectDraftCount(0);
       picker.setTasksError(getErrorMessage(error));
-      throw error;
+      return [];
     } finally {
       if (isCurrentRequest()) isLoadingTasks.value = false;
     }
   }
 
-  async function loadTasksForProject(projectId: string): Promise<TopBarTaskOption[]> {
+  async function loadTasksForProject(
+    projectId: string,
+    { requireCurrentRead = false, preserveOnError = false, visibilityWave = null }: {
+      requireCurrentRead?: boolean;
+      preserveOnError?: boolean;
+      visibilityWave?: EligibleLastEntryRefreshWave | null;
+    } = {},
+  ): Promise<TopBarTaskOption[]> {
     const requestId = ++taskRequestId;
 
     if (!enabled.value) {
       throw new Error("Authentication is required to load project tasks.");
     }
 
+    const project = picker.selectedProject.value;
+    if (!project || project.id !== projectId) return [];
+
     isLoadingTasks.value = true;
     picker.setTasksError(null);
     hasLocalTaskError = false;
 
     const requestScope = scope.value;
-    const isCurrentScope = captureScopeContext();
     const isCurrentDialog = captureDialogContext();
-    const project = picker.projects.value.find((project) => project.id === projectId);
     const isCurrentRequest = () => requestId === taskRequestId && isCurrentDialog() &&
-      picker.selectedProjectId.value === projectId &&
-      picker.projects.value.find((candidate) => candidate.id === projectId)?.accessScope === project?.accessScope;
+      picker.selectedProject.value?.id === projectId &&
+      !hasChangedTaskAccess(project, picker.selectedProject.value);
 
     try {
-      const hasProjectMetadata = project !== undefined;
-      const optionsKey = timerKeys.projectTaskOptions(requestScope, projectId, project?.accessScope);
-      const rawKey = userProjectsKeys.projectTasks(requestScope, projectId, project?.accessScope);
+      const optionsKey = timerKeys.projectTaskOptions(requestScope, projectId, project.accessScope);
+      const rawKey = userProjectsKeys.projectTasks(requestScope, projectId, project.accessScope);
       const cachedLocalTasks = queryClient.getQueryData<TaskResponse[]>(rawKey);
-      const cachedTaskOptions = isQueryDataCurrent(optionsKey) && isQueryDataCurrent(rawKey)
+      const cachedTaskOptions = !requireCurrentRead && isQueryDataCurrent(optionsKey) && isQueryDataCurrent(rawKey)
         ? queryClient.getQueryData<LoadedTopBarTaskOptions>(optionsKey)?.taskOptions
         : undefined;
 
-      if (cachedTaskOptions && hasProjectMetadata && cachedLocalTasks &&
+      if (cachedTaskOptions && cachedLocalTasks &&
           taskOptionsMatchLocalTasks(cachedTaskOptions, cachedLocalTasks)) {
         picker.setTasksError(null);
         applyPickerTasks(cachedTaskOptions);
@@ -428,10 +566,28 @@ export function useTopBarTaskOptions({
       }
 
       const fetchLocalTasks = async (): Promise<TaskResponse[] | undefined> => {
+        const forceRead = requireCurrentRead;
+        requireCurrentRead = false;
+        if (forceRead) {
+          let query = queryClient.getQueryCache().find({ queryKey: rawKey, exact: true });
+          if (visibilityWave && query) {
+            const preexistingFetch = visibilityWave.preexistingFetches?.[query.queryHash];
+            if (preexistingFetch && query.state.fetchStatus !== "idle" && preexistingFetch === query.promise) {
+              await queryClient.cancelQueries({ queryKey: rawKey, exact: true });
+              if (!isCurrentRequest()) return undefined;
+              query = queryClient.getQueryCache().find({ queryKey: rawKey, exact: true });
+            }
+            const result = query && getAuthoritativeWaveRead(queryClient, query, visibilityWave);
+            if (query && result === "error") throw query.state.error;
+            if (query && result === "success") {
+              return query.state.data as TaskResponse[];
+            }
+          }
+        }
         await queryClient.fetchQuery({
           queryKey: rawKey,
           queryFn: () => client.listProjectTasks(projectId),
-          staleTime: isQueryDataCurrent(rawKey) ? USER_LIST_QUERY_POLICY.staleTime : 0,
+          staleTime: !forceRead && isQueryDataCurrent(rawKey) ? USER_LIST_QUERY_POLICY.staleTime : 0,
         });
         if (!isCurrentRequest()) return undefined;
         // The successful response may be structurally shared with previous query data.
@@ -443,7 +599,7 @@ export function useTopBarTaskOptions({
       let localTasks = await fetchLocalTasks();
       while (isCurrentRequest() && localTasks !== undefined) {
         const { errorMessage, taskOptions } = await appendGitHubIssueOptions(
-          projectId, localTasks, requestScope, isCurrentScope,
+          projectId, localTasks, requestScope, isCurrentRequest,
         );
         if (!isCurrentRequest()) break;
 
@@ -461,7 +617,7 @@ export function useTopBarTaskOptions({
           localTasks = latestState.data;
           continue;
         }
-        if (errorMessage === null && hasProjectMetadata) {
+        if (errorMessage === null) {
           queryClient.setQueryData<LoadedTopBarTaskOptions>(optionsKey, { errorMessage, taskOptions });
         }
         applyPickerTasks(taskOptions);
@@ -471,7 +627,7 @@ export function useTopBarTaskOptions({
       return picker.tasks.value;
     } catch (error) {
       if (!isCurrentRequest() || isCancelledError(error)) return picker.tasks.value;
-      picker.setTasks([]);
+      if (!preserveOnError) picker.setTasks([]);
       picker.setTasksError(getErrorMessage(error));
       hasLocalTaskError = true;
       throw error;
@@ -484,7 +640,7 @@ export function useTopBarTaskOptions({
     projectId: string,
     localTasks: TaskResponse[],
     requestScope: UserServerStateScope,
-    isCurrentScope: () => boolean,
+    isCurrentRequest: () => boolean,
   ): Promise<LoadedTopBarTaskOptions> {
     const project =
       picker.projects.value.find((candidate) => candidate.id === projectId) ??
@@ -497,7 +653,7 @@ export function useTopBarTaskOptions({
     return appendUnsyncedProjectGitHubIssueOptions({
       client,
       fetchPage: (page) => {
-        if (!isCurrentScope()) throw new DOMException("The authenticated scope changed.", "AbortError");
+        if (!isCurrentRequest()) throw new DOMException("The timer selection changed.", "AbortError");
         return fetchCachedProjectGitHubIssuePage({ client, page, queryClient, scope: requestScope });
       },
       hasKnownGitHubIssueSource: selectedContextGitHubIssue !== null,

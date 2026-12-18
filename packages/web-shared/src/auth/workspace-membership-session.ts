@@ -96,6 +96,7 @@ export function createWorkspaceMembershipSession({
 
   async function switchWorkspace(
     workspaceId: string,
+    onProfileReloaded?: () => Promise<void>,
   ): Promise<WorkspaceSwitchResult> {
     if (switchOperation) throw new SessionContextChangedError();
     const operation = Symbol();
@@ -112,6 +113,10 @@ export function createWorkspaceMembershipSession({
         assertSessionOwnership();
       }
       assertSwitchContext();
+      if (sessionResult.profileReloaded && onProfileReloaded) {
+        await onProfileReloaded();
+        assertSwitchContext();
+      }
 
       try {
         await loadWorkspaceMemberships();

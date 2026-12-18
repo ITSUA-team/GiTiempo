@@ -635,6 +635,7 @@ describe("AdminAppShell", () => {
 
     expect(switchWorkspaceSpy).toHaveBeenCalledWith(
       "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002",
+      expect.any(Function),
     );
     expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
     expect(vi.mocked(navigateToExternalHref)).not.toHaveBeenCalled();
@@ -691,6 +692,106 @@ describe("AdminAppShell", () => {
 
     expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
   });
+
+  it.each([
+    ["/invoices", true, false, false],
+    ["/invoices/fixture", false, false, false],
+    ["/invoices", true, true, false],
+    ["/invoices", true, true, true],
+  ] as const)(
+    "reconciles a switched invoice route %s (membership success: %s, early navigation failure: %s, fallback failure: %s)",
+    async (path, membershipsReloaded, rejectEarlyNavigation, rejectFallbackNavigation) => {
+      const pinia = createPinia();
+      setActivePinia(pinia);
+      const authStore = useAuthStore(pinia);
+      const profile = createAuthProfile(WorkspaceRoles.PM);
+      let resolveProfile!: (profile: UserResponse) => void;
+      let resolveMemberships!: (response: CurrentUserWorkspaceMembershipListResponse) => void;
+      let rejectMemberships!: (error: Error) => void;
+      const workspaceId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002";
+      const runtime = createRuntimeMock(undefined, WorkspaceRoles.PM);
+      const initialMemberships = await runtime.listCurrentUserWorkspaces("initial-access");
+      const destinationMemberships = {
+        items: initialMemberships.items.map((membership) => ({
+          ...membership,
+          role: WorkspaceRoles.PM,
+          isCurrent: membership.workspaceId === workspaceId,
+        })),
+      };
+      const getCurrentUser = vi.fn((token: string) => token === "switched-access-token"
+        ? new Promise<UserResponse>((resolve) => { resolveProfile = resolve; })
+        : Promise.resolve(profile));
+      const listCurrentUserWorkspaces = vi.fn((token: string) => token === "switched-access-token"
+        ? new Promise<CurrentUserWorkspaceMembershipListResponse>((resolve, reject) => {
+          resolveMemberships = resolve;
+          rejectMemberships = reject;
+        })
+        : Promise.resolve(initialMemberships));
+      setAuthRuntimeForTesting({ ...runtime, getCurrentUser, listCurrentUserWorkspaces });
+      await authStore.establishSessionFromTokenPair({
+        accessToken: "initial-access", refreshToken: "initial-refresh", accessTokenExpiresIn: 900,
+      });
+      const router = createAppRouter({ history: createMemoryHistory(), pinia });
+      await router.push(path);
+      await router.isReady();
+      const wrapper = mount(AdminAppShell, {
+        global: {
+          plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions]],
+          stubs: { RouterView: RouterViewStub, WorkspaceHeader: WorkspaceHeaderStub },
+        },
+      });
+      const push = vi.spyOn(router, "push");
+      const navigationError = new Error("Dashboard chunk failed to load");
+      if (rejectEarlyNavigation) push.mockRejectedValueOnce(navigationError);
+      if (rejectFallbackNavigation) push.mockRejectedValueOnce(navigationError);
+      try {
+        await flushPromises();
+        await authStore.refreshAuthorizationContext();
+        expect(await authStore.refreshAuthorizationContext()).toBe(false);
+        await wrapper.get('[data-testid="profile-menu-switch-workspace"]').trigger("click");
+        await vi.waitFor(() => expect(getCurrentUser).toHaveBeenLastCalledWith("switched-access-token"));
+        expect(router.currentRoute.value.path).toBe(path);
+        expect(push).not.toHaveBeenCalled();
+        resolveProfile({ ...profile, canViewInvoices: false });
+        await vi.waitFor(() => {
+          expect(router.currentRoute.value.path).toBe(rejectEarlyNavigation ? path : "/");
+          expect(listCurrentUserWorkspaces).toHaveBeenLastCalledWith("switched-access-token");
+        });
+        expect(authStore.switchingWorkspaceId).toBe(workspaceId);
+        expect(authStore.workspaceMemberships).toEqual([]);
+        expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(!rejectEarlyNavigation);
+        expect(wrapper.findAll('a[aria-label="Invoices"]')).toHaveLength(0);
+        expect(push).toHaveBeenCalledExactlyOnceWith({ name: routeNames.dashboard });
+        expect(testMocks.infoToast).not.toHaveBeenCalled();
+        expect(testMocks.errorToast).not.toHaveBeenCalled();
+
+        if (membershipsReloaded) resolveMemberships(destinationMemberships);
+        else rejectMemberships(new Error("Membership refresh failed"));
+        await vi.waitFor(() => {
+          expect(authStore.switchingWorkspaceId).toBeNull();
+          expect(router.currentRoute.value.path).toBe(rejectFallbackNavigation ? path : "/");
+          expect(push).toHaveBeenCalledTimes(rejectEarlyNavigation ? 2 : 1);
+        });
+        expect(authStore.workspaceMemberships).toEqual(
+          membershipsReloaded ? destinationMemberships.items : [],
+        );
+        if (rejectFallbackNavigation) {
+          await vi.waitFor(() => expect(testMocks.errorToast).toHaveBeenCalledExactlyOnceWith(
+            navigationError.message,
+            expect.objectContaining({ error: navigationError }),
+          ));
+        } else {
+          expect(testMocks.errorToast).not.toHaveBeenCalled();
+        }
+        if (membershipsReloaded) expect(testMocks.infoToast).not.toHaveBeenCalled();
+        else expect(testMocks.infoToast).toHaveBeenCalledExactlyOnceWith(
+          "Workspace switched. The workspace list could not be refreshed yet.",
+        );
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it("redirects to user-web after switching to a workspace without admin access", async () => {
     const pinia = createPinia();
