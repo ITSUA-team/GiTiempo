@@ -53,3 +53,11 @@ Admin-web SHALL check authorization on window focus only when the current sessio
 - **WHEN** logout, a new login, workspace switch or explicit role renewal replaces the context
 - **THEN** the transition proceeds without waiting for the freshness window
 - **AND** an obsolete check cannot replace the new context, extend its freshness, clear its data or navigate on its behalf
+
+#### Scenario: Focus supersedes the initial profile read
+
+- **GIVEN** the initial profile read is pending after restoring the session credential
+- **WHEN** an eligible focus starts a complete authorization check for that session
+- **THEN** the initial profile response cannot replace the authorization check's accepted context or failure handling, regardless of completion order
+- **AND** bootstrap does not release protected-route navigation before the replacing check settles
+- **AND** the shell can reuse an accepted complete authorization result for its initial membership load without another read

@@ -48,7 +48,7 @@ describe("historical task lookup access", () => {
       await acceptList("task");
       expect(allowed("task")).toBe(true);
 
-      const detailKey = [...userProjectsKeys.all(scope), "task", "task"];
+      const detailKey = userProjectsKeys.taskDetail(scope, "task");
       await expect(client.fetchQuery({
         queryKey: detailKey,
         queryFn: () => Promise.reject(new ApiError("Missing", { status: 404 })),

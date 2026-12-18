@@ -249,9 +249,8 @@ export function useTopBarTaskOptions({
       return;
     }
     const project = readProjectTasksQueryKey(event.query.queryKey);
-    if (!project) return;
-    const accessScope = event.query.queryKey[5];
-    if (accessScope !== "project" && accessScope !== "own-time" && accessScope !== null) return;
+    if (!project || project.accessScope === undefined) return;
+    const { accessScope } = project;
     const isSelectedProject = enabled.value &&
       getScopeKey(project.scope) === getScopeKey(scope.value) &&
       project.projectId === picker.selectedProjectId.value &&

@@ -89,7 +89,7 @@ export function useTimeEntryTaskOptions({
   function captureVisibilityWave(): VisibilityWave {
     const preexistingReads = new Map<Query, Promise<unknown>>();
     for (const query of queryClient.getQueryCache().findAll({ queryKey: userProjectsKeys.all(scope.value) })) {
-      if (readProjectTasksQueryKey(query.queryKey) && query.queryKey[5] === "own-time" &&
+      if (readProjectTasksQueryKey(query.queryKey)?.accessScope === "own-time" &&
           query.state.fetchStatus !== "idle" && query.promise) preexistingReads.set(query, query.promise);
     }
     return { revision: captureAuthoritativeReadRevision(queryClient), preexistingReads, reads: new Map() };

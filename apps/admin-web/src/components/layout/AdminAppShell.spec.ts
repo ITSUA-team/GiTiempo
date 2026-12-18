@@ -376,6 +376,7 @@ describe("AdminAppShell", () => {
     try {
       await flushPromises();
       expect(wrapper.get('[data-testid="protected-page"]').text()).toBe("admin page");
+      expect(wrapper.find('main [role="status"]').exists()).toBe(false);
       await authStore.refreshAuthorizationContext(); // first complete check
       await flushPromises();
       expect(pageRead).toHaveBeenCalledTimes(1);
@@ -389,6 +390,7 @@ describe("AdminAppShell", () => {
       await authStore.refreshAuthorizationContext();
       await flushPromises();
       expect(wrapper.find('[data-testid="protected-page"]').exists()).toBe(false);
+      expect(wrapper.get('main [role="status"]').text()).toBe("Page content is hidden until your access is verified.");
       expect(queryClient.getQueryData(["protected-page", "admin"])).toBeUndefined();
 
       fail = false;
@@ -398,6 +400,7 @@ describe("AdminAppShell", () => {
       expect(refreshSession).toHaveBeenCalledTimes(1);
       expect(authStore.accessToken).toBe(token(WorkspaceRoles.PM));
       expect(wrapper.get('[data-testid="protected-page"]').text()).toBe("pm page");
+      expect(wrapper.find('main [role="status"]').exists()).toBe(false);
       expect(pageRead.mock.calls.map(([role]) => role)).toEqual(["admin", "pm"]);
     } finally {
       wrapper.unmount();
@@ -752,6 +755,8 @@ describe("AdminAppShell", () => {
         await vi.waitFor(() => expect(getCurrentUser).toHaveBeenLastCalledWith("switched-access-token"));
         expect(router.currentRoute.value.path).toBe(path);
         expect(push).not.toHaveBeenCalled();
+        expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(false);
+        expect(wrapper.get('main [role="status"]').text()).toBe("Page content is hidden until your access is verified.");
         resolveProfile({ ...profile, canViewInvoices: false });
         await vi.waitFor(() => {
           expect(router.currentRoute.value.path).toBe(rejectEarlyNavigation ? path : "/");

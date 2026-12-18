@@ -24,3 +24,18 @@ Admin-web SHALL treat a change in `canViewInvoices` as an authorization change. 
 - **WHEN** focus returns before 60 seconds and again at or after 60 seconds with no intervening authorization update
 - **THEN** the early focus does not repeat the check or extend its lifetime
 - **AND** the later focus detects the revocation and redirects to forbidden
+
+## ADDED Requirements
+
+### Requirement: Admin Route Access Gate Explains Hidden Content
+
+When the authenticated admin shell cannot render a protected route because its current authorization context is unavailable or inconsistent, it MUST keep protected content unmounted and show a neutral, accessible status explaining why the content is hidden. This status MUST NOT replace the existing authorization gate, recovery feedback or redirect behavior.
+
+#### Scenario: Authorization reconciliation blocks route rendering
+
+- **GIVEN** the admin shell's existing route access gate prevents the protected route from rendering
+- **WHEN** its main content area renders during reconciliation or after an unsuccessful check
+- **THEN** it shows a status explaining that page content is hidden until access is verified
+- **AND** the blocked protected view is not mounted and no stale protected content is exposed
+- **AND** the status does not imply ongoing network activity after a check has failed
+- **AND** normal route rendering resumes only when the existing access gate allows it

@@ -324,13 +324,11 @@ export function createEligibleLastEntryRefreshWave(
   }
 
   const queryVersions: Record<string, number> = {};
-  const queryErrorVersions: Record<string, number> = {};
   const preexistingFetches: Record<string, Promise<unknown>> = {};
 
   for (const queryKey of keys) {
     for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
       queryVersions[query.queryHash] = query.state.dataUpdateCount;
-      queryErrorVersions[query.queryHash] = query.state.errorUpdateCount;
       if (excludePending && query.state.fetchStatus !== "idle" && query.promise) {
         preexistingFetches[query.queryHash] = query.promise;
       }
@@ -343,7 +341,6 @@ export function createEligibleLastEntryRefreshWave(
     currentRawDataUpdateCount: currentQuery.state.dataUpdateCount,
     ...captureAuthoritativeReadWave(queryClient),
     queryVersions,
-    queryErrorVersions,
     ...(captureAllDependencies ? { capturesAllDependencies: true } : {}),
     ...(Object.keys(preexistingFetches).length ? { preexistingFetches } : {}),
   };

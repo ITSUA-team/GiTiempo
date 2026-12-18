@@ -7,6 +7,7 @@ export interface UserServerStateScope {
 }
 
 type QueryKey = readonly unknown[];
+type ProjectTaskAccessScope = "project" | "own-time" | null | undefined;
 
 export interface EligibleLastEntryRefreshWave {
   /**
@@ -18,7 +19,6 @@ export interface EligibleLastEntryRefreshWave {
   authoritativeReadRevision: number;
   waveId: number;
   queryVersions: Record<string, number>;
-  queryErrorVersions?: Record<string, number>;
   preexistingFetches?: Record<string, Promise<unknown>>;
   capturesAllDependencies?: boolean;
 }
@@ -74,15 +74,31 @@ export function readVisibleProjectsQueryKey(queryKey: QueryKey): UserServerState
   return scope as UserServerStateScope;
 }
 
-export function readProjectTasksQueryKey(queryKey: QueryKey) {
-  const [app, scope, feature, resource, projectId] = queryKey;
+export function readProjectTasksQueryKey(queryKey: QueryKey): {
+  scope: UserServerStateScope;
+  projectId: string;
+  accessScope: ProjectTaskAccessScope;
+} | null {
+  const [app, scope, feature, resource, projectId, accessScope] = queryKey;
   if (
     queryKey.length !== 6 ||
     app !== "user-web" || feature !== "projects" || resource !== "project-tasks" ||
-    !isRecord(scope) || typeof projectId !== "string"
+    !isRecord(scope) || typeof projectId !== "string" ||
+    (accessScope !== "project" && accessScope !== "own-time" && accessScope !== null && accessScope !== undefined)
   ) return null;
 
-  return { scope: scope as UserServerStateScope, projectId };
+  return { scope: scope as UserServerStateScope, projectId, accessScope };
+}
+
+export function readProjectTaskDetailQueryKey(queryKey: QueryKey) {
+  const [app, scope, feature, resource, taskId] = queryKey;
+  if (
+    queryKey.length !== 5 ||
+    app !== "user-web" || feature !== "projects" || resource !== "task" ||
+    !isRecord(scope) || typeof taskId !== "string"
+  ) return null;
+
+  return { scope: scope as UserServerStateScope, taskId };
 }
 
 export function readTimeEntryListQueryKey(
@@ -152,7 +168,7 @@ export const timerKeys = {
   projectTaskOptions: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,
-    accessScope: "project" | "own-time" | null | undefined = null,
+    accessScope: ProjectTaskAccessScope = null,
   ) =>
     [
       ...timerKeys.all(scope),
@@ -216,10 +232,12 @@ export const userProjectsKeys = {
     ["user-web", normalizeScope(scope), "projects"] as const,
   taskLookupAccess: (scope: UserServerStateScope) =>
     ["user-web", normalizeScope(scope), "task-lookup-access"] as const,
+  taskDetail: (scope: UserServerStateScope, taskId: string | null) =>
+    [...userProjectsKeys.all(scope), "task", taskId] as const,
   projectTasks: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,
-    accessScope: "project" | "own-time" | null | undefined,
+    accessScope: ProjectTaskAccessScope,
   ) =>
     [
       ...userProjectsKeys.all(scope),

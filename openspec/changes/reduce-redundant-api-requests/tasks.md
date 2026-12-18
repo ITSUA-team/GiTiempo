@@ -15,6 +15,7 @@
 - [x] 2.5 Preserve renewal and failure handling across the store and shell watcher. Verify one 401 recovery sequence, no duplicate membership read per token, immediate retry after failure, and rejection of late results after logout, login, workspace switch or self-role renewal.
 - [x] 2.6 Handle each focus outcome once in App.vue. Exercise repeated events in App.spec.ts and router tests. Verify a single error toast or redirect, login on expiry, forbidden on detected PM revocation for list and detail, and immediate dashboard fallback on workspace switch.
 - [x] 2.7 Run `pnpm --filter admin-web test`. Verify invoice creation, saved preset entry refresh and installation verification still work while unrelated fresh queries remain untouched.
+- [x] 2.8 Verify the admin shell shows a neutral accessible status when its existing route gate prevents rendering, never mounts the blocked view or implies ongoing activity after failure, and resumes the normal route only when access permits.
 
 ## 3. User-web
 
@@ -23,6 +24,13 @@
 - [x] 3.3 Remove the redundant Time Entries project read for successful empty data. Test empty and populated Projects → Time Entries → Projects navigation, asserting no duplicate ordinary read before 30 seconds and a single read on stale remount or explicit retry.
 - [x] 3.4 Route ordinary Profile GitHub status loads through a scoped query key. Verify zero additional GETs on fresh return, a forced current result after callback, disconnect or retry, and timer invalidation on status change. Check that another session cannot reuse the previous result.
 - [x] 3.5 Run `pnpm --filter user-web test` and verify warm-cache mutation and own-time visibility tests alongside timer and Profile tests.
+
+## Shared web authentication
+
+- [x] Harden the existing shared session and membership helpers against obsolete results and stored credential replacement, preserving newer sessions. Verify both success and failure after login, logout, workspace switch and credential replacement in shared auth/session tests.
+- [x] Serialize refresh and workspace-switch rotations, reject request replay after a changed access scope, clear unsafe cache, and reject superseded membership transitions. Cover shared session behavior and the app-specific auth-store/API-client integration.
+- [x] Protect the admin bootstrap/focus handoff, including both completion orders, failures and an accepted membership result reused by the shell. Verify the same-scope focus and auth-context transition regressions.
+- [x] Verify shared runtime changes in both SPA test suites as well as the shared package tests; include the cross-app root lint and typecheck checks in task 4.3.
 
 ## 4. Cross-app acceptance and documentation
 

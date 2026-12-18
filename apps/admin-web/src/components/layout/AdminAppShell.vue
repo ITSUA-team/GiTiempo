@@ -273,6 +273,13 @@ watch(
           v-if="canRenderRoute"
           :key="authStore.authenticatedDataVersion"
         />
+        <p
+          v-else
+          class="text-text-muted py-12 text-center text-sm"
+          role="status"
+        >
+          Page content is hidden until your access is verified.
+        </p>
       </main>
     </div>
   </div>

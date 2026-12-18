@@ -6,7 +6,7 @@ import { defineComponent, h } from "vue";
 import type { GitHubConnectionStatusResponse, GitHubDisconnectResponse } from "@gitiempo/shared";
 
 import { useProfileGithubConnection } from "./useProfileGithubConnection";
-import { timerGithubKeys, timerKeys, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
+import { profileGithubKeys, timerGithubKeys, timerKeys, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import { useAuthStore } from "@/stores/auth";
 import { createTestQueryClient, createTestQueryPlugin } from "@/test/query-client";
 import type { ProfileGitHubClient } from "@/services/profile-github-client";
@@ -746,6 +746,82 @@ describe("useProfileGithubConnection", () => {
     expect(client.getConnectionStatus).toHaveBeenCalledTimes(2);
     expect(replacement.profileGithub.state.value).toBe("connected");
     expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it.each(["success", "failure"] as const)(
+    "clears disconnect loading on stale %s after same-scope query replacement",
+    async (outcome) => {
+      const client = createClientMock();
+      client.getConnectionStatus.mockResolvedValue(createConnectedStatus());
+      let resolveDisconnect!: (result: GitHubDisconnectResponse) => void;
+      let rejectDisconnect!: (reason: Error) => void;
+      client.disconnect.mockReturnValueOnce(new Promise((resolve, reject) => {
+        resolveDisconnect = resolve;
+        rejectDisconnect = reject;
+      }));
+      const { profileGithub, confirm, toast, queryClient } = mountProfileGithub({ client });
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const queryKey = profileGithubKeys.connection(scope);
+      await flushPromises();
+      profileGithub.requestDisconnect();
+      const pending = confirm.require.mock.calls[0]?.[0].accept();
+      expect(profileGithub.isDisconnecting.value).toBe(true);
+
+      const originalQuery = queryClient.getQueryCache().find({ queryKey, exact: true });
+      queryClient.removeQueries({ queryKey, exact: true });
+      const replacement = createConnectedStatus(null);
+      queryClient.setQueryData(queryKey, replacement);
+      expect(queryClient.getQueryCache().find({ queryKey, exact: true })).not.toBe(originalQuery);
+
+      if (outcome === "success") {
+        resolveDisconnect({ disconnected: true, providerRevocation: "unconfirmed" });
+      } else {
+        rejectDisconnect(new Error("Old disconnect failed"));
+      }
+      await pending;
+      expect(profileGithub.isDisconnecting.value).toBe(false);
+      expect(queryClient.getQueryData(queryKey)).toEqual(replacement);
+      expect(client.getConnectionStatus).toHaveBeenCalledTimes(1);
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(toast.add).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a newer disconnect busy when the older request settles after a scope round-trip", async () => {
+    const client = createClientMock();
+    client.getConnectionStatus.mockResolvedValue(createConnectedStatus());
+    let resolveOld!: (result: GitHubDisconnectResponse) => void;
+    let resolveNew!: (result: GitHubDisconnectResponse) => void;
+    client.disconnect
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveNew = resolve; }));
+    const { authStore, profileGithub, confirm, toast, queryClient } = mountProfileGithub({ client });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    await flushPromises();
+    profileGithub.requestDisconnect();
+    const old = confirm.require.mock.calls[0]?.[0].accept();
+    expect(profileGithub.isDisconnecting.value).toBe(true);
+
+    authStore.accessToken = createToken("user-2");
+    await flushPromises();
+    expect(profileGithub.isDisconnecting.value).toBe(false);
+    authStore.accessToken = createToken();
+    await flushPromises();
+    profileGithub.requestDisconnect();
+    const current = confirm.require.mock.calls[1]?.[0].accept();
+    expect(client.disconnect).toHaveBeenCalledTimes(2);
+    expect(profileGithub.isDisconnecting.value).toBe(true);
+
+    resolveOld({ disconnected: true, providerRevocation: "unconfirmed" });
+    await old;
+    expect(profileGithub.isDisconnecting.value).toBe(true);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(toast.add).not.toHaveBeenCalled();
+
+    resolveNew({ disconnected: true, providerRevocation: "confirmed" });
+    await current;
+    expect(profileGithub.isDisconnecting.value).toBe(false);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: timerKeys.all(scope) });
   });
 
   it.each(["different-scope", "same-scope-login", "route-disposal"] as const)(

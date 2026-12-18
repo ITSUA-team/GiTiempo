@@ -219,7 +219,7 @@ const taskWithoutProjectQuery = useQuery(
     return {
       ...USER_LIST_QUERY_POLICY,
       enabled: isAuthenticated.value,
-      queryKey: [...userProjectsKeys.all(scope.value), "task", taskId],
+      queryKey: userProjectsKeys.taskDetail(scope.value, taskId),
       queryFn: taskId
         ? ({ signal }: { signal: AbortSignal }) => client.getTask(taskId, { signal })
         : skipToken,

@@ -48,6 +48,8 @@ function currentMembershipForProfile(
 export const useAuthStore = defineStore("auth", () => {
   let clearWorkspaceMemberships = (): void => undefined;
   let resetWorkspaceContext = (): void => undefined;
+  // These versions track independent lifetimes: pending authorization, detached
+  // mutations tied to a session, and protected route content, respectively.
   const authorizationContextVersion = ref(0);
   const authenticatedSessionVersion = ref(0);
   const authenticatedDataVersion = ref(0);
@@ -58,6 +60,7 @@ export const useAuthStore = defineStore("auth", () => {
   let lastAuthorizationCheck: { token: string; completedAt: number } | null = null;
   let bootstrapAuthorizationToken: string | null = null;
   let focusCheck: { token: string; renewing: boolean; promise: Promise<boolean> } | null = null;
+  // Membership work can become obsolete without replacing the focus or session.
   let membershipReadVersion = 0;
   let membershipRead: {
     token: string;
@@ -65,6 +68,8 @@ export const useAuthStore = defineStore("auth", () => {
   } | null = null;
 
   function resetAuthorizationCheck(): void {
+    // Workspace switch and terminal renewal guards rely on one increment per
+    // context transition; a cache-only clear must not advance this generation.
     authorizationContextVersion.value += 1;
     lastAuthorizationCheck = null;
     bootstrapAuthorizationToken = null;
@@ -292,6 +297,8 @@ export const useAuthStore = defineStore("auth", () => {
     const renewal = Symbol();
     roleRenewal = renewal;
     if (fromFocus) {
+      // This renewal belongs to the current focus: discard stale membership
+      // work without detaching the enclosing authorization operation.
       lastAuthorizationCheck = null;
       membershipReadVersion += 1;
       membershipRead = null;
@@ -340,6 +347,8 @@ export const useAuthStore = defineStore("auth", () => {
       return "unavailable";
     } catch (error) {
       if (roleRenewal !== renewal) {
+        // A single invalidating transition during this renewal is terminal;
+        // additional transitions mean another session has superseded it.
         const invalidatedDuringRenewal =
           error instanceof SessionContextChangedError &&
           error.localSessionInvalidated &&

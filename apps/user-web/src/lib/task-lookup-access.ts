@@ -2,7 +2,7 @@ import type { ProjectResponse, TaskResponse, TimeEntryListResponse } from "@giti
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import type { QueryClient } from "@tanstack/vue-query";
 
-import { readProjectTasksQueryKey, readTimeEntryListQueryKey, timeEntriesKeys, userProjectsKeys, type UserServerStateScope } from "./query-keys";
+import { readProjectTaskDetailQueryKey, readProjectTasksQueryKey, readTimeEntryListQueryKey, timeEntriesKeys, userProjectsKeys, type UserServerStateScope } from "./query-keys";
 
 interface ProjectTaskLookupAccess {
   checkedAt: number;
@@ -74,19 +74,18 @@ export function trackTaskLookupAccess(client: QueryClient): void {
     if (!success && !(event.action.type === "error" && isApiErrorStatus(state.error, [403, 404]))) return;
 
     const project = readProjectTasksQueryKey(queryKey);
-    const [app, scope, feature, resource, taskId] = queryKey;
-    const taskDetail = queryKey.length === 5 && app === "user-web" &&
-      feature === "projects" && resource === "task" && typeof taskId === "string";
-    if (!project && !taskDetail) return;
+    const taskDetail = readProjectTaskDetailQueryKey(queryKey);
+    const scope = project?.scope ?? taskDetail?.scope;
+    if (!scope) return;
     if (project && success && !Array.isArray(state.data)) return;
 
-    const key = userProjectsKeys.taskLookupAccess(scope as UserServerStateScope);
+    const key = userProjectsKeys.taskLookupAccess(scope);
     client.setQueryData<TaskLookupAccess>(key, (previous) => {
       const projects = { ...previous?.projects };
       const deniedTaskIds = { ...previous?.deniedTaskIds };
 
       if (project) {
-        const accessKey = projectAccessKey(project.projectId, queryKey[5]);
+        const accessKey = projectAccessKey(project.projectId, project.accessScope);
         const ids = success ? (state.data as TaskResponse[]).map((task) => task.id) : null;
         const before = projects[accessKey];
         const omitted = new Set(before?.omittedTaskIds ?? []);
@@ -119,8 +118,8 @@ export function trackTaskLookupAccess(client: QueryClient): void {
           omittedTaskIds: [...omitted],
         };
       } else if (taskDetail) {
-        if (success) delete deniedTaskIds[taskId];
-        else deniedTaskIds[taskId] = true;
+        if (success) delete deniedTaskIds[taskDetail.taskId];
+        else deniedTaskIds[taskDetail.taskId] = true;
       }
 
       return { projects, deniedTaskIds };

@@ -78,7 +78,8 @@ export function useProfileGithubConnection(
   });
 
   const isReady = ref(false);
-  const isDisconnecting = ref(false);
+  const activeDisconnect = ref<symbol | null>(null);
+  const isDisconnecting = computed(() => activeDisconnect.value !== null);
   let disposed = false;
   let reconciledCallbackScope: string | null = null;
   let explicitRefresh: { query: object; promise: Promise<void> } | null = null;
@@ -204,12 +205,14 @@ export function useProfileGithubConnection(
     const requestScopeKey = getScopeKey(requestScope);
     const queryKey = profileGithubKeys.connection(requestScope);
     const originalQuery = queryClient.getQueryCache().find({ queryKey, exact: true });
+    const operation = Symbol();
     const isCurrent = () =>
+      activeDisconnect.value === operation &&
       Boolean(authStore.accessToken) &&
       requestScopeKey === getScopeKey(scope.value) &&
       originalQuery === queryClient.getQueryCache().find({ queryKey, exact: true });
 
-    isDisconnecting.value = true;
+    activeDisconnect.value = operation;
 
     try {
       const result = await client.disconnect();
@@ -252,8 +255,8 @@ export function useProfileGithubConnection(
         });
       }
     } finally {
-      if (!disposed && isCurrent()) {
-        isDisconnecting.value = false;
+      if (activeDisconnect.value === operation) {
+        activeDisconnect.value = null;
       }
     }
   }
@@ -306,8 +309,8 @@ export function useProfileGithubConnection(
   }
 
   watch(() => getScopeKey(scope.value), () => {
-    isDisconnecting.value = false;
-  });
+    activeDisconnect.value = null;
+  }, { flush: "sync" });
 
   onScopeDispose(() => {
     disposed = true;

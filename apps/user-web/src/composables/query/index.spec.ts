@@ -6,7 +6,7 @@ import type {
   TimeEntryListResponse,
   TimeEntryResponse,
 } from "@gitiempo/shared";
-import { useQuery } from "@tanstack/vue-query";
+import { QueryObserver, useQuery } from "@tanstack/vue-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, defineComponent, h, ref } from "vue";
 
@@ -21,6 +21,7 @@ import {
 } from "@/composables/query";
 import { useTopBarTimerSummary } from "@/composables/timer/useTopBarTimerSummary";
 import {
+  getScopeKey,
   timeEntriesKeys,
   timerKeys,
   userProjectsKeys,
@@ -798,5 +799,55 @@ describe("query timer reconciliation", () => {
     obsoleteB.resolve(createOwnEntriesResponse([createEntry()]));
     await flushPromises();
     expect(ownEntriesQuery.data.value).toEqual(currentResponse);
+  });
+
+  it("returns only current-scope data from an explicit own-entries refetch", async () => {
+    const client = createClientMock();
+    const scopeRef = ref<UserServerStateScope>(ACTIVE_WORKSPACE_SCOPE);
+    const responseA = createOwnEntriesResponse([createEntry()]);
+    const responseB = createOwnEntriesResponse([]);
+    const pendingB = createDeferred<TimeEntryListResponse>();
+    let ownEntriesQuery!: ReturnType<typeof useOwnTimeEntriesQuery>;
+    const originalRefetch = QueryObserver.prototype.refetch;
+    const observerRefetch = vi.spyOn(QueryObserver.prototype, "refetch");
+
+    client.listOwnEntries.mockResolvedValue(responseA);
+
+    // eslint-disable-next-line vue/one-component-per-file
+    const Harness = defineComponent({
+      setup() {
+        ownEntriesQuery = useOwnTimeEntriesQuery({
+          client,
+          enabled: computed(() => true),
+          query: computed(() => ({ limit: 10, page: 1 })),
+          scope: computed(() => scopeRef.value),
+        });
+        return () => h("div");
+      },
+    });
+    wrappers.push(mount(Harness, {
+      global: { plugins: [createTestQueryPlugin()] },
+    }));
+
+    await vi.waitFor(() => expect(ownEntriesQuery.data.value).toEqual(responseA));
+    expect((await ownEntriesQuery.refetch()).data).toEqual(responseA);
+
+    // Change scope after the observer has produced a real A result but before
+    // the composable's awaiting refetch caller receives it.
+    observerRefetch.mockImplementationOnce(async function (this: QueryObserver, ...args) {
+      const result = await originalRefetch.apply(this, args);
+      expect(result.data).toEqual({ scopeKey: getScopeKey(ACTIVE_WORKSPACE_SCOPE), data: responseA });
+      client.listOwnEntries.mockReturnValueOnce(pendingB.promise);
+      scopeRef.value = { ...ACTIVE_WORKSPACE_SCOPE, workspaceId: TEST_IDS.workspaceOther };
+      return result;
+    });
+
+    expect((await ownEntriesQuery.refetch()).data).toBeUndefined();
+    expect(ownEntriesQuery.data.value).toBeUndefined();
+    expect(ownEntriesQuery.isDataForCurrentScope.value).toBe(false);
+
+    pendingB.resolve(responseB);
+    await vi.waitFor(() => expect(ownEntriesQuery.data.value).toEqual(responseB));
+    expect(ownEntriesQuery.isDataForCurrentScope.value).toBe(true);
   });
 });

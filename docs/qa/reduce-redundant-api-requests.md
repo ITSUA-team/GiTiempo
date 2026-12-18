@@ -198,3 +198,29 @@ The 65 changed app/package files in the final uncommitted candidate are identifi
 | API CORS live recheck | PASS — allowed preflight 204, Max-Age 7200, unlisted origin no grant, unauthenticated protected GET 401 |
 
 A total of 62 selected browser cases passed on Chrome for Testing 161.0.8219.4 (desktop and mobile viewport). General route checks were captured during this correction round before the last targeted picker and session-ownership changes; the relevant targeted regressions were rerun after those changes. Initial browser harness attempts were corrected when Vite served an obsolete module, a toast intercepted a dialog-close action, and a late-PATCH harness tried to sign out after local authorization had already been lost. The final reruns checked the fresh module and actual login redirect. All final automated checks above were run against the final source tree. The four real-timer general scenarios from the prior round were not repeated in the 26-case general User run; current controlled timer edge cases and the fresh API E2E run supplement that prior evidence. No live external OAuth, actual provider or membership mutation, physical mobile device, or native OS-level focus transition was tested. The isolated verification database and processes were stopped after testing. No design layout or style changes were made.
+
+## PR #679 review follow-up — 2026-12-18
+
+Verified on `spec/651-reduce-redundant-api-requests`, HEAD `88624e18` plus the uncommitted follow-up diff. The scope is the six accepted review recommendations: OpenSpec/shared-auth alignment, documented authorization counters, typed project-task keys, removal of the unused error-version snapshot, neutral fail-closed shell status, and targeted disconnect/refetch regressions. No API or authorization policy, retention limit, or freshness window was changed.
+
+| Check | Result |
+| --- | --- |
+| Root `pnpm lint` | PASS — 11/11 Turbo tasks, existing warnings only |
+| Root `pnpm typecheck` | PASS — 11/11 Turbo tasks |
+| Root `pnpm test` | PASS — 11/11 Turbo tasks; 5,399 package tests and 5 CI target-detection tests; admin-web 1,688 and user-web 989 tests |
+| Strict OpenSpec validation / task checklist / `git diff --check` | PASS |
+| Independent targeted review | PASS — no actionable regression identified |
+
+### Local browser acceptance
+
+Chrome for Testing 149.0.7827.55, local API `http://localhost:3000` (readiness OK), Admin `http://localhost:5174`, User `http://localhost:5173`; existing authenticated test sessions. No real writes or provider disconnect were sent. The authorization failure was controlled by aborting only the profile GET and dispatching the application's focus event after the freshness window elapsed; the route was unblocked and the normal request retried immediately afterward.
+
+| Scenario | Expected | Actual / evidence | Result |
+| --- | --- | --- | --- |
+| Admin Reports, stale focus and failed profile read | Protected Reports view unmounted; neutral status shown; no stale protected rows | `/reports`, `resultsVisible: false`, sole main status `Page content is hidden until your access is verified.`; profile GET aborted, memberships GET returned 200 | PASS |
+| Admin Reports, retry after network route restored | Same route shows authorized Reports again and removes neutral status | `/reports`, `blocked: false`, `resultsVisible: true` without reloading | PASS |
+| User Time Entries and top-bar timer options | Existing entries render, timer picker opens, authorized project task choices load | Populated Time Entries and timer dialog rendered; the selected task and another available task plus New task option were present | PASS |
+| User dialog dismissal and subsequent entry editing | Dialog closes normally and edit flow opens | Chrome reported `visibilityState: hidden`; the dialog was caught in simultaneous enter/leave CSS transition classes. Reopened the page without saving. A complete interactive edit/cancel scenario could not be confirmed | BLOCKED — background tab/transition limitation |
+| User Profile external GitHub Disconnect and old-scope refetch races | Safe operation ownership and no stale data returned | Real provider mutation intentionally not attempted; focused automated regressions cover stale disconnect success/failure, newer operation ownership, and old-scope refetch | BLOCKED for real-provider/browser race acceptance; automated tests PASS |
+
+Admin evidence: sanitized DOM/network observations above from `/tmp/gitiempo-679-reports-browser-check.log` (local temporary log, not committed). Test logs: `/tmp/gitiempo-679-followup-{lint,typecheck,test}.log`. The neutral status is an additive access-gate state, absent as a standalone frame in `GITiempo.pen`; the approved Admin Reports and standalone access-screen structure remains unchanged, with no PrimeVue-driven deviation. No physical mobile or independent mobile viewport acceptance was performed for this follow-up. API E2E and production builds were not rerun because this round has no API or shared runtime implementation diff. pnpm reported the existing node_modules/lockfile mismatch.

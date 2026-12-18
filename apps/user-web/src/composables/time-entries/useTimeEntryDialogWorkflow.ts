@@ -278,7 +278,7 @@ export function useTimeEntryDialogWorkflow({
     if (!projectKey || !project || !dialog.isDialogOpen.value ||
         dialog.isLoadingDialogTasks.value || isReconcilingDialogTarget.value ||
         getScopeKey(projectKey.scope) !== getScopeKey(scope.value) ||
-        projectKey.projectId !== project.id || event.query.queryKey[5] !== project.accessScope) {
+        projectKey.projectId !== project.id || projectKey.accessScope !== project.accessScope) {
       return;
     }
 
