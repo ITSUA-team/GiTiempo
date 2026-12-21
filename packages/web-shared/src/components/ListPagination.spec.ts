@@ -173,6 +173,7 @@ describe("ListPagination", () => {
     for (const button of wrapper.findAll("button")) {
       expect(button.classes()).toContain("h-11");
       expect(button.classes()).toContain("sm:w-11");
+      expect(button.classes()).toContain("shrink-0");
     }
   });
 
@@ -294,6 +295,40 @@ describe("ListPagination", () => {
     expect(rowClasses).toContain("flex-nowrap");
     expect(rowClasses).toContain("overflow-x-auto");
     expect(String(container.attributes("class"))).not.toContain("flex-wrap");
+  });
+
+  it("renders the desktop layout contract: counter left, controls right in one full-width row", () => {
+    const wrapper = mountListPagination();
+    const container = wrapper.get("[data-testid='list-pagination']");
+    const containerClasses = String(container.attributes("class"));
+    const counterClasses = String(container.get("span").attributes("class"));
+    const controlsRowClasses = String(container.get("div").attributes("class"));
+
+    expect(containerClasses).toContain("w-full");
+    expect(containerClasses).toContain("sm:flex-row");
+    expect(containerClasses).toContain("sm:justify-between");
+    expect(counterClasses).toContain("sm:text-left");
+    expect(counterClasses).toContain("sm:whitespace-nowrap");
+    expect(counterClasses).not.toContain("sm:mr-auto");
+    expect(counterClasses).not.toContain("sm:inline");
+    expect(controlsRowClasses).toContain("sm:min-w-0");
+    expect(controlsRowClasses).toContain("overflow-x-auto");
+    expect(controlsRowClasses).toContain("sm:[justify-content:safe_end]");
+    expect(controlsRowClasses).not.toContain("sm:overflow-visible");
+  });
+
+  it("renders the mobile layout contract: counter stacked and centered above the controls", () => {
+    const wrapper = mountListPagination();
+    const container = wrapper.get("[data-testid='list-pagination']");
+    const containerClasses = String(container.attributes("class"));
+    const counterClasses = String(container.get("span").attributes("class"));
+
+    expect(containerClasses).toContain("flex-col");
+    expect(counterClasses).toContain("text-center");
+    expect(counterClasses).toContain("pb-1");
+    expect(String(container.get("div").attributes("class"))).toContain(
+      "[justify-content:safe_center]",
+    );
   });
 
   it("renders compact page items on mobile for 20 pages", () => {
