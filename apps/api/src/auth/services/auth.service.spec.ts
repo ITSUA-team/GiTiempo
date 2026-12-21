@@ -5,9 +5,14 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompleteRegistrationRequest } from '@gitiempo/shared';
-import { AuthService } from './auth.service';
+import {
+  AuthService,
+  REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS,
+} from './auth.service';
 import { TokenService } from './token.service';
 import { FirebaseAdminAuthError } from './firebase-admin.interface';
 import { IdentityReservationCoordinator } from './identity-reservation-coordinator';
@@ -53,6 +58,8 @@ const seedMembership = {
   role: 'admin' as const,
 };
 
+const pgDialect = new PgDialect();
+
 const completeInput: CompleteRegistrationRequest = {
   token: 'verification-token',
   fullName: 'Owner Person',
@@ -85,20 +92,18 @@ function createActiveRefreshTokenRow(overrides: Record<string, unknown> = {}) {
 
 function createSelectMock(queue: unknown[][]) {
   const consume = () => queue.shift() ?? [];
+  const settle = () => ({
+    limit: vi.fn().mockImplementation(async () => consume()),
+    then: (
+      resolve: (rows: unknown[]) => unknown,
+      reject?: (reason: unknown) => unknown,
+    ) => Promise.resolve(consume()).then(resolve, reject),
+  });
   const result = () => ({
     where: vi.fn(() => ({
-      orderBy: vi.fn(() => ({
-        limit: vi.fn().mockImplementation(async () => consume()),
-        then: (
-          resolve: (rows: unknown[]) => unknown,
-          reject?: (reason: unknown) => unknown,
-        ) => Promise.resolve(consume()).then(resolve, reject),
-      })),
-      limit: vi.fn().mockImplementation(async () => consume()),
-      then: (
-        resolve: (rows: unknown[]) => unknown,
-        reject?: (reason: unknown) => unknown,
-      ) => Promise.resolve(consume()).then(resolve, reject),
+      for: vi.fn(() => settle()),
+      orderBy: vi.fn(() => settle()),
+      ...settle(),
     })),
   });
   return vi.fn(() => ({
@@ -660,6 +665,79 @@ describe('AuthService', () => {
     });
   }
 
+  /**
+   * Serves each db.transaction call by either passing its transaction handle
+   * to the callback or throwing the given error, mirroring a reservation
+   * attempt that fails and any follow-up conflict re-check observations.
+   */
+  function queueTransactionOutcomes(
+    outcomes: Array<Record<string, unknown> | Error>,
+  ): void {
+    const queue = [...outcomes];
+    db.transaction.mockImplementation(async (callback) => {
+      const outcome = queue.shift();
+      if (!outcome) throw new Error('Unexpected extra db.transaction call');
+      if (outcome instanceof Error) throw outcome;
+      return callback(outcome as never);
+    });
+  }
+
+  /**
+   * A conflict re-check transaction reading the verification token row (its
+   * results, or null for no row at all), then any in-flight identity hold.
+   * Records the submitted conditions, lock clauses, and raw executed
+   * statements (the lock_timeout prelude) for SQL assertions.
+   */
+  function recheckTransaction(
+    tokenRow: Record<string, unknown> | null,
+    holdRows: Record<string, unknown>[] = [],
+  ) {
+    const wheres: unknown[] = [];
+    const locks: unknown[][] = [];
+    const executed: unknown[] = [];
+    const results: unknown[] =
+      tokenRow === null ? [holdRows] : [[tokenRow], holdRows];
+    const select = vi.fn(() => ({
+      from: vi.fn(() => ({
+        where: vi.fn((condition: unknown) => {
+          wheres.push(condition);
+          return {
+            for: vi.fn((...lockArgs: unknown[]) => {
+              locks.push(lockArgs);
+              return {
+                then: (resolve: (rows: unknown[]) => unknown) =>
+                  Promise.resolve((results.shift() ?? []) as unknown[]).then(
+                    resolve,
+                  ),
+              };
+            }),
+            limit: vi.fn().mockImplementation(async () => results.shift()),
+          };
+        }),
+      })),
+    }));
+    const execute = vi.fn(async (command: unknown) => {
+      executed.push(command);
+    });
+    const tx = { select, execute };
+    return { tx, wheres, locks, executed, execute, select };
+  }
+
+  const claimableRecheckRow = () => ({
+    consumedAt: null,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+
+  const consumedRecheckRow = () => ({
+    consumedAt: new Date(Date.now() - 1_000),
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+
+  const freshHoldRow = () => ({
+    id: 'hold-1',
+    createdAt: new Date(),
+  });
+
   describe('provisionSocialSession', () => {
     /** Single session transaction against an existing email-matched user. */
     function setupExistingUserSocialProvision(
@@ -944,7 +1022,10 @@ describe('AuthService', () => {
         uid: 'firebase-register-1',
       });
       expect(db.transaction).toHaveBeenCalledTimes(2);
-      expect(tx.execute).toHaveBeenCalledTimes(3);
+      // Reservation tx acquires one advisory key, provisioning two; each
+      // acquisition is now preceded by its own SET LOCAL lock_timeout bound:
+      // (1+1) + (2+2).
+      expect(tx.execute).toHaveBeenCalledTimes(6);
       expect(recordedUpdates[0]?.table).toBe(pendingVerificationsTable);
       expect(recordedUpdates[0]?.values).toMatchObject({
         consumedAt: expect.any(Date),
@@ -1048,10 +1129,11 @@ describe('AuthService', () => {
     });
 
     it('fails a taken identity whose token was consumed by the winning completion with the generic token error', async () => {
-      db.select = createSelectMock([[{ ...basePendingRow }], []]);
-      db.transaction = vi.fn(async () => {
-        throw new RegistrationIdentityTakenError();
-      });
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      queueTransactionOutcomes([
+        new RegistrationIdentityTakenError(),
+        recheckTransaction(consumedRecheckRow()).tx,
+      ]);
 
       const error = await service
         .completeRegistration(completeInput)
@@ -1061,18 +1143,16 @@ describe('AuthService', () => {
       expect((error as BadRequestException).getResponse()).toMatchObject({
         code: 'invalid_verification_token',
       });
-      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(db.transaction).toHaveBeenCalledTimes(2);
       expect(repo.create).not.toHaveBeenCalled();
     });
 
     it('answers a taken identity with email_registered_elsewhere while the token is still claimable', async () => {
-      db.select = createSelectMock([
-        [{ ...basePendingRow }],
-        [{ ...basePendingRow }],
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      queueTransactionOutcomes([
+        new RegistrationIdentityTakenError(),
+        recheckTransaction(claimableRecheckRow()).tx,
       ]);
-      db.transaction = vi.fn(async () => {
-        throw new RegistrationIdentityTakenError();
-      });
 
       const error = await service
         .completeRegistration(completeInput)
@@ -1082,22 +1162,19 @@ describe('AuthService', () => {
       expect((error as BadRequestException).getResponse()).toMatchObject({
         code: 'email_registered_elsewhere',
       });
-      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(db.transaction).toHaveBeenCalledTimes(2);
     });
 
     it('answers the generic token error once a competing reservation resolves and consumes the token', async () => {
-      db.select = createSelectMock([
-        [{ ...basePendingRow }],
-        [{ ...basePendingRow }],
-        [],
-      ]);
-      db.transaction = vi.fn(async () => {
-        throw new ServiceUnavailableException({
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      queueTransactionOutcomes([
+        new ServiceUnavailableException({
           code: 'registration_service_unavailable',
           error: 'ServiceUnavailable',
           message: 'identity hold',
-        });
-      });
+        }),
+        recheckTransaction(consumedRecheckRow()).tx,
+      ]);
 
       const error = await service
         .completeRegistration(completeInput)
@@ -1107,27 +1184,159 @@ describe('AuthService', () => {
       expect((error as BadRequestException).getResponse()).toMatchObject({
         code: 'invalid_verification_token',
       });
-      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(db.transaction).toHaveBeenCalledTimes(2);
     });
 
-    it('keeps the generic 503 for a reservation hold while the token stays claimable', async () => {
-      db.select = createSelectMock([
-        [{ ...basePendingRow }],
-        [{ ...basePendingRow }],
+    it('blocks the losing claim observation on the verification token row', async () => {
+      const recheck = recheckTransaction(claimableRecheckRow(), [
+        freshHoldRow(),
       ]);
-      const graceOwner = service as unknown as {
-        registrationConflictRecheckGraceMs: number;
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      const conflictOwner = service as unknown as {
+        registrationConflictRecheckMaxWaitMs: number;
       };
-      const previousGrace = graceOwner.registrationConflictRecheckGraceMs;
-      graceOwner.registrationConflictRecheckGraceMs = 0;
+      const previousMaxWait =
+        conflictOwner.registrationConflictRecheckMaxWaitMs;
+      conflictOwner.registrationConflictRecheckMaxWaitMs = 0;
       try {
-        db.transaction = vi.fn(async () => {
-          throw new ServiceUnavailableException({
+        queueTransactionOutcomes([
+          new ServiceUnavailableException({
             code: 'registration_service_unavailable',
             error: 'ServiceUnavailable',
             message: 'identity hold',
-          });
+          }),
+          recheck.tx,
+        ]);
+
+        await expect(
+          service.completeRegistration(completeInput),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      } finally {
+        conflictOwner.registrationConflictRecheckMaxWaitMs = previousMaxWait;
+      }
+
+      expect(db.transaction).toHaveBeenCalledTimes(2);
+      expect(recheck.locks).toEqual([['update']]);
+      // The observation bounds its blocking read before anything else: the
+      // ceiling guards a pathologically stalled winner, not a wait
+      // truncation (15s far exceeds the winner's legitimate flight).
+      expect(recheck.executed).toHaveLength(1);
+      const setLocalSql = pgDialect.sqlToQuery(recheck.executed[0] as SQL);
+      expect(setLocalSql.sql).toBe(
+        `SET LOCAL lock_timeout = ${REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS}`,
+      );
+      const [tokenRowWhere, holdWhere] = recheck.wheres;
+      const tokenRowSql = pgDialect.sqlToQuery(tokenRowWhere as SQL);
+      expect(tokenRowSql.sql).toContain('"token_hash" =');
+      const holdSql = pgDialect.sqlToQuery(holdWhere as SQL);
+      expect(holdSql.params[0]).toBe('owner@example.com');
+      expect(holdSql.sql).toContain('"purpose" =');
+      expect(holdSql.sql).toContain('"state" =');
+      // Stale holds from finished attempts without a live outcome must not
+      // keep the loser waiting: only fresh pending reservations do.
+      expect(holdSql.sql).toContain('"creation_outcome_pending" =');
+      expect(holdSql.sql).toContain('"created_at" >');
+      expect(recheck.locks).toHaveLength(1);
+    });
+
+    it('executes the SET LOCAL lock_timeout prelude in every observation transaction', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      // A reservation-hold failure (the path that observes with the retry
+      // loop) plus two observation transactions: each one must bound its own
+      // blocking read, not only the first.
+      const firstRecheck = recheckTransaction(claimableRecheckRow(), [
+        freshHoldRow(),
+      ]);
+      const secondRecheck = recheckTransaction(consumedRecheckRow());
+      queueTransactionOutcomes([
+        new ServiceUnavailableException({
+          code: 'registration_service_unavailable',
+          error: 'ServiceUnavailable',
+          message: 'identity hold',
+        }),
+        firstRecheck.tx,
+        secondRecheck.tx,
+      ]);
+      const conflictOwner = service as unknown as {
+        registrationConflictRecheckMaxWaitMs: number;
+      };
+      const previousMaxWait =
+        conflictOwner.registrationConflictRecheckMaxWaitMs;
+      conflictOwner.registrationConflictRecheckMaxWaitMs = 5_000;
+      const error = await service
+        .completeRegistration(completeInput)
+        .catch((caught: unknown) => caught);
+      conflictOwner.registrationConflictRecheckMaxWaitMs = previousMaxWait;
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toMatchObject({
+        code: 'invalid_verification_token',
+      });
+      // One reservation transaction plus one observation per loop pass.
+      expect(db.transaction).toHaveBeenCalledTimes(3);
+      for (const { execute } of [firstRecheck, secondRecheck]) {
+        expect(execute).toHaveBeenCalledTimes(1);
+        const rendered = pgDialect.sqlToQuery(execute.mock.calls[0]![0] as SQL);
+        expect(rendered.sql).toBe(
+          `SET LOCAL lock_timeout = ${REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS}`,
+        );
+      }
+    });
+
+    it('waits out the same-token winner whose claim lands on a later commit and answers the loser with the generic token error', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      const conflictOwner = service as unknown as {
+        registrationConflictRecheckMaxWaitMs: number;
+      };
+      const previousMaxWait =
+        conflictOwner.registrationConflictRecheckMaxWaitMs;
+      conflictOwner.registrationConflictRecheckMaxWaitMs = 5_000;
+      try {
+        queueTransactionOutcomes([
+          new ServiceUnavailableException({
+            code: 'registration_service_unavailable',
+            error: 'ServiceUnavailable',
+            message: 'identity hold',
+          }),
+          recheckTransaction(claimableRecheckRow(), [freshHoldRow()]).tx,
+          recheckTransaction(consumedRecheckRow()).tx,
+        ]);
+
+        const error = await service
+          .completeRegistration(completeInput)
+          .catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect((error as BadRequestException).getResponse()).toMatchObject({
+          code: 'invalid_verification_token',
         });
+        expect(db.transaction).toHaveBeenCalledTimes(3);
+        expect(repo.create).not.toHaveBeenCalled();
+      } finally {
+        conflictOwner.registrationConflictRecheckMaxWaitMs = previousMaxWait;
+      }
+    });
+
+    it('keeps the generic 503 when the conflicting hold outlives the re-check window', async () => {
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      const conflictOwner = service as unknown as {
+        registrationConflictRecheckMaxWaitMs: number;
+      };
+      const previousMaxWait =
+        conflictOwner.registrationConflictRecheckMaxWaitMs;
+      conflictOwner.registrationConflictRecheckMaxWaitMs = 60;
+      try {
+        const holdFailure = new ServiceUnavailableException({
+          code: 'registration_service_unavailable',
+          error: 'ServiceUnavailable',
+          message: 'identity hold',
+        });
+        queueTransactionOutcomes([
+          holdFailure,
+          recheckTransaction(claimableRecheckRow(), [freshHoldRow()]).tx,
+          recheckTransaction(claimableRecheckRow(), [freshHoldRow()]).tx,
+          recheckTransaction(claimableRecheckRow(), [freshHoldRow()]).tx,
+        ]);
 
         const error = await service
           .completeRegistration(completeInput)
@@ -1139,22 +1348,19 @@ describe('AuthService', () => {
         ).toMatchObject({
           code: 'registration_service_unavailable',
         });
+        expect(db.transaction.mock.calls.length).toBeGreaterThanOrEqual(2);
         expect(repo.create).not.toHaveBeenCalled();
       } finally {
-        graceOwner.registrationConflictRecheckGraceMs = previousGrace;
+        conflictOwner.registrationConflictRecheckMaxWaitMs = previousMaxWait;
       }
     });
 
     it('keeps email_registered_elsewhere when the taken-identity re-check query fails', async () => {
-      db.select = createSelectMock([
-        [{ ...basePendingRow }],
-        Promise.reject(
-          new Error('db down during re-check'),
-        ) as unknown as unknown[],
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      queueTransactionOutcomes([
+        new RegistrationIdentityTakenError(),
+        new Error('db down during re-check'),
       ]);
-      db.transaction = vi.fn(async () => {
-        throw new RegistrationIdentityTakenError();
-      });
 
       const error = await service
         .completeRegistration(completeInput)
@@ -1167,23 +1373,19 @@ describe('AuthService', () => {
       expect((error as BadRequestException).getResponse()).toMatchObject({
         code: 'email_registered_elsewhere',
       });
-      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(db.transaction).toHaveBeenCalledTimes(2);
     });
 
     it('keeps the generic 503 when the hold re-check query fails', async () => {
-      db.select = createSelectMock([
-        [{ ...basePendingRow }],
-        Promise.reject(
-          new Error('db down during re-check'),
-        ) as unknown as unknown[],
-      ]);
-      db.transaction = vi.fn(async () => {
-        throw new ServiceUnavailableException({
+      db.select = createSelectMock([[{ ...basePendingRow }]]);
+      queueTransactionOutcomes([
+        new ServiceUnavailableException({
           code: 'registration_service_unavailable',
           error: 'ServiceUnavailable',
           message: 'identity hold',
-        });
-      });
+        }),
+        new Error('db down during re-check'),
+      ]);
 
       const error = await service
         .completeRegistration(completeInput)
@@ -1197,7 +1399,7 @@ describe('AuthService', () => {
       ).toMatchObject({
         code: 'registration_service_unavailable',
       });
-      expect(db.transaction).toHaveBeenCalledOnce();
+      expect(db.transaction).toHaveBeenCalledTimes(2);
     });
 
     it('answers a just-created duplicate account race with compensation and email_registered_elsewhere', async () => {

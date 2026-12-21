@@ -71,6 +71,33 @@ export interface TokenPair {
 
 const POSTGRES_UNIQUE_VIOLATION = '23505';
 const USERS_EMAIL_LOOKUP_UNIQUE_INDEX = 'users_email_lookup_unique';
+/**
+ * A pending registration reservation counts as an in-flight same-token
+ * winner only while it is younger than this window; older holds belong to
+ * finished attempts whose outcome only compensation or operator resolution
+ * can settle. Must exceed the longest possible provisioning flight, which
+ * the Firebase creation timeout bounds.
+ */
+const REGISTRATION_CONFLICT_IN_FLIGHT_WINDOW_MS = 15_000;
+
+/**
+ * Ceiling on the blocking `SELECT ... FOR UPDATE` inside one conflict
+ * observation transaction. Deliberate trade-off: each waiting loser pins one
+ * pooled connection for up to the winner's provisioning flight — that
+ * pinning IS the F17 synchronization requirement, not a defect — so the
+ * ceiling must exceed the winner's longest legitimate flight (the 10s
+ * Firebase creation timeout plus a transaction tail) and stay far above the
+ * ~2s delayed-winner e2e scenario; a shorter value would truncate the
+ * loser's wait and break its specified 400 outcome. The volume of pinned
+ * connections is capped by per-IP throttling and the pool size. It only
+ * guards a pathologically stalled winner: `maxWaitMs` is checked between
+ * loop iterations but not during the blocking read, so without this ceiling
+ * a database stall beyond the normal flight would pin pooled connections
+ * indefinitely. A lock-wait expiry surfaces as a database error, which the
+ * observation maps to "unobservable", keeping the caller's original failure
+ * mapping.
+ */
+export const REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS = 15_000;
 
 export type SocialIdentityProvider = 'google' | 'github' | 'invitation';
 
@@ -167,7 +194,7 @@ export class AuthService {
   /** Mutable only for deterministic tests; deliberately not an environment setting. */
   private registrationFirebaseCreationTimeoutMs = 10_000;
   /** Mutable only for deterministic tests; deliberately not an environment setting. */
-  private registrationConflictRecheckGraceMs = 1_000;
+  private registrationConflictRecheckMaxWaitMs = 12_000;
 
   constructor(
     config: ConfigService<Env, true>,
@@ -632,12 +659,14 @@ export class AuthService {
       .catch(async (error) => {
         if (error instanceof ServiceUnavailableException) {
           // The reservation hold of a same-token winner is committed while
-          // its account and token claim are not yet visible, so wait out a
-          // short grace window before deciding against claimability.
+          // its account and token claim are not yet visible, so observe the
+          // token row under a blocking lock: the loser waits out the winner's
+          // commit however slow it is, then reports the verified claim state.
           if (
             await this.isTokenConsumedByConflictingCompletion(
               tokenHash,
-              this.registrationConflictRecheckGraceMs,
+              email,
+              this.registrationConflictRecheckMaxWaitMs,
             )
           ) {
             throw createInvalidVerificationToken();
@@ -648,7 +677,13 @@ export class AuthService {
           // A committed local user and that user's token claim from a
           // same-token completion commit together, so one claimability
           // re-check resolves the race without waiting.
-          if (await this.isTokenConsumedByConflictingCompletion(tokenHash, 0)) {
+          if (
+            await this.isTokenConsumedByConflictingCompletion(
+              tokenHash,
+              email,
+              0,
+            )
+          ) {
             throw createInvalidVerificationToken();
           }
           throw createEmailRegisteredElsewhere();
@@ -828,35 +863,101 @@ export class AuthService {
   /**
    * Decide, by claimability alone, whether a failed reservation lost a
    * concurrent completion race against the same token. The winner commits
-   * its account and its token claim together, so their visibility is
-   * consistent: a token that is no longer claimable was consumed by that
-   * winner, while a still-claimable or unobservable token (including a
-   * database failure) keeps the caller's original failure mapping. A nonzero
-   * grace window waits out a winner whose provisioning transaction is still
-   * running when only its committed reservation is visible so far.
+   * its account and its token claim together inside one transaction, so the
+   * token row is read under `FOR UPDATE`: while that transaction holds the
+   * row through its claim, this blocks until its commit or rollback however
+   * slow the winner is, and only then observes the final claim state. A row
+   * that is gone, consumed, or expired reports the conflicting consumption;
+   * a database failure during the observation keeps the caller's original
+   * failure mapping (unobservable), as does a token that is still claimable
+   * with no live conflicting completion.
+   *
+   * While the token is still claimable, a fresh pending registration
+   * reservation for the address marks a same-token winner whose claim has
+   * not landed yet, so the observation repeats until the winner's commit
+   * makes the token unclaimable, the conflicting hold disappears, or
+   * `maxWaitMs` — bounded above by the winner's own longest possible
+   * provisioning flight — expires. A zero `maxWaitMs` performs a single
+   * observation: its callers already know the conflicting completion's
+   * account row committed, so its claim cannot still be uncommitted.
+   *
+   * Each observation transaction first raises `lock_timeout` to
+   * `REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS`: the blocking row
+   * read is otherwise bounded by nothing, because `maxWaitMs` is checked
+   * only between loop iterations, and a pathologically stalled winner (a
+   * database stall beyond the normal provisioning flight) would pin the
+   * pooled connection forever. That bounded pinning is the F17
+   * synchronization requirement itself — each waiting loser deliberately
+   * holds one pooled connection for up to the winner's flight, capped in
+   * volume by per-IP throttling and the pool size; a shorter lock_timeout
+   * would truncate the wait below the winner's flight and break the
+   * spec'd delayed-winner loser outcome. An expiry surfaces as a database
+   * error, mapping the observation to "unobservable" and preserving the
+   * caller's original failure mapping.
    */
   private async isTokenConsumedByConflictingCompletion(
     tokenHash: string,
-    graceMs: number,
+    email: string,
+    maxWaitMs: number,
   ): Promise<boolean> {
-    const deadline = Date.now() + graceMs;
+    const deadline = Date.now() + maxWaitMs;
     let pollIntervalMs = 25;
     for (;;) {
-      let claimable:
-        | { normalizedEmail: string; expiresAt: Date }
-        | null
-        | 'unobservable';
+      let outcome: boolean | 'conflict-in-flight';
       try {
-        claimable = await this.findClaimablePendingVerification(tokenHash);
+        outcome = await this.db.transaction(async (tx) => {
+          // Raw text because SET rejects bind parameters.
+          await tx.execute(
+            sql.raw(
+              `SET LOCAL lock_timeout = ${REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS}`,
+            ),
+          );
+          const [tokenRow] = await tx
+            .select({
+              consumedAt: pendingEmailVerifications.consumedAt,
+              expiresAt: pendingEmailVerifications.expiresAt,
+            })
+            .from(pendingEmailVerifications)
+            .where(eq(pendingEmailVerifications.tokenHash, tokenHash))
+            // Blocking here is the whole synchronization: the same-token
+            // claimant's provisioning transaction holds this row from its
+            // claim until commit, and this read waits it out.
+            .for('update');
+          const now = new Date();
+          if (
+            !tokenRow ||
+            tokenRow.consumedAt !== null ||
+            tokenRow.expiresAt.getTime() <= now.getTime()
+          ) {
+            return true;
+          }
+          const [hold] = await tx
+            .select({ id: firebaseIdentityReservations.id })
+            .from(firebaseIdentityReservations)
+            .where(
+              and(
+                eq(firebaseIdentityReservations.normalizedEmail, email),
+                eq(firebaseIdentityReservations.purpose, 'registration'),
+                eq(firebaseIdentityReservations.state, 'reserved'),
+                eq(firebaseIdentityReservations.creationOutcomePending, true),
+                gt(
+                  firebaseIdentityReservations.createdAt,
+                  new Date(
+                    now.getTime() - REGISTRATION_CONFLICT_IN_FLIGHT_WINDOW_MS,
+                  ),
+                ),
+              ),
+            )
+            .limit(1);
+          return hold ? 'conflict-in-flight' : false;
+        });
       } catch {
-        claimable = 'unobservable';
-      }
-      if (claimable === null) return true;
-      if (claimable === 'unobservable' || Date.now() >= deadline) {
         return false;
       }
+      if (typeof outcome === 'boolean') return outcome;
+      if (Date.now() >= deadline) return false;
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-      pollIntervalMs = Math.min(pollIntervalMs * 2, 400);
+      pollIntervalMs = Math.min(pollIntervalMs * 2, 200);
     }
   }
 

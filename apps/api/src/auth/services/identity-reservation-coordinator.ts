@@ -29,6 +29,22 @@ type SelectableDb = Pick<DrizzleDB, 'select'>;
 type UserRow = typeof users.$inferSelect;
 type ReservationRow = typeof firebaseIdentityReservations.$inferSelect;
 
+/**
+ * Ceiling on every `pg_advisory_xact_lock` wait in the identity reservation
+ * paths. Bounds the cross-path lock-order inversion between invite resend
+ * (inviter row held `FOR UPDATE` across delivery, whose nested reservation
+ * transaction then waits on the same-email advisory lock over a second pool
+ * connection) and invite accept (advisory keys held across a persist
+ * callback that updates that same row). PostgreSQL sees no cycle because the
+ * resend side waits in Node, not in PG, so without this bound an
+ * accept-then-resend interleaving hangs both paths indefinitely, pinning
+ * several pool connections and the invite row. Must exceed the longest
+ * legitimate same-email advisory hold, which the ~10s Firebase creation
+ * flight bounds; on expiry the losing side aborts and rolls back, and the
+ * other side proceeds.
+ */
+export const IDENTITY_RESERVATION_LOCK_TIMEOUT_MS = 15_000;
+
 /** Redacted, secret-free view of a reservation for observability consumers. */
 export interface AgedUnboundRegistrationReservation {
   id: string;
@@ -73,8 +89,10 @@ export interface IdentityReservationUserLookups {
  *
  * Invariants callers rely on:
  * - Locks are acquired via `pg_advisory_xact_lock` with the canonical
- *   `identity:<key>` prefix; callers pass key arrays with `email:` entries
- *   before `uid:` entries and this class deduplicates/sorts them for execution.
+ *   `identity:<key>` prefix, each wait bounded by
+ *   `IDENTITY_RESERVATION_LOCK_TIMEOUT_MS`; callers pass key arrays with
+ *   `email:` entries before `uid:` entries and this class
+ *   deduplicates/sorts them for execution.
  * - Transactions are owned by callers: every method that runs inside a
  *   transaction receives the `tx` handle instead of opening its own.
  */
@@ -90,6 +108,13 @@ export class IdentityReservationCoordinator {
     keys: string[],
   ): Promise<void> {
     for (const key of [...new Set(keys)].sort()) {
+      // SET LOCAL only scopes the timeout to the caller's transaction; raw
+      // text because SET rejects bind parameters.
+      await tx.execute(
+        sql.raw(
+          `SET LOCAL lock_timeout = ${IDENTITY_RESERVATION_LOCK_TIMEOUT_MS}`,
+        ),
+      );
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`identity:${key}`}))`,
       );

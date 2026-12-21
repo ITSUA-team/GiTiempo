@@ -1690,10 +1690,15 @@ describe('Auth (e2e)', () => {
         .mockImplementation(async () => firebaseCreationGate);
       const timeoutOwner = auth as unknown as {
         registrationFirebaseCreationTimeoutMs: number;
+        registrationConflictRecheckMaxWaitMs: number;
       };
       const originalTimeout =
         timeoutOwner.registrationFirebaseCreationTimeoutMs;
+      const originalMaxWait = timeoutOwner.registrationConflictRecheckMaxWaitMs;
       timeoutOwner.registrationFirebaseCreationTimeoutMs = 20;
+      // The retry below meets a fresh, never-resolving hold: shorten its
+      // bounded re-check wait so the test stays fast.
+      timeoutOwner.registrationConflictRecheckMaxWaitMs = 50;
 
       try {
         const { token } = await registerEmailRequest(app, db, payload);
@@ -1757,6 +1762,7 @@ describe('Auth (e2e)', () => {
       } finally {
         rejectFirebaseCreation(new Error('test cleanup'));
         timeoutOwner.registrationFirebaseCreationTimeoutMs = originalTimeout;
+        timeoutOwner.registrationConflictRecheckMaxWaitMs = originalMaxWait;
         createSpy.mockRestore();
         await db
           .delete(firebaseIdentityReservations)
@@ -2391,6 +2397,60 @@ describe('Auth (e2e)', () => {
       expect(record?.consumedAt).not.toBeNull();
     });
 
+    it('fails the losing completion with the generic verification error when the winning commit is delayed', async () => {
+      const payload = uniqueRegisterPayload();
+      const { token } = await registerEmailRequest(app, db, payload);
+
+      // The winner's provisioning transaction pauses mid-flight after it has
+      // already locked the verification row with its claim, so the loser can
+      // only decide once that transaction commits, however long it takes.
+      const originalCreate = firebase.createEmailPasswordUser.bind(firebase);
+      const createSpy = vi
+        .spyOn(firebase, 'createEmailPasswordUser')
+        .mockImplementation(async (input) => {
+          await sleep(2_000);
+          return originalCreate(input);
+        });
+
+      try {
+        const [first, second] = await Promise.all([
+          postComplete(app, token, payload),
+          postComplete(app, token, payload),
+        ]);
+        const responses = [first, second];
+        const winning = responses.find((response) => response.status === 200);
+        const losing = responses.find((response) => response !== winning);
+
+        expect(winning?.status).toBe(200);
+        expect(losing?.status).toBe(400);
+        expect(losing?.body.code).toBe('invalid_verification_token');
+
+        const claims = tokens.verifyAccess(winning!.body.accessToken as string);
+        expect(claims).toMatchObject({
+          email: payload.email,
+          role: 'admin',
+        });
+
+        expect(
+          await db
+            .select({ id: users.id })
+            .from(users)
+            .where(sql`lower(btrim(${users.email})) = ${payload.email}`),
+        ).toHaveLength(1);
+
+        const memberships = await db
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.userId, claims.sub));
+        expect(memberships).toHaveLength(1);
+
+        const [record] = await pendingVerificationRecords(db, payload.email);
+        expect(record?.consumedAt).not.toBeNull();
+      } finally {
+        createSpy.mockRestore();
+      }
+    });
+
     it('keeps the claim rolled back and a same-token retry safe after a simulated Firebase timeout', async () => {
       const payload = uniqueRegisterPayload();
       const originalCreate = firebase.createEmailPasswordUser.bind(firebase);
@@ -2406,10 +2466,15 @@ describe('Auth (e2e)', () => {
         });
       const timeoutOwner = auth as unknown as {
         registrationFirebaseCreationTimeoutMs: number;
+        registrationConflictRecheckMaxWaitMs: number;
       };
       const originalTimeout =
         timeoutOwner.registrationFirebaseCreationTimeoutMs;
+      const originalMaxWait = timeoutOwner.registrationConflictRecheckMaxWaitMs;
       timeoutOwner.registrationFirebaseCreationTimeoutMs = 20;
+      // The retry below meets a fresh, never-resolving hold: shorten its
+      // bounded re-check wait so the test stays fast.
+      timeoutOwner.registrationConflictRecheckMaxWaitMs = 50;
 
       try {
         const { token } = await registerEmailRequest(app, db, payload);
@@ -2425,9 +2490,11 @@ describe('Auth (e2e)', () => {
         expect(record?.consumedAt).toBeNull();
 
         // While the creation outcome is indeterminate the address stays under
-        // its reservation hold, by design: a retry must keep failing with the
-        // stable unavailable error rather than silently duplicating the
-        // identity decision. The claim itself remains un-consumed.
+        // its reservation hold, by design: the retry waits out a bounded
+        // re-check window (shortened for this test) for that hold to resolve
+        // and then keeps failing with the stable unavailable error rather
+        // than silently duplicating the identity decision. The claim itself
+        // remains un-consumed.
         const retry = await postComplete(app, token, payload);
         expect(retry.status).toBe(503);
         expect(retry.body.code).toBe('registration_service_unavailable');
@@ -2454,6 +2521,7 @@ describe('Auth (e2e)', () => {
       } finally {
         releaseFirebaseCreation();
         timeoutOwner.registrationFirebaseCreationTimeoutMs = originalTimeout;
+        timeoutOwner.registrationConflictRecheckMaxWaitMs = originalMaxWait;
         createSpy.mockRestore();
         await db
           .delete(firebaseIdentityReservations)
