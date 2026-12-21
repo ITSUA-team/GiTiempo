@@ -1,6 +1,4 @@
-# Spec Delta
-
-Capability: `chrome-extension` (existing — delta only, no Purpose section)
+# Spec Delta — chrome-extension
 
 ## ADDED Requirements
 
