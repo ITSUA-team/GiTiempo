@@ -1,10 +1,13 @@
 import { ref, type ComputedRef, type Ref } from 'vue';
+import { isCancelledError, type QueryClient } from '@tanstack/vue-query';
 import type {
   ProjectListResponse,
   WorkspaceMemberListResponse,
   WorkspaceMemberResponse,
 } from '@gitiempo/shared';
 
+import { adminMembersKeys, adminProjectsKeys } from '@/lib/query-keys';
+import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import type { MemberProjectAssignmentDiff } from '@/lib/member-management';
 import {
   adminMembersClient,
@@ -17,8 +20,7 @@ import {
 
 interface LoadMembersDataOptions {
   errorAction: string;
-  setError?: boolean;
-  setInitialLoaded?: boolean;
+  force?: boolean;
 }
 
 interface UseWorkspaceMembersDataOptions {
@@ -26,6 +28,7 @@ interface UseWorkspaceMembersDataOptions {
   membersClient?: Pick<AdminMembersClient, 'listMembers'>;
   onError?: (message: string, error: unknown, action: string) => void;
   projectsClient?: Pick<AdminProjectsClient, 'listProjects'>;
+  queryClient: QueryClient;
 }
 
 interface ConfirmedAssignmentChange {
@@ -52,6 +55,29 @@ function updateProjectAssignments(
   });
 }
 
+function updateProjectMemberRoles(
+  projects: ProjectListResponse,
+  members: Iterable<WorkspaceMemberResponse>,
+): ProjectListResponse {
+  const roles = new Map(Array.from(members, ({ userId, role }) => [userId, role]));
+  let changed = false;
+  const updated = projects.map((project) => {
+    if (!project.members.some((member) => roles.has(member.userId) && roles.get(member.userId) !== member.role)) {
+      return project;
+    }
+
+    changed = true;
+    return {
+      ...project,
+      members: project.members.map((member) => ({
+        ...member,
+        role: roles.get(member.userId) ?? member.role,
+      })),
+    };
+  });
+  return changed ? updated : projects;
+}
+
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'An unexpected error occurred';
 }
@@ -61,6 +87,7 @@ export function useWorkspaceMembersData({
   membersClient = adminMembersClient,
   onError,
   projectsClient = adminProjectsClient,
+  queryClient,
 }: UseWorkspaceMembersDataOptions) {
   const members = ref<WorkspaceMemberListResponse>([]);
   const projects = ref<ProjectListResponse>([]);
@@ -68,12 +95,25 @@ export function useWorkspaceMembersData({
   const loadError = ref<string | null>(null);
   const initialLoaded = ref(false);
 
+  let loadedScope: ReturnType<typeof getAdminServerStateScope> | null = null;
   let pendingLoad: {
     updatedMembers: Map<string, WorkspaceMemberResponse>;
     assignmentChanges: ConfirmedAssignmentChange[];
   } | null = null;
 
-  function resetMembersData(): void {
+  function resetMembersData(discardCache = false): void {
+    if (discardCache && loadedScope) {
+      queryClient.removeQueries({ queryKey: adminMembersKeys.list(loadedScope), exact: true });
+      queryClient.removeQueries({ queryKey: adminProjectsKeys.list(loadedScope), exact: true });
+    } else if (loadedScope && (pendingLoad?.updatedMembers.size || pendingLoad?.assignmentChanges.length)) {
+      // Leaving the route also discards its pending response reconciliation.
+      // Require a new read instead of accepting an older result on the next visit.
+      for (const queryKey of [adminMembersKeys.list(loadedScope), adminProjectsKeys.list(loadedScope)]) {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+        void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+      }
+    }
+    loadedScope = null;
     pendingLoad = null;
     members.value = [];
     projects.value = [];
@@ -84,27 +124,34 @@ export function useWorkspaceMembersData({
 
   async function loadMembersData({
     errorAction,
-    setError = false,
-    setInitialLoaded = false,
+    force = false,
   }: LoadMembersDataOptions): Promise<void> {
     if (!accessToken.value) {
       return;
     }
 
     loading.value = true;
-    if (setError) {
-      loadError.value = null;
-    }
+    loadError.value = null;
 
     const currentLoad = {
       updatedMembers: new Map<string, WorkspaceMemberResponse>(),
       assignmentChanges: new Array<ConfirmedAssignmentChange>(),
     };
     pendingLoad = currentLoad;
+    const scope = getAdminServerStateScope(accessToken.value);
+    loadedScope = scope;
+    const membersKey = adminMembersKeys.list(scope);
+    const projectsKey = adminProjectsKeys.list(scope);
+    const freshness = force ? { staleTime: 0 } : {};
     try {
+      if (force) {
+        // A route return during reconciliation must not reuse the pre-mutation lists.
+        queryClient.removeQueries({ queryKey: membersKey, exact: true });
+        queryClient.removeQueries({ queryKey: projectsKey, exact: true });
+      }
       const [membersData, projectsData] = await Promise.all([
-        membersClient.listMembers(),
-        projectsClient.listProjects(),
+        queryClient.fetchQuery({ queryKey: membersKey, queryFn: () => membersClient.listMembers(), ...freshness }),
+        queryClient.fetchQuery({ queryKey: projectsKey, queryFn: () => projectsClient.listProjects(), ...freshness }),
       ]);
 
       if (currentLoad !== pendingLoad) return;
@@ -112,18 +159,28 @@ export function useWorkspaceMembersData({
       // while accepting unrelated changes and removals from the response.
       members.value = membersData.map((member) => currentLoad.updatedMembers.get(member.id) ?? member);
       const memberIds = new Set(membersData.map((member) => member.id));
-      projects.value = currentLoad.assignmentChanges
+      const reconciledProjects = currentLoad.assignmentChanges
         .filter(({ member }) => memberIds.has(member.id))
         .reduce(updateProjectAssignments, projectsData);
-      if (setInitialLoaded) {
-        initialLoaded.value = true;
-      }
+      const updatedProjects = updateProjectMemberRoles(
+        reconciledProjects,
+        [...currentLoad.updatedMembers.values()].filter(member => memberIds.has(member.id)),
+      );
+      projects.value = updatedProjects;
+      if (currentLoad.updatedMembers.size) queryClient.setQueryData(membersKey, members.value);
+      if (updatedProjects !== projectsData) queryClient.setQueryData(projectsKey, projects.value);
+      initialLoaded.value = true;
     } catch (error) {
-      if (currentLoad !== pendingLoad) return;
-      const message = getErrorMessage(error);
-      if (setError) {
-        loadError.value = message;
+      if (currentLoad !== pendingLoad || isCancelledError(error)) return;
+      if (force || currentLoad.updatedMembers.size || currentLoad.assignmentChanges.length) {
+        // The failed pair cannot reconcile confirmed edits. Cancel any surviving
+        // pre-commit read and discard both results before a later consumer mounts.
+        queryClient.removeQueries({ queryKey: membersKey, exact: true });
+        queryClient.removeQueries({ queryKey: projectsKey, exact: true });
       }
+      const message = getErrorMessage(error);
+      initialLoaded.value = false;
+      loadError.value = message;
       onError?.(message, error, errorAction);
     } finally {
       if (currentLoad === pendingLoad) {
@@ -134,12 +191,19 @@ export function useWorkspaceMembersData({
   }
 
   async function refreshMembers(): Promise<void> {
-    await loadMembersData({ errorAction: 'refresh-members' });
+    await loadMembersData({ errorAction: 'refresh-members', force: true });
   }
 
   function updateMember(updated: WorkspaceMemberResponse): void {
     pendingLoad?.updatedMembers.set(updated.id, updated);
+    const scope = getAdminServerStateScope(accessToken.value);
     members.value = members.value.map((member) => member.id === updated.id ? updated : member);
+    queryClient.setQueryData(adminMembersKeys.list(scope), members.value);
+    const updatedProjects = updateProjectMemberRoles(projects.value, [updated]);
+    if (updatedProjects !== projects.value) {
+      projects.value = updatedProjects;
+      queryClient.setQueryData(adminProjectsKeys.list(scope), updatedProjects);
+    }
   }
 
   function applyAssignmentChanges(
@@ -152,6 +216,7 @@ export function useWorkspaceMembersData({
     const confirmed = { member, changes };
     pendingLoad?.assignmentChanges.push(confirmed);
     projects.value = updateProjectAssignments(projects.value, confirmed);
+    queryClient.setQueryData(adminProjectsKeys.list(getAdminServerStateScope(accessToken.value)), projects.value);
     updateMember({
       ...member,
       projectsAssignedCount:

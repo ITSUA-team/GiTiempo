@@ -172,6 +172,7 @@ vi.mock("@/composables/query", async (importOriginal) => {
       data: computed(() => visibleProjectsState.value),
       error: ref(null),
       isPending: computed(() => false),
+      isFetching: computed(() => false),
       refetch: vi.fn(async () => ({ data: [] as ProjectResponse[] })),
     }),
   };

@@ -1,9 +1,9 @@
 import type { ProjectResponse, TaskResponse } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { computed, nextTick, watch, type ComputedRef } from "vue";
+import { focusManager, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/vue-query";
+import { computed, nextTick, onScopeDispose, watch, type ComputedRef } from "vue";
 
-import { userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
+import { getScopeKey, readProjectTasksQueryKey, readVisibleProjectsQueryKey, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import { USER_LIST_QUERY_POLICY } from "@/lib/query-policy";
 import { sortProjectTasks } from "@/lib/projects-page-helpers";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
@@ -21,6 +21,17 @@ interface ProjectTasksSelection {
   tasks: TaskResponse[];
 }
 
+interface FocusTaskSnapshot {
+  query: Query;
+  promise: Promise<unknown> | undefined;
+  refreshResult: "success" | "error" | null;
+}
+
+interface FocusRefresh {
+  tasks: Map<string, FocusTaskSnapshot>;
+  projectVersion: number | null;
+}
+
 export function useProjectsData({
   client,
   enabled,
@@ -33,7 +44,7 @@ export function useProjectsData({
     queryKey: computed(() => userProjectsKeys.visibleProjects(scope.value)),
     enabled,
     queryFn: () => client.listVisibleProjects(),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
   });
   const visibleProjects = computed(() =>
     (projectsQuery.data.value ?? []).filter((project) => project.isActive),
@@ -58,24 +69,128 @@ export function useProjectsData({
       })),
     ),
   });
-  let isManualRefresh = false;
+  let isManualVisibilityRefresh = false;
+  let manualProjectVersion: number | null = null;
   let manualRefreshPromise: Promise<void> | null = null;
+  let scopeGeneration = 0;
+  let focusRefresh: FocusRefresh | null = null;
+  const scopeKey = computed(() => getScopeKey(scope.value));
 
-  watch(
-    () => projectsQuery.dataUpdatedAt.value,
-    async (updatedAt, previousUpdatedAt) => {
-      if (!updatedAt || !previousUpdatedAt || isManualRefresh) {
-        return;
+  // Ownership of individual tasks can change without any change to the
+  // visible project metadata. Capture the current task reads before focus.
+  const unsubscribeFocus = focusManager.subscribe((focused) => {
+    if (!focused || !enabled.value) return;
+
+    focusRefresh = { tasks: new Map(), projectVersion: null };
+    for (const project of visibleProjects.value) {
+      if (project.accessScope !== "own-time") continue;
+      const query = queryClient.getQueryCache().find({
+        exact: true,
+        queryKey: userProjectsKeys.projectTasks(scope.value, project.id, project.accessScope),
+      });
+      if (!query) continue;
+      focusRefresh.tasks.set(project.id, {
+        query,
+        promise: query.promise,
+        refreshResult: null,
+      });
+    }
+  });
+
+  const unsubscribeProjects = queryClient.getQueryCache().subscribe(async (event) => {
+    if (event.type !== "updated") return;
+    const taskScope = readProjectTasksQueryKey(event.query.queryKey);
+    const snapshot = taskScope && focusRefresh?.tasks.get(taskScope.projectId);
+    if (snapshot && event.query === snapshot.query) {
+      if (event.action.type === "fetch" || event.action.type === "invalidate") snapshot.refreshResult = null;
+      else if (snapshot.promise !== event.query.promise && (
+        (event.action.type === "success" && !event.action.manual) || event.action.type === "error"
+      )) snapshot.refreshResult = event.action.type;
+    }
+    const requestScope = readVisibleProjectsQueryKey(event.query.queryKey);
+    if (!requestScope || getScopeKey(requestScope) !== scopeKey.value) return;
+    if (event.action.type === "error") {
+      focusRefresh = null;
+      return;
+    }
+    if (event.action.type !== "success" || event.action.manual) return;
+
+    const refresh = focusRefresh;
+    const generation = scopeGeneration;
+    const version = event.query.state.dataUpdateCount;
+    if (refresh) refresh.projectVersion = version;
+    if (isManualVisibilityRefresh) {
+      manualProjectVersion = version;
+      return;
+    }
+    if (version < 2) {
+      focusRefresh = null;
+      return;
+    }
+
+    await nextTick();
+    if (isManualVisibilityRefresh) return;
+    if (focusRefresh === refresh) focusRefresh = null;
+    if (
+      generation !== scopeGeneration || !enabled.value ||
+      queryClient.getQueryCache().find({ exact: true, queryKey: event.query.queryKey }) !== event.query ||
+      version !== event.query.state.dataUpdateCount
+    ) return;
+
+    await Promise.all(taskQueries.value.flatMap((taskQuery, index) => {
+      const project = visibleProjects.value[index];
+      if (!project) return [];
+      const snapshot = project.accessScope === "own-time" ? refresh?.tasks.get(project.id) : undefined;
+      if (!snapshot && !taskQuery.isStale) return [];
+      return [refreshTaskQuery(taskQuery, project, requestScope, generation, snapshot, taskQuery.isStale)];
+    }));
+  });
+
+  async function refreshTaskQuery(
+    taskQuery: typeof taskQueries.value[number],
+    project: ProjectResponse,
+    requestScope: UserServerStateScope,
+    generation: number,
+    snapshot: FocusTaskSnapshot | undefined,
+    forceRead: boolean,
+  ): Promise<void> {
+    const query = snapshot && queryClient.getQueryCache().find({
+      exact: true,
+      queryKey: userProjectsKeys.projectTasks(requestScope, project.id, project.accessScope),
+    });
+    if (snapshot && query === snapshot.query) {
+      // Reuse a real same-wave GET, including a structurally shared result,
+      // but never let a manual cache write stand in for authorization.
+      if (query.state.fetchStatus === "idle" && (
+        (snapshot.refreshResult === "success" && !query.state.isInvalidated) ||
+        (snapshot.refreshResult === "error" && query.state.status === "error")
+      )) return;
+
+      if (snapshot.promise && query.state.fetchStatus !== "idle" && query.promise === snapshot.promise) {
+        await queryClient.cancelQueries({ exact: true, queryKey: query.queryKey });
+        if (generation !== scopeGeneration || !enabled.value || isManualVisibilityRefresh ||
+            queryClient.getQueryCache().find({ exact: true, queryKey: query.queryKey }) !== query ||
+            !visibleProjects.value.some((candidate) => candidate.id === project.id && candidate.accessScope === project.accessScope)) return;
       }
+      forceRead = true;
+    }
+    if (forceRead) await taskQuery.refetch({ cancelRefetch: false });
+  }
 
-      await nextTick();
-      await Promise.all(
-        taskQueries.value
-          .filter((taskQuery) => taskQuery.isStale)
-          .map((taskQuery) => taskQuery.refetch({ cancelRefetch: false })),
-      );
-    },
-  );
+  watch(scopeKey, () => {
+    scopeGeneration += 1;
+    focusRefresh = null;
+    isManualVisibilityRefresh = false;
+    manualProjectVersion = null;
+    manualRefreshPromise = null;
+    projectAccessScopes.clear();
+  }, { flush: "sync" });
+  onScopeDispose(() => {
+    scopeGeneration += 1;
+    focusRefresh = null;
+    unsubscribeFocus();
+    unsubscribeProjects();
+  });
   const tasksByProjectId = computed(() => {
     const nextTasksByProjectId: Record<string, TaskResponse[]> = {};
 
@@ -143,10 +258,14 @@ export function useProjectsData({
       return manualRefreshPromise;
     }
 
-    isManualRefresh = true;
+    isManualVisibilityRefresh = true;
+    manualProjectVersion = null;
+    const refreshGeneration = scopeGeneration;
     manualRefreshPromise = (async () => {
       try {
         const refreshScope = scope.value;
+        const projectsKey = userProjectsKeys.visibleProjects(refreshScope);
+        const projectsVersion = queryClient.getQueryState(projectsKey)?.dataUpdateCount ?? 0;
         const taskQueryKeysBeforeRefresh = new Set(
           visibleProjects.value.map((project) =>
             JSON.stringify(
@@ -158,16 +277,24 @@ export function useProjectsData({
             ),
           ),
         );
-        await projectsQuery.refetch({ cancelRefetch: false });
-
-        if (
-          scope.value.userId !== refreshScope.userId ||
-          scope.value.workspaceId !== refreshScope.workspaceId
-        ) {
-          return;
+        let currentVersion: number;
+        while (true) {
+          await projectsQuery.refetch({ cancelRefetch: false });
+          await nextTick();
+          if (refreshGeneration !== scopeGeneration || !enabled.value) return;
+          const state = queryClient.getQueryState(projectsKey);
+          if (!state) return;
+          // A concurrent focus check can supersede this manual visibility GET.
+          if (state.fetchStatus !== "idle") continue;
+          if (state.status !== "success" || state.isInvalidated ||
+              state.dataUpdateCount <= projectsVersion || state.dataUpdateCount !== manualProjectVersion) return;
+          currentVersion = state.dataUpdateCount;
+          break;
         }
 
-        await nextTick();
+        const refresh = focusRefresh?.projectVersion === currentVersion ? focusRefresh : null;
+        if (refresh) focusRefresh = null;
+        isManualVisibilityRefresh = false;
         await Promise.all(taskQueries.value.flatMap((taskQuery, index) => {
           const project = visibleProjects.value[index];
 
@@ -180,12 +307,15 @@ export function useProjectsData({
               ),
             ),
           )
-            ? [taskQuery.refetch({ cancelRefetch: false })]
+            ? [refreshTaskQuery(taskQuery, project, refreshScope, refreshGeneration, project.accessScope === "own-time" ? refresh?.tasks.get(project.id) : undefined, true)]
             : [];
         }));
       } finally {
-        isManualRefresh = false;
-        manualRefreshPromise = null;
+        if (refreshGeneration === scopeGeneration) {
+          isManualVisibilityRefresh = false;
+          manualProjectVersion = null;
+          manualRefreshPromise = null;
+        }
       }
     })();
 
@@ -246,10 +376,6 @@ export function useProjectsData({
     nextAccessScopes.forEach((accessScope, projectId) => {
       projectAccessScopes.set(projectId, accessScope);
     });
-  });
-
-  watch(scope, () => {
-    projectAccessScopes.clear();
   });
 
   watch(projectsQuery.error, (error) => {

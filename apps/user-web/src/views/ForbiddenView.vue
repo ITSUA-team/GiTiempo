@@ -7,6 +7,7 @@ import {
 } from "@gitiempo/web-shared";
 import { computed, onMounted, ref } from "vue";
 import { useToast } from "primevue/usetoast";
+import { SessionContextChangedError } from "@gitiempo/web-shared/auth";
 import { useRouter } from "vue-router";
 
 import { routeNames } from "@/router";
@@ -69,6 +70,13 @@ async function handleWorkspaceSwitch(workspaceId: string): Promise<void> {
       );
     }
   } catch (error) {
+    if (!authStore.isAuthenticated) {
+      if (!authStore.isSubmitting && router.currentRoute.value.meta.requiresAuth) {
+        await router.replace({ name: routeNames.login });
+      }
+      return;
+    }
+    if (error instanceof SessionContextChangedError) return;
     appToast.showErrorToast({
       detail: getErrorMessage(error, "Could not switch workspace."),
       error,

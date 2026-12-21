@@ -22,6 +22,8 @@ import {
 } from "@gitiempo/web-shared";
 import { computed, shallowRef, watch } from "vue";
 
+import RefreshVisibleProjectsButton from "./RefreshVisibleProjectsButton.vue";
+
 import {
   isNewTaskLookupOption,
   type TaskLookupOption,
@@ -67,6 +69,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   deleteEntry: [];
+  refreshProjects: [];
   save: [];
   taskSearch: [query: string];
   "update:description": [value: string];
@@ -282,7 +285,7 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
           input-id="time-entry-project"
           :model-value="projectModel"
           option-label="name"
-          :disabled="props.isLoadingProjects || isDialogMutating"
+          :disabled="(props.isLoadingProjects && props.projects.length === 0) || isDialogMutating"
           :invalid="!!props.errors.projectId"
           :loading="props.isLoadingProjects"
           :min-length="0"
@@ -291,6 +294,12 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
           :suggestions="projectSuggestions"
           @complete="handleProjectComplete"
           @update:model-value="handleProjectUpdate"
+        />
+        <RefreshVisibleProjectsButton
+          v-if="props.projectsErrorMessage || props.projects.length === 0"
+          :disabled="isDialogMutating"
+          :loading="props.isLoadingProjects"
+          @refresh="emit('refreshProjects')"
         />
         <small
           v-if="props.errors.projectId"

@@ -3,16 +3,16 @@ import type {
   TimeEntryListQuery,
 } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
+import { skipToken, useQuery } from "@tanstack/vue-query";
 import {
   useOwnTimeEntriesQuery,
   useVisibleProjectsQuery,
 } from "@/composables/query";
-import { computed, nextTick, ref, watch, type ComputedRef } from "vue";
+import { computed, nextTick, type ComputedRef } from "vue";
 
 import { timeEntriesKeys, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
-
-import { getRemovedProjectIds } from "./project-access";
+import type { ProjectVisibilityHistory } from "@/lib/project-visibility-cache";
 
 interface UseTimeEntriesDataOptions {
   client: TimeEntriesClient;
@@ -33,50 +33,24 @@ export function useTimeEntriesData({
     queryKey: computed(() => userProjectsKeys.visibleProjects(scope.value)),
     scope,
   });
+  const visibilityHistory = useQuery<ProjectVisibilityHistory>({
+    queryKey: computed(() => userProjectsKeys.visibilityHistory(scope.value)),
+    queryFn: skipToken,
+  });
   const timeEntriesQuery = useOwnTimeEntriesQuery({
     client,
     enabled,
     query: entryListQuery,
     queryKey: computed(() => timeEntriesKeys.list(scope.value, entryListQuery.value)),
     scope,
+    visibilityHistory: visibilityHistory.data,
   });
 
   const projects = computed(() => visibleProjectsQuery.data.value ?? []);
-  const revokedProjectIds = ref(new Set<string>());
-
-  watch(
-    () => JSON.stringify(scope.value),
-    () => {
-      revokedProjectIds.value = new Set();
-    },
-  );
-  watch(projects, (nextProjects, previousProjects) => {
-    const nextRevokedProjectIds = new Set(revokedProjectIds.value);
-
-    for (const projectId of getRemovedProjectIds(previousProjects, nextProjects)) {
-      nextRevokedProjectIds.add(projectId);
-    }
-
-    for (const project of nextProjects) {
-      nextRevokedProjectIds.delete(project.id);
-    }
-
-    revokedProjectIds.value = nextRevokedProjectIds;
-  });
-  const hasUnauthorizedEntry = computed(() => {
-    if (!timeEntriesQuery.isDataForCurrentScope.value) {
-      return false;
-    }
-
-    return (timeEntriesQuery.data.value?.items ?? []).some(
-      (entry) => revokedProjectIds.value.has(entry.projectId),
-    );
-  });
   const hasSafeEntries = computed(
     () =>
       timeEntriesQuery.isDataForCurrentScope.value &&
-      timeEntriesQuery.data.value !== undefined &&
-      !hasUnauthorizedEntry.value,
+      timeEntriesQuery.data.value !== undefined,
   );
   const entries = computed(() =>
     hasSafeEntries.value ? timeEntriesQuery.data.value?.items ?? [] : [],
@@ -89,10 +63,16 @@ export function useTimeEntriesData({
   const totalRecords = computed(() => entriesMeta.value?.total ?? 0);
   const totalPages = computed(() => entriesMeta.value?.totalPages ?? 0);
   const isFetchingEntries = computed(() => timeEntriesQuery.isFetching.value);
-  const isLoadingEntries = computed(
-    () => timeEntriesQuery.isPending.value && !timeEntriesQuery.isDataForCurrentScope.value,
+  const isAwaitingReconciliation = computed(
+    () => timeEntriesQuery.isPlaceholderData.value &&
+      entries.value.length === 0 &&
+      totalRecords.value > 0,
   );
-  const hasLoadedEntries = computed(() => hasSafeEntries.value);
+  const isLoadingEntries = computed(
+    () => (timeEntriesQuery.isPending.value && !timeEntriesQuery.isDataForCurrentScope.value) ||
+      (isFetchingEntries.value && isAwaitingReconciliation.value),
+  );
+  const hasLoadedEntries = computed(() => hasSafeEntries.value && !isAwaitingReconciliation.value);
   const isRefreshingEntries = computed(
     () => timeEntriesQuery.isFetching.value && hasLoadedEntries.value,
   );
@@ -100,6 +80,9 @@ export function useTimeEntriesData({
     () => hasSafeEntries.value && timeEntriesQuery.isPlaceholderData.value,
   );
   const isLoadingProjects = computed(() => visibleProjectsQuery.isFetching.value);
+  const isInitialLoadingProjects = computed(
+    () => isLoadingProjects.value && visibleProjectsQuery.data.value === undefined,
+  );
   const requestErrorMessage = computed(() =>
     timeEntriesQuery.error.value ? getErrorMessage(timeEntriesQuery.error.value) : null,
   );
@@ -111,7 +94,7 @@ export function useTimeEntriesData({
   const visibleProjects = computed(() => projects.value.filter((project) => project.isActive));
 
   async function ensureProjectsLoaded(force = false): Promise<ProjectResponse[]> {
-    if (!force && projects.value.length > 0) {
+    if (!force && visibleProjectsQuery.data.value !== undefined) {
       return projects.value;
     }
 
@@ -152,6 +135,7 @@ export function useTimeEntriesData({
     isFetchingEntries,
     isLoadingEntries,
     isLoadingProjects,
+    isInitialLoadingProjects,
     isRefreshingEntries,
     isShowingPreviousEntries,
     loadEntries,

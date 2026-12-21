@@ -361,6 +361,25 @@ describe('ReportsView', () => {
     reportMocks.deleteSavedReport.mockReset().mockResolvedValue(undefined);
   });
 
+  it('reconciles saved presets on a fresh route return without invalidating unrelated data', async () => {
+    const client = createTestQueryClient();
+    client.setQueryData(['unrelated'], 'fresh');
+    reportMocks.listSavedReports.mockResolvedValueOnce([{ id: 'old', name: 'Original' }])
+      .mockResolvedValueOnce([{ id: 'new', name: 'Saved elsewhere' }]);
+    let wrapper = mountReportsView(undefined, { queryClient: client });
+    await flushPromises();
+    expect(wrapper.getComponent({ name: 'SavedReportsBar' }).props('presets')).toEqual([{ id: 'old', name: 'Original' }]);
+    wrapper.unmount();
+    wrapper = mountReportsView(undefined, { queryClient: client });
+    await flushPromises();
+    expect(wrapper.getComponent({ name: 'SavedReportsBar' }).props('presets')).toEqual([{ id: 'new', name: 'Saved elsewhere' }]);
+    expect(reportMocks.listSavedReports).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(['unrelated'])).toBe('fresh');
+    expect(client.getQueryState(['unrelated'])?.isInvalidated).toBe(false);
+    wrapper.unmount();
+    client.clear();
+  });
+
   it('reloads presets and clears active actions when switching workspaces', async () => {
     const wrapper = mountReportsView();
     await flushPromises();

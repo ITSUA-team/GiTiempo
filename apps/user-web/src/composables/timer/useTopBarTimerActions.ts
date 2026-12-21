@@ -61,16 +61,23 @@ export function useTopBarTimerActions({
     timerActionErrorMessage.value = null;
   }
 
-  async function handlePrimaryAction(): Promise<boolean> {
+  async function handlePrimaryAction(
+    expectedTimerId = isTimerRunning.value ? summary.currentTimer.value?.id ?? null : null,
+  ): Promise<boolean> {
     timerActionErrorMessage.value = null;
 
-    if (isTimerRunning.value) {
-      const wasCrossWorkspaceTimer = summary.isCrossWorkspaceTimer.value;
-      const expectedTimerId = summary.currentTimer.value?.id;
+    if ((summary.currentTimer.value?.id ?? null) !== expectedTimerId) {
+      appToast.showInfoToast(
+        "Timer status refreshed",
+        summary.currentTimer.value
+          ? "The running timer changed. Please stop the current timer first."
+          : "The running timer changed. Please try again.",
+      );
+      return false;
+    }
 
-      if (!expectedTimerId) {
-        return false;
-      }
+    if (expectedTimerId !== null) {
+      const wasCrossWorkspaceTimer = summary.isCrossWorkspaceTimer.value;
 
       try {
         const stoppedTimer = await stopTimerMutation.mutateAsync({ expectedTimerId });

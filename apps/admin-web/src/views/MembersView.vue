@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
+import { useQueryClient } from '@tanstack/vue-query';
 import {
   StatCard,
   SurfaceCard,
@@ -17,11 +18,13 @@ import { useToasts } from '@/composables/feedback/useToasts';
 import { useMemberAssignmentActions } from '@/composables/members/useMemberAssignmentActions';
 import { useMemberPermissionActions } from '@/composables/members/useMemberPermissionActions';
 import { useMemberRoleActions } from '@/composables/members/useMemberRoleActions';
+import { useMemberMutationCache } from '@/composables/members/useMemberMutationCache';
 import { useMemberRemovalAction } from '@/composables/members/useMemberRemovalAction';
 import { usePendingInviteActions } from '@/composables/members/usePendingInviteActions';
 import { usePendingInvitesData } from '@/composables/members/usePendingInvitesData';
 import { useWorkspaceMembersData } from '@/composables/members/useWorkspaceMembersData';
 import { useMembersTableState } from '@/composables/useMembersTableState';
+import { adminMembersKeys, adminProjectsKeys } from '@/lib/query-keys';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import { deriveMemberManagementStats, type MemberSettingsInput } from '@/lib/member-management';
 import type { MembersTableRow } from '@/lib/members-table';
@@ -42,11 +45,8 @@ const canManageMembers = computed(() => Boolean(
 ));
 const visit = ref(0);
 const getVisit = () => visit.value;
-onScopeDispose(() => {
-  visit.value += 1;
-  resetMembersData();
-  resetInvitesData();
-});
+const queryClient = useQueryClient();
+const trackMutation = useMemberMutationCache(queryClient, getVisit);
 const currentUserId = computed(() => scope.value.userId ?? null);
 
 function notifyMembersError(
@@ -74,6 +74,31 @@ const {
 } = useWorkspaceMembersData({
   accessToken,
   onError: notifyMembersError,
+  queryClient,
+});
+
+// A mutation started on an earlier visit may resolve after this page remounts.
+let cacheRefreshPending = false;
+const stopCacheUpdates = queryClient.getQueryCache().subscribe(event => {
+  if (!canManageMembers.value || cacheRefreshPending ||
+    event.type !== 'updated' || event.action.type !== 'invalidate') return;
+  const cache = queryClient.getQueryCache();
+  const currentScope = scope.value;
+  if (cache.find({ queryKey: adminMembersKeys.list(currentScope), exact: true }) !== event.query &&
+    cache.find({ queryKey: adminProjectsKeys.list(currentScope), exact: true }) !== event.query) return;
+
+  cacheRefreshPending = true;
+  const currentVisit = getVisit();
+  void Promise.resolve().then(async () => {
+    cacheRefreshPending = false;
+    if (currentVisit === getVisit() && canManageMembers.value) await refreshMembers();
+  });
+});
+onScopeDispose(() => {
+  stopCacheUpdates();
+  visit.value += 1;
+  resetMembersData();
+  resetInvitesData();
 });
 
 const {
@@ -122,6 +147,7 @@ const { handleAssignmentsSubmitted } =
   useMemberAssignmentActions({
     accessToken,
     getVisit,
+    trackMutation,
     onSaved(member, changes) {
       applyAssignmentChanges(member, changes);
       collapseMemberRow(member);
@@ -133,11 +159,13 @@ const { handleAssignmentsSubmitted } =
 
 const { saveRole } = useMemberRoleActions({
   getVisit,
+  trackMutation,
   onError: notifyMembersError,
 });
 const { handleUpdateInvoicePermission, updatingPermissionMemberId } = useMemberPermissionActions({
   accessToken,
   getVisit,
+  trackMutation,
   onError: notifyMembersError,
   onSaved: updateMember,
   refreshMembers,
@@ -173,6 +201,7 @@ async function saveMemberSettings(row: MembersTableRow, input: MemberSettingsInp
 const { handleRemoveMember } = useMemberRemovalAction({
   accessToken,
   getVisit,
+  trackMutation,
   onError: notifyMembersError,
   refreshMembers,
   requireConfirmation,
@@ -193,12 +222,11 @@ const {
   requireConfirmation,
 });
 
-async function fetchAll(): Promise<void> {
+async function fetchAll(force = false): Promise<void> {
   await Promise.all([
     loadMembersData({
       errorAction: 'load-members',
-      setError: true,
-      setInitialLoaded: true,
+      force,
     }),
     loadInvites({
       errorAction: 'load-pending-invites',
@@ -228,7 +256,7 @@ watch(
   ],
   () => {
     visit.value += 1;
-    resetMembersData();
+    resetMembersData(true);
     resetInvitesData();
     inviteDialogVisible.value = false;
     memberTableExpandedRows.value = {};
@@ -265,7 +293,7 @@ watch(
       <RequestErrorCard
         title="Failed to load members"
         :message="loadError"
-        @retry="fetchAll"
+        @retry="fetchAll(true)"
       />
     </template>
 

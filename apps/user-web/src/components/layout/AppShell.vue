@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { useToast } from "primevue/usetoast";
+import { SessionContextChangedError } from "@gitiempo/web-shared/auth";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import {
   createAppToast,
@@ -48,7 +49,9 @@ const pageName = computed(
 
 async function handleSignOut(): Promise<void> {
   await authStore.logout();
-  await router.push({ name: routeNames.login });
+  if (!authStore.isAuthenticated && !authStore.isSubmitting && route.meta.requiresAuth) {
+    await router.push({ name: routeNames.login });
+  }
 }
 
 async function handleSwitchWorkspace(workspaceId: string): Promise<void> {
@@ -71,6 +74,13 @@ async function handleSwitchWorkspace(workspaceId: string): Promise<void> {
       );
     }
   } catch (error) {
+    if (!authStore.isAuthenticated) {
+      if (!authStore.isSubmitting && route.meta.requiresAuth) {
+        await router.replace({ name: routeNames.login });
+      }
+      return;
+    }
+    if (error instanceof SessionContextChangedError) return;
     appToast.showErrorToast({
       detail: getErrorMessage(error, "Could not switch workspace."),
       error,
@@ -94,7 +104,7 @@ watch(
     try {
       if (isSwitchingWorkspace) {
         const workspace = await getWorkspaceClient().getWorkspace();
-        authStore.setWorkspaceName(workspace.name);
+        if (authStore.accessToken === accessToken) authStore.setWorkspaceName(workspace.name);
         return;
       }
 
@@ -102,9 +112,10 @@ watch(
         getWorkspaceClient().getWorkspace(),
         authStore.loadWorkspaceMemberships(),
       ]);
-      authStore.setWorkspaceName(workspace.name);
+      if (authStore.accessToken === accessToken) authStore.setWorkspaceName(workspace.name);
     } catch (error) {
-      if (isSwitchingWorkspace) {
+      if (isSwitchingWorkspace || error instanceof SessionContextChangedError ||
+        authStore.accessToken !== accessToken) {
         return;
       }
 

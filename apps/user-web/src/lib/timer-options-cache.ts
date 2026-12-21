@@ -14,12 +14,14 @@ export interface PrefetchTimerOptionsInput {
   client: TimeEntriesClient;
   queryClient: QueryClient;
   scope: UserServerStateScope;
+  isCurrentScope?: () => boolean;
 }
 
 export async function prefetchTimerOptions({
   client,
   queryClient,
   scope,
+  isCurrentScope,
 }: PrefetchTimerOptionsInput): Promise<void> {
   const projects = queryClient.prefetchQuery({
     queryKey: userProjectsKeys.visibleProjects(scope),
@@ -29,7 +31,7 @@ export async function prefetchTimerOptions({
 
   const githubProjects = queryClient.prefetchQuery({
     queryKey: timerGithubKeys.boards(scope),
-    queryFn: () => loadOrganizationGitHubProjects({ client }),
+    queryFn: ({ signal }) => loadOrganizationGitHubProjects({ client, signal, isCurrentScope }),
     staleTime: TIMER_OPTIONS_STALE_TIME,
   });
 
