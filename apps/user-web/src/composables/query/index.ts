@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import { useMutation, useQuery, useQueryClient, type PlaceholderDataFunction } from "@tanstack/vue-query";
 import type {
   CreateManualTimeEntryInput,
   CreateTaskInput,
@@ -14,8 +14,9 @@ import type {
   UpdateTaskInput,
   UpdateTimeEntryInput,
 } from "@gitiempo/shared";
-import { computed, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { computed, toValue, watch, type MaybeRefOrGetter } from "vue";
 
+import { captureAuthoritativeReadWave } from "@/lib/authoritative-query-read";
 import {
   timeEntriesKeys,
   timerKeys,
@@ -26,6 +27,7 @@ import {
   type UserServerStateScope,
 } from "@/lib/query-keys";
 import { USER_LIST_QUERY_POLICY } from "@/lib/query-policy";
+import type { ProjectVisibilityHistory } from "@/lib/project-visibility-cache";
 import { reconcileTimeEntryListCaches } from "@/lib/time-entry-query-cache";
 import type { SelectedTaskContext } from "@/lib/top-bar-timer-helpers";
 
@@ -118,6 +120,7 @@ interface UseOwnTimeEntriesQueryOptions extends UserScopedQueryOptions {
   client: OwnTimeEntriesClient;
   query: MaybeRefOrGetter<Partial<TimeEntryListQuery>>;
   queryKey?: MaybeRefOrGetter<QueryKey>;
+  visibilityHistory?: MaybeRefOrGetter<ProjectVisibilityHistory | undefined>;
 }
 
 interface UseVisibleProjectsQueryOptions extends UserScopedQueryOptions {
@@ -181,13 +184,6 @@ function belongsToScope(
   scope: UserServerStateScope,
 ): boolean {
   return JSON.stringify(queryKey[1]) === getScopeKey(scope);
-}
-
-function isSameScope(
-  first: UserServerStateScope,
-  second: UserServerStateScope,
-): boolean {
-  return getScopeKey(first) === getScopeKey(second);
 }
 
 function readCachedEntry(
@@ -312,10 +308,11 @@ async function invalidateQueryKeys(
   );
 }
 
-function createEligibleLastEntryRefreshWave(
+export function createEligibleLastEntryRefreshWave(
   queryClient: ReturnType<typeof useQueryClient>,
   scope: UserServerStateScope,
   keys: QueryKey[],
+  { captureAllDependencies = false, excludePending = false } = {},
 ): EligibleLastEntryRefreshWave | null {
   const currentQuery = queryClient.getQueryCache().find({
     exact: true,
@@ -327,10 +324,14 @@ function createEligibleLastEntryRefreshWave(
   }
 
   const queryVersions: Record<string, number> = {};
+  const preexistingFetches: Record<string, Promise<unknown>> = {};
 
   for (const queryKey of keys) {
     for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
       queryVersions[query.queryHash] = query.state.dataUpdateCount;
+      if (excludePending && query.state.fetchStatus !== "idle" && query.promise) {
+        preexistingFetches[query.queryHash] = query.promise;
+      }
     }
   }
 
@@ -338,7 +339,10 @@ function createEligibleLastEntryRefreshWave(
   // the authoritative post-mutation read for this invalidation wave.
   return {
     currentRawDataUpdateCount: currentQuery.state.dataUpdateCount,
+    ...captureAuthoritativeReadWave(queryClient),
     queryVersions,
+    ...(captureAllDependencies ? { capturesAllDependencies: true } : {}),
+    ...(Object.keys(preexistingFetches).length ? { preexistingFetches } : {}),
   };
 }
 
@@ -454,29 +458,60 @@ async function reconcileTimeEntryCachesAfterTimeEntryMutation(
   }
 }
 
-export const useCurrentTimerQuery = (options: UseCurrentTimerQueryOptions) =>
-  useQuery({
+export const useCurrentTimerQuery = (options: UseCurrentTimerQueryOptions) => {
+  const queryClient = useQueryClient();
+
+  return useQuery({
     queryKey: computed(
       () =>
         toValue(options.queryKey) ??
         timerKeys.currentRaw(toValue(options.scope)),
     ),
     enabled: computed(() => isQueryEnabled(options)),
-    queryFn: ({ signal }) => options.client.getCurrentTimer({ signal }),
-    refetchOnWindowFocus: true,
+    queryFn: ({ signal }) => {
+      const scope = toValue(options.scope);
+      const waveKey = timerKeys.eligibleLastEntryWave(scope);
+      const existingWave = queryClient.getQueryData<EligibleLastEntryRefreshWave>(waveKey);
+      const wave = createEligibleLastEntryRefreshWave(queryClient, scope, [
+        timeEntriesKeys.all(scope),
+        userProjectsKeys.all(scope),
+      ], { captureAllDependencies: true });
+
+      if (
+        wave &&
+        existingWave?.currentRawDataUpdateCount !== wave.currentRawDataUpdateCount
+      ) {
+        queryClient.setQueryData(waveKey, wave);
+      }
+
+      return options.client.getCurrentTimer({ signal });
+    },
+    refetchOnWindowFocus: "always",
+    staleTime: 0,
   });
+};
 
 export const useOwnTimeEntriesQuery = (
   options: UseOwnTimeEntriesQueryOptions,
 ) => {
-  const scopeGeneration = ref(0);
+  const queryClient = useQueryClient();
+  let scopeGeneration = 0;
   const scopeKey = computed(() => getScopeKey(toValue(options.scope)));
-  const fulfilledScopeKey = ref<string | null>(null);
+  const visibilityHistory = computed(() => {
+    if (!options.visibilityHistory) return undefined;
+    const history = toValue(options.visibilityHistory);
+    return history?.scopeKey === scopeKey.value
+      ? history
+      : queryClient.getQueryData<ProjectVisibilityHistory>(
+        userProjectsKeys.visibilityHistory(toValue(options.scope)),
+      );
+  });
+  const visibilityRevision = computed(() => visibilityHistory.value?.revision ?? 0);
 
   watch(
     () => scopeKey.value,
     () => {
-      scopeGeneration.value += 1;
+      scopeGeneration += 1;
     },
     { flush: "sync" },
   );
@@ -485,57 +520,75 @@ export const useOwnTimeEntriesQuery = (
       [
         ...(toValue(options.queryKey) ??
           timeEntriesKeys.list(toValue(options.scope), toValue(options.query))),
-        "scope-generation",
-        scopeGeneration.value,
+        ...(options.visibilityHistory ? ["visibility-revision", visibilityRevision.value] : []),
       ] as const,
   );
 
-  const query = useQuery({
-    queryKey,
-    enabled: computed(() => isQueryEnabled(options)),
-    queryFn: async ({ signal }) => {
-      const requestScope = toValue(options.scope);
-      const requestQuery = toValue(options.query);
-      const requestGeneration = scopeGeneration.value;
-      const result = await options.client.listOwnEntries(requestQuery, {
-        signal,
-      });
+  // Recompute the placeholder function when visibility changes: Vue Query
+  // would otherwise reuse the filtered placeholder from a preceding revision.
+  const retainPreviousData = computed<PlaceholderDataFunction<TimeEntryListResponse>>(() => {
+    const currentScope = toValue(options.scope);
+    const history = visibilityHistory.value;
+    const revision = visibilityRevision.value;
+    return (previousData, previousQuery) => {
+      if (!previousData || !previousQuery ||
+        !belongsToScope(previousQuery.queryKey, currentScope)) return undefined;
+      if (!options.visibilityHistory) return previousData;
 
-      if (
-        requestGeneration !== scopeGeneration.value ||
-        !isSameScope(requestScope, toValue(options.scope))
-      ) {
-        throw new DOMException("The request scope changed", "AbortError");
-      }
+      const previousRevision = previousQuery.queryKey.at(-1);
+      if (typeof previousRevision !== "number" || previousRevision > revision) return undefined;
+      if (previousRevision === revision) return previousData;
 
-      fulfilledScopeKey.value = getScopeKey(requestScope);
-      return result;
-    },
-    refetchOnWindowFocus: true,
-    ...USER_LIST_QUERY_POLICY,
-    placeholderData: (previousData, previousQuery) => {
-      const matches =
-        previousQuery &&
-        belongsToScope(previousQuery.queryKey, toValue(options.scope));
-      return matches ? previousData : undefined;
-    },
+      // Keep only the content that has not been revoked since this page was
+      // read. The server owns pagination and the next own-entry page can
+      // authoritatively include the member's historical records.
+      const revokedAt = new Map(Object.entries(history?.revokedAt ?? {}));
+      return {
+        ...previousData,
+        items: previousData.items.filter((entry) =>
+          (revokedAt.get(entry.projectId) ?? 0) <= previousRevision,
+        ),
+      };
+    };
   });
 
-  watch(
-    () => query.data.value,
-    (data) => {
-      if (data && fulfilledScopeKey.value === null) {
-        fulfilledScopeKey.value = scopeKey.value;
-      }
-    },
-    { immediate: true },
-  );
+  const query = useQuery(computed(() => {
+    const requestScopeKey = scopeKey.value;
+    const requestQuery = toValue(options.query);
+    return {
+      queryKey: queryKey.value,
+      enabled: isQueryEnabled(options),
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const requestGeneration = scopeGeneration;
+        if (requestScopeKey !== scopeKey.value) {
+          throw new DOMException("The request scope changed", "AbortError");
+        }
+        const result = await options.client.listOwnEntries(requestQuery, { signal });
+
+        if (signal.aborted || requestGeneration !== scopeGeneration || requestScopeKey !== scopeKey.value) {
+          throw new DOMException("The request scope changed", "AbortError");
+        }
+
+        return result;
+      },
+      // Tag observer results (including same-scope placeholders and cache hits),
+      // not the shared cache. A scope change must never relabel the old data.
+      select: (data: TimeEntryListResponse) => ({ scopeKey: requestScopeKey, data }),
+      refetchOnWindowFocus: true,
+      ...USER_LIST_QUERY_POLICY,
+      placeholderData: retainPreviousData.value,
+    };
+  }));
+  const isDataForCurrentScope = computed(() => query.data.value?.scopeKey === scopeKey.value);
 
   return {
     ...query,
-    isDataForCurrentScope: computed(
-      () => fulfilledScopeKey.value === scopeKey.value,
-    ),
+    data: computed(() => isDataForCurrentScope.value ? query.data.value?.data : undefined),
+    async refetch(...args: Parameters<typeof query.refetch>) {
+      const result = await query.refetch(...args);
+      return { ...result, data: result.data?.scopeKey === scopeKey.value ? result.data.data : undefined };
+    },
+    isDataForCurrentScope,
   };
 };
 
@@ -565,7 +618,7 @@ export const useVisibleProjectsQuery = (
     ),
     enabled: computed(() => isQueryEnabled(options)),
     queryFn: () => options.client.listVisibleProjects(),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
   });
 
 export const useCreateManualTimeEntryMutation = (

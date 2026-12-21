@@ -49,6 +49,8 @@ export function useTimeEntryTaskLookupState({
   }
 
   function resetTaskLookupState(): void {
+    taskRequestId += 1;
+    isLoadingDialogTasks.value = false;
     dialogTaskValue.value = null;
     dialogTaskOptions.value = [];
     dialogTaskSuggestions.value = [];

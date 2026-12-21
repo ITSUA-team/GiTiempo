@@ -3,7 +3,7 @@ import { WorkspaceRoles } from "@gitiempo/shared";
 import { hasAllowedRole } from "@gitiempo/web-shared/router";
 import ConfirmDialog from "primevue/confirmdialog";
 import Toast from "primevue/toast";
-import { onBeforeUnmount, onMounted } from "vue";
+import { onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { routeNames } from "@/constants/routes";
@@ -15,8 +15,31 @@ const route = useRoute();
 const router = useRouter();
 const { errorToast } = useToasts();
 
-async function refreshAuthorizationOnFocus(): Promise<void> {
-  const authorizationChanged = await authStore.refreshAuthorizationContext();
+let pendingFocus: { version: number } | null = null;
+
+async function refreshAuthorization(reconcileRotatedRole = false): Promise<void> {
+  const version = authStore.authorizationContextVersion;
+  if (pendingFocus && (!authStore.isAuthenticated ||
+      (!reconcileRotatedRole && pendingFocus.version === version))) return;
+
+  const operation = { version };
+  pendingFocus = operation;
+  try {
+    const authorizationChanged = await authStore.refreshAuthorizationContext();
+    if (pendingFocus !== operation || authStore.isSubmitting) return;
+    if (version !== authStore.authorizationContextVersion &&
+      (authStore.isAuthenticated || !authorizationChanged)) return;
+    await handleAuthorizationOutcome(authorizationChanged);
+  } finally {
+    if (pendingFocus === operation) pendingFocus = null;
+  }
+}
+
+function refreshAuthorizationOnFocus(): void {
+  void refreshAuthorization();
+}
+
+async function handleAuthorizationOutcome(authorizationChanged: boolean): Promise<void> {
 
   if (!authStore.isAuthenticated && route.matched.some((record) => record.meta.requiresAuth)) {
     await router.replace({ name: routeNames.login });
@@ -48,6 +71,16 @@ async function refreshAuthorizationOnFocus(): Promise<void> {
     return;
   }
 }
+
+watch(
+  [() => authStore.accessToken, () => authStore.authorizationContextVersion],
+  ([token, version], [previousToken, previousVersion]) => {
+    if (token && previousToken && token !== previousToken && version === previousVersion &&
+        authStore.hasTokenRoleMismatch && !authStore.switchingWorkspaceId && !authStore.isSubmitting) {
+      void refreshAuthorization(true);
+    }
+  },
+);
 
 onMounted(() => {
   window.addEventListener("focus", refreshAuthorizationOnFocus);

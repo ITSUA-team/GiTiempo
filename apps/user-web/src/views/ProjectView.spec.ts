@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { focusManager } from "@tanstack/vue-query";
+import { ApiError } from "@gitiempo/web-shared/http";
 import { readonly, shallowRef } from "vue";
 import type {
   ProjectResponse,
@@ -554,6 +555,31 @@ describe("ProjectView", () => {
       expect(wrapper.find('[data-testid="projects-refresh-error"]').exists()).toBe(false);
     });
     expect(wrapper.find('[data-testid="projects-groups"]').exists()).toBe(true);
+  });
+
+  it("removes project groups after an authoritative denial and freshly loads them on retry", async () => {
+    const client = createClientMock();
+    const project = createProject("project-1", "Project Orion");
+    client.listVisibleProjects
+      .mockResolvedValueOnce([project])
+      .mockRejectedValueOnce(new ApiError("Denied", { status: 403 }))
+      .mockResolvedValueOnce([project]);
+    client.listProjectTasks
+      .mockResolvedValueOnce([createTask("task-1", project.id, "Former task")])
+      .mockResolvedValueOnce([createTask("task-2", project.id, "Current task")]);
+    const { wrapper } = await mountView(client);
+    await waitForProjectsReady(wrapper);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="projects-request-error"]').exists()).toBe(true));
+    expect(wrapper.find('[data-testid="projects-groups"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Former task");
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    await wrapper.get('[data-testid="projects-request-error"] button').trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Current task"));
+    expect(wrapper.text()).not.toContain("Former task");
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(3);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
   });
 
   it("keeps loaded groups mounted while a newly visible project's tasks are pending", async () => {

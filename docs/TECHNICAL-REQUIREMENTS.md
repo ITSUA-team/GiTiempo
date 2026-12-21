@@ -89,7 +89,7 @@ User → Firebase Auth (Google SSO or email/password) on frontend
 
 **Refresh flow:** When the access token expires, the frontend calls `POST /auth/refresh` with the refresh token. The backend validates the refresh token, rotates it (invalidates old, issues new), and returns a new access/refresh pair for the current active workspace context.
 
-**CORS:** The backend configures CORS with allowed origins from the `ALLOWED_ORIGINS` environment variable (comma-separated list of web app URLs and exact Chrome extension origins such as `chrome-extension://<extension-id>`).
+**CORS:** The backend configures CORS with allowed origins from the `ALLOWED_ORIGINS` environment variable (comma-separated list of web app URLs and exact Chrome extension origins such as `chrome-extension://<extension-id>`). Allowed preflight responses advertise `Access-Control-Max-Age: 7200` (seconds); credentials, allowed methods, allowed request headers and exposed response headers retain the existing policy. Unlisted origins and an empty allowlist grant no cross-origin access. A cached preflight does not replace authentication or authorization on protected requests.
 
 ### 2.3 GitHub identity, OAuth discovery and App data access
 

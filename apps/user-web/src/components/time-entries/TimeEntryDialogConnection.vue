@@ -15,6 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   deleteEntry: [];
+  refreshProjects: [];
 }>();
 </script>
 
@@ -46,6 +47,7 @@ const emit = defineEmits<{
     :value-is-billable="props.dialog.dialogIsBillable.value"
     @close="props.dialog.closeDialog"
     @delete-entry="emit('deleteEntry')"
+    @refresh-projects="emit('refreshProjects')"
     @save="void props.workflow.saveDialog()"
     @task-search="props.workflow.handleDialogTaskSearch"
     @update:description="props.dialog.setDescription"

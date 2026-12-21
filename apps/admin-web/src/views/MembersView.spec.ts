@@ -4,10 +4,15 @@ import PrimeVue from 'primevue/config';
 import Tooltip from 'primevue/tooltip';
 import { routerKey } from 'vue-router';
 import { ApiError } from '@gitiempo/web-shared/http';
+import { clearRefreshToken, setRefreshToken } from '@gitiempo/web-shared/session-storage';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
 import { useAuthStore } from '@/stores/auth';
+import { adminMembersKeys, adminProjectsKeys } from '@/lib/query-keys';
+import { getAdminServerStateScope } from '@/lib/server-state-scope';
+import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
+import { getAuthRuntime } from '@/services/auth-runtime';
 
 const testMocks = vi.hoisted(() => ({
   replaceRoute: vi.fn(),
@@ -216,8 +221,7 @@ const adminProfile = {
   updatedAt: '2026-05-01T10:00:00.000Z',
 };
 
-function mountMembersView(token = workspaceToken('A'), realEditor = false) {
-  const pinia = createPinia();
+function mountMembersView(token = workspaceToken('A'), realEditor = false, queryClient = createTestQueryClient(), pinia = createPinia()) {
   setActivePinia(pinia);
 
   const authStore = useAuthStore(pinia);
@@ -227,7 +231,7 @@ function mountMembersView(token = workspaceToken('A'), realEditor = false) {
   return mount(MembersView, {
     global: {
       directives: { tooltip: Tooltip },
-      plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+      plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(queryClient)],
       provide: { [routerKey as symbol]: { replace: testMocks.replaceRoute } },
       stubs: realEditor ? { ...membersViewStubs, MembersTable: false, MemberEditForm: false } : membersViewStubs,
     },
@@ -253,6 +257,86 @@ describe('MembersView', () => {
 
     testMocks.assignMember.mockResolvedValue(undefined);
     testMocks.removeAssignment.mockResolvedValue(undefined);
+  });
+
+  it('reuses the ordinary members and project reads on same-scope route return until 30 seconds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const client = createTestQueryClient();
+    testMocks.listMembers.mockResolvedValue([createMember()]);
+    testMocks.listProjects.mockResolvedValue([]);
+    testMocks.listInvites.mockResolvedValue([]);
+    try {
+      const reads = [testMocks.listMembers, testMocks.listProjects];
+      let wrapper = mountMembersView(workspaceToken('A'), false, client);
+      await flushPromises();
+      const completedAt = Date.now();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(1));
+      wrapper.unmount();
+
+      vi.setSystemTime(completedAt + 29_999);
+      wrapper = mountMembersView(workspaceToken('A'), false, client);
+      await flushPromises();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(1));
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')).toHaveLength(1);
+      wrapper.unmount();
+
+      vi.setSystemTime(completedAt + 30_000);
+      wrapper = mountMembersView(workspaceToken('A'), false, client);
+      await flushPromises();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(2));
+      wrapper.unmount();
+
+      wrapper = mountMembersView(workspaceToken('B'), false, client);
+      await flushPromises();
+      reads.forEach(read => expect(read).toHaveBeenCalledTimes(3));
+      wrapper.unmount();
+    } finally {
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it('updates the role of an assigned project member without rereading either list', async () => {
+    const client = createTestQueryClient();
+    const member = { ...createMember(), workspaceId: 'A' };
+    const projectMember = {
+      userId: member.userId,
+      avatarUrl: null,
+      displayName: member.displayName,
+      email: member.email,
+      role: member.role,
+    };
+    const project = { id: 'project-1', name: 'Orion', isActive: true, members: [projectMember] };
+    const token = workspaceToken('A');
+    const key = adminProjectsKeys.list(getAdminServerStateScope(token));
+    testMocks.listMembers.mockResolvedValue([member]);
+    testMocks.listProjects.mockResolvedValue([project]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.updateMemberRole.mockResolvedValue({ ...member, role: 'member' });
+    let wrapper = mountMembersView(token, false, client);
+    try {
+      await flushPromises();
+      await wrapper.get('[data-testid="member-edit-intent"]').trigger('click');
+      wrapper.getComponent({ name: 'MemberEditForm' }).vm.$emit('save', { role: 'member' });
+      await flushPromises();
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')[0].member.role).toBe('member');
+      expect(client.getQueryData(key)).toEqual([
+        { ...project, members: [{ ...projectMember, role: 'member' }] },
+      ]);
+
+      wrapper.unmount();
+      wrapper = mountMembersView(token, false, client);
+      await flushPromises();
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')[0].member.role).toBe('member');
+      expect(client.getQueryData(key)).toEqual([
+        { ...project, members: [{ ...projectMember, role: 'member' }] },
+      ]);
+      expect(testMocks.listMembers).toHaveBeenCalledOnce();
+      expect(testMocks.listProjects).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+      client.clear();
+    }
   });
 
   it.each([false, true])('promotes another member and retains their admin role until a demotion succeeds (mobile=%s)', async (mobile) => {
@@ -490,6 +574,112 @@ describe('MembersView', () => {
     expect(wrapper.find('[data-testid="members-table"]').exists()).toBe(false);
     expect(testMocks.updateMemberRole).toHaveBeenCalledOnce();
     wrapper.unmount();
+  });
+
+  it.each(['permission', 'removal'] as const)('reconciles a committed %s after leaving the Members route', async (mutation) => {
+    const client = createTestQueryClient();
+    const member = { ...createMember(), workspaceId: 'A' };
+    const updated = { ...member, canViewInvoices: true };
+    const pending = createDeferred<typeof member>();
+    testMocks.listMembers.mockResolvedValueOnce([member]).mockResolvedValueOnce(mutation === 'removal' ? [] : [updated]);
+    testMocks.listProjects.mockResolvedValue([]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.updateMemberPermissions.mockReturnValue(pending.promise);
+    testMocks.removeMember.mockReturnValue(pending.promise);
+    client.setQueryData(['unrelated'], 'fresh');
+    let wrapper = mountMembersView(workspaceToken('A'), false, client);
+    await flushPromises();
+    await wrapper.get('[data-testid="member-edit-intent"]').trigger('click');
+    if (mutation === 'permission') {
+      await wrapper.get('[data-testid="member-edit-invoice-permission-toggle"]').trigger('click');
+    } else {
+      await wrapper.get('[data-testid="member-edit-remove"]').trigger('click');
+      const accept = testMocks.requireConfirmation.mock.calls[0]?.[3] as () => Promise<void>;
+      void accept();
+    }
+    wrapper.unmount();
+
+    // Exercise both a new visit already mounted before commit and a later return.
+    if (mutation === 'permission') {
+      wrapper = mountMembersView(workspaceToken('A'), false, client);
+      await flushPromises();
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
+      pending.resolve(updated);
+      await flushPromises();
+    } else {
+      pending.resolve(updated);
+      await flushPromises();
+      wrapper = mountMembersView(workspaceToken('A'), false, client);
+      await flushPromises();
+    }
+
+    const rows = wrapper.getComponent({ name: 'MembersTable' }).props('rows');
+    if (mutation === 'permission') expect(rows[0].member.canViewInvoices).toBe(true);
+    else expect(rows).toHaveLength(0);
+    expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(['unrelated'])).toBe('fresh');
+    expect(client.getQueryState(['unrelated'])?.isInvalidated).toBe(false);
+    wrapper.unmount();
+    client.clear();
+  });
+
+  it.each(['success', 'failure'] as const)('replaces an in-flight pre-commit GET on a returning Members page (%s)', async (outcome) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const client = createTestQueryClient();
+    const member = { ...createMember(), workspaceId: 'A' };
+    const updated = { ...member, canViewInvoices: true };
+    const pending = createDeferred<typeof member>();
+    const olderRead = createDeferred<typeof member[]>();
+    testMocks.listMembers
+      .mockResolvedValueOnce([member])
+      .mockReturnValueOnce(olderRead.promise);
+    if (outcome === 'failure') {
+      testMocks.listMembers.mockRejectedValueOnce(new ApiError('Members temporarily unavailable', { status: 503 }));
+    }
+    testMocks.listMembers.mockResolvedValueOnce([updated]);
+    testMocks.listProjects.mockResolvedValue([]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.updateMemberPermissions.mockReturnValue(pending.promise);
+    let wrapper = mountMembersView(workspaceToken('A'), false, client);
+    try {
+      await flushPromises();
+      await wrapper.get('[data-testid="member-edit-intent"]').trigger('click');
+      await wrapper.get('[data-testid="member-edit-invoice-permission-toggle"]').trigger('click');
+      wrapper.unmount();
+
+      vi.setSystemTime(Date.now() + 30_000);
+      wrapper = mountMembersView(workspaceToken('A'), false, client);
+      await flushPromises();
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
+      pending.resolve(updated);
+      await flushPromises();
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(3);
+      if (outcome === 'failure') {
+        expect(wrapper.text()).toContain('Failed to load members');
+        expect(wrapper.text()).toContain('Members temporarily unavailable');
+        expect(wrapper.findComponent({ name: 'MembersTable' }).exists()).toBe(false);
+        olderRead.resolve([member]);
+        await flushPromises();
+        expect(wrapper.text()).toContain('Failed to load members');
+        expect(wrapper.findComponent({ name: 'MembersTable' }).exists()).toBe(false);
+
+        await wrapper.get('button').trigger('click');
+        await flushPromises();
+        expect(testMocks.listMembers).toHaveBeenCalledTimes(4);
+        expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')[0].member.canViewInvoices).toBe(true);
+        expect(testMocks.errorToast).toHaveBeenCalledTimes(1);
+        return;
+      }
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')[0].member.canViewInvoices).toBe(true);
+      olderRead.resolve([member]);
+      await flushPromises();
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')[0].member.canViewInvoices).toBe(true);
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      client.clear();
+      vi.useRealTimers();
+    }
   });
 
   it('clears permission saving on a workspace switch and isolates the next save', async () => {
@@ -771,7 +961,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -855,7 +1045,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -898,7 +1088,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -949,6 +1139,141 @@ describe('MembersView', () => {
     expect(testMocks.removeMember).toHaveBeenCalledWith('member-remove');
     expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
     expect(testMocks.successToast).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a removed member or its old project assignments after failed reconciliation', async () => {
+    const token = workspaceToken('A');
+    const scope = getAdminServerStateScope(token);
+    const client = createTestQueryClient();
+    const member = { ...createMember(), workspaceId: 'A' };
+    const project = { id: 'project-1', name: 'Orion', isActive: true, members: [member] };
+    testMocks.listMembers
+      .mockResolvedValueOnce([member])
+      .mockRejectedValueOnce(new ApiError('Members temporarily unavailable', { status: 503 }))
+      .mockResolvedValueOnce([]);
+    testMocks.listProjects.mockResolvedValueOnce([project])
+      .mockResolvedValueOnce([{ ...project, members: [] }])
+      .mockResolvedValueOnce([{ ...project, members: [] }]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.removeMember.mockResolvedValue(undefined);
+    let wrapper = mountMembersView(token, false, client);
+    try {
+      await flushPromises();
+      await wrapper.get('[data-testid="member-edit-intent"]').trigger('click');
+      await wrapper.get('[data-testid="member-edit-remove"]').trigger('click');
+      const accept = testMocks.requireConfirmation.mock.calls[0]?.[3] as () => Promise<void>;
+      await accept();
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Members temporarily unavailable');
+      expect(wrapper.findComponent({ name: 'MembersTable' }).exists()).toBe(false);
+      expect(client.getQueryData(adminMembersKeys.list(scope))).toBeUndefined();
+      expect(client.getQueryData(adminProjectsKeys.list(scope))).toBeUndefined();
+
+      wrapper.unmount();
+      wrapper = mountMembersView(token, false, client);
+      await flushPromises();
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')).toHaveLength(0);
+      expect(client.getQueryData(adminProjectsKeys.list(scope))).toEqual([{ ...project, members: [] }]);
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(3);
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(3);
+      expect(testMocks.removeMember).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+      client.clear();
+    }
+  });
+
+  it('joins pending post-removal reads on route return without restoring the removed row', async () => {
+    const client = createTestQueryClient();
+    const token = workspaceToken('A');
+    const member = { ...createMember(), workspaceId: 'A' };
+    const postRemovalMembers = createDeferred<typeof member[]>();
+    testMocks.listMembers
+      .mockResolvedValueOnce([member])
+      .mockReturnValueOnce(postRemovalMembers.promise);
+    testMocks.listProjects.mockResolvedValue([]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.removeMember.mockResolvedValue(undefined);
+    let wrapper = mountMembersView(token, false, client);
+    try {
+      await flushPromises();
+      await wrapper.get('[data-testid="member-edit-intent"]').trigger('click');
+      await wrapper.get('[data-testid="member-edit-remove"]').trigger('click');
+      const accept = testMocks.requireConfirmation.mock.calls[0]?.[3] as () => Promise<void>;
+      const removal = accept();
+      await flushPromises();
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
+
+      wrapper.unmount();
+      wrapper = mountMembersView(token, false, client);
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'MembersTable' }).exists()).toBe(false);
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+
+      postRemovalMembers.resolve([]);
+      await removal;
+      await flushPromises();
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')).toHaveLength(0);
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+      client.clear();
+    }
+  });
+
+  it('reconciles a detached successful mutation when an intervening workspace switch failed', async () => {
+    const pinia = createPinia();
+    const client = createTestQueryClient();
+    const token = workspaceToken('A');
+    const scope = getAdminServerStateScope(token);
+    const member = { ...createMember(), workspaceId: 'A' };
+    const updated = { ...member, canViewInvoices: true };
+    const permission = createDeferred<typeof updated>();
+    testMocks.listMembers.mockResolvedValueOnce([member]).mockResolvedValueOnce([updated]);
+    testMocks.listProjects.mockResolvedValue([]);
+    testMocks.listInvites.mockResolvedValue([]);
+    testMocks.updateMemberPermissions.mockReturnValueOnce(permission.promise);
+    const failedSwitch = vi.spyOn(getAuthRuntime(), 'switchWorkspace')
+      .mockRejectedValue(new ApiError('Workspace unavailable', { status: 403 }));
+    setRefreshToken('original-credential');
+
+    let wrapper = mountMembersView(token, false, client, pinia);
+    try {
+      await flushPromises();
+      const store = useAuthStore(pinia);
+      const sessionVersion = store.authenticatedSessionVersion;
+      const focusVersion = store.authorizationContextVersion;
+      await wrapper.get('[data-testid="member-edit-intent"]').trigger('click');
+      await wrapper.get('[data-testid="member-edit-invoice-permission-toggle"]').trigger('click');
+      expect(testMocks.updateMemberPermissions).toHaveBeenCalledWith(member.id, { canViewInvoices: true });
+
+      wrapper.unmount();
+      await expect(store.switchWorkspace('B')).rejects.toThrow('Workspace unavailable');
+      expect(store.authorizationContextVersion).toBe(focusVersion + 1);
+      expect(store.authenticatedSessionVersion).toBe(sessionVersion);
+      expect(store.accessToken).toBe(token);
+
+      wrapper = mountMembersView(token, false, client, pinia);
+      await flushPromises();
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
+      expect(client.getQueryData(adminMembersKeys.list(scope))).toEqual([member]);
+
+      permission.resolve(updated);
+      await flushPromises();
+      expect(client.getQueryData(adminMembersKeys.list(scope))).toEqual([updated]);
+      expect(wrapper.getComponent({ name: 'MembersTable' }).props('rows')[0].member.canViewInvoices).toBe(true);
+      expect(testMocks.listMembers).toHaveBeenCalledTimes(2);
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+      expect(testMocks.updateMemberPermissions).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+      client.clear();
+      failedSwitch.mockRestore();
+      clearRefreshToken();
+    }
   });
 
   it('does not remove a member before the confirmation accept callback runs', async () => {
@@ -1247,7 +1572,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -1317,7 +1642,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -1361,7 +1686,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -1410,7 +1735,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });
@@ -1466,7 +1791,7 @@ describe('MembersView', () => {
 
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions]],
+        plugins: [pinia, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin(createTestQueryClient())],
         stubs: membersViewStubs,
       },
     });

@@ -1,0 +1,4447 @@
+{
+  "baseCommit": "67498b64d24c707f3ef2e3390cb5bbe1d883827e",
+  "candidate": "working tree; browser checks staged during repair, final server clock-skew patch covered by regression and full suite",
+  "chrome": "161.0.8219.4",
+  "targeted": {
+    "admin-focus-fixed": [
+      {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "scenario": "shell-first shared membership response 503",
+        "status": "PASS",
+        "assertions": [
+          {
+            "detail": "initial shell has one pending membership GET",
+            "passed": true
+          },
+          {
+            "detail": "focus shares held shell GET instead of issuing second membership read",
+            "passed": true
+          },
+          {
+            "detail": "one shared 503 only",
+            "passed": true
+          },
+          {
+            "detail": "protected content hidden after failed authorization",
+            "passed": true
+          },
+          {
+            "detail": "one visible error toast for the shared failure",
+            "passed": true
+          },
+          {
+            "detail": "subsequent focus recovers real authorized content",
+            "passed": true
+          }
+        ],
+        "toastCount": 1,
+        "memberContentVisible": false,
+        "requests": [
+          {
+            "phase": "initial shell",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/workspace",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 503
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          },
+          {
+            "phase": "focus while shell pending",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "scenario": "shell-first shared membership response 401",
+        "status": "PASS",
+        "assertions": [
+          {
+            "detail": "initial shell has one pending membership GET",
+            "passed": true
+          },
+          {
+            "detail": "focus shares held shell GET instead of issuing second membership read",
+            "passed": true
+          },
+          {
+            "detail": "exactly one recovery renewal and one joined retry",
+            "passed": true
+          },
+          {
+            "detail": "authorized Members remains visible after successful recovery",
+            "passed": true
+          },
+          {
+            "detail": "successful recovery shows no stale error toast",
+            "passed": true
+          },
+          {
+            "detail": "fresh check does not repeat auth reads",
+            "passed": true
+          }
+        ],
+        "toastCount": 0,
+        "memberContentVisible": true,
+        "requests": [
+          {
+            "phase": "initial shell",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/workspace",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 401
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          },
+          {
+            "phase": "focus while shell pending",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/workspace",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "scenario": "shell-first shared membership response 503",
+        "status": "PASS",
+        "assertions": [
+          {
+            "detail": "initial shell has one pending membership GET",
+            "passed": true
+          },
+          {
+            "detail": "focus shares held shell GET instead of issuing second membership read",
+            "passed": true
+          },
+          {
+            "detail": "one shared 503 only",
+            "passed": true
+          },
+          {
+            "detail": "protected content hidden after failed authorization",
+            "passed": true
+          },
+          {
+            "detail": "one visible error toast for the shared failure",
+            "passed": true
+          },
+          {
+            "detail": "subsequent focus recovers real authorized content",
+            "passed": true
+          }
+        ],
+        "toastCount": 1,
+        "memberContentVisible": false,
+        "requests": [
+          {
+            "phase": "initial shell",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/workspace",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 503
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          },
+          {
+            "phase": "focus while shell pending",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "explicit focus retry",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "scenario": "shell-first shared membership response 401",
+        "status": "PASS",
+        "assertions": [
+          {
+            "detail": "initial shell has one pending membership GET",
+            "passed": true
+          },
+          {
+            "detail": "focus shares held shell GET instead of issuing second membership read",
+            "passed": true
+          },
+          {
+            "detail": "exactly one recovery renewal and one joined retry",
+            "passed": true
+          },
+          {
+            "detail": "authorized Members remains visible after successful recovery",
+            "passed": true
+          },
+          {
+            "detail": "successful recovery shows no stale error toast",
+            "passed": true
+          },
+          {
+            "detail": "fresh check does not repeat auth reads",
+            "passed": true
+          }
+        ],
+        "toastCount": 0,
+        "memberContentVisible": true,
+        "requests": [
+          {
+            "phase": "initial shell",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/workspace",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 401
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "initial shell",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          },
+          {
+            "phase": "focus while shell pending",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/workspace",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/members",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/projects",
+            "status": 200
+          },
+          {
+            "phase": "release shared error",
+            "method": "GET",
+            "path": "/invites",
+            "status": 200
+          }
+        ]
+      }
+    ],
+    "login-race-fixed": [
+      {
+        "mode": "user",
+        "outcome": "failure",
+        "status": "PASS",
+        "bAuthenticatedBeforeLateExchange": true,
+        "aRedirectedToLogin": true,
+        "bCredentialPreserved": true,
+        "aProfileReadCount": 0,
+        "bRedirectedToLoginAfterReload": false,
+        "bProtectedViewAfterReload": true,
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/auth/github/session"
+          }
+        ]
+      },
+      {
+        "mode": "user",
+        "outcome": "success",
+        "status": "PASS",
+        "bAuthenticatedBeforeLateExchange": true,
+        "aRedirectedToLogin": true,
+        "bCredentialPreserved": true,
+        "aProfileReadCount": 0,
+        "bRedirectedToLoginAfterReload": false,
+        "bProtectedViewAfterReload": true,
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/auth/github/session"
+          }
+        ]
+      },
+      {
+        "mode": "admin",
+        "outcome": "failure",
+        "status": "PASS",
+        "bAuthenticatedBeforeLateExchange": true,
+        "aRedirectedToLogin": true,
+        "bCredentialPreserved": true,
+        "aProfileReadCount": 0,
+        "bRedirectedToLoginAfterReload": false,
+        "bProtectedViewAfterReload": true,
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/auth/github/session"
+          }
+        ]
+      },
+      {
+        "mode": "admin",
+        "outcome": "success",
+        "status": "PASS",
+        "bAuthenticatedBeforeLateExchange": true,
+        "aRedirectedToLogin": true,
+        "bCredentialPreserved": true,
+        "aProfileReadCount": 0,
+        "bRedirectedToLoginAfterReload": false,
+        "bProtectedViewAfterReload": true,
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/auth/github/session"
+          }
+        ]
+      }
+    ],
+    "stale-tab-logout-user": [
+      {
+        "mode": "user",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "name": "old-tab-logout",
+        "status": "PASS",
+        "apiLogoutCalls": 0,
+        "replacementPreserved": true,
+        "requests": []
+      },
+      {
+        "mode": "user",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "name": "old-tab-logout",
+        "status": "PASS",
+        "apiLogoutCalls": 0,
+        "replacementPreserved": true,
+        "requests": []
+      }
+    ],
+    "stale-tab-logout-admin": [
+      {
+        "mode": "admin",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "name": "old-tab-logout",
+        "status": "PASS",
+        "apiLogoutCalls": 0,
+        "replacementPreserved": true,
+        "requests": []
+      },
+      {
+        "mode": "admin",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "name": "old-tab-logout",
+        "status": "PASS",
+        "apiLogoutCalls": 0,
+        "replacementPreserved": true,
+        "requests": []
+      }
+    ],
+    "entries-fixed-combined": [
+      {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "name": "workspace-switch-fresh-return",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "one controlled switch POST",
+            "pass": true
+          },
+          {
+            "label": "return to destination Time Entries within fresh window reuses cached data",
+            "pass": true
+          },
+          {
+            "label": "destination empty state retained",
+            "pass": true
+          }
+        ],
+        "returningDestinationEntryGets": 0,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "POST",
+            "path": "/auth/switch-workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "projects",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "return",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "B-controlled",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "name": "empty-project-explicit-refresh",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "successful empty project GET",
+            "pass": true
+          },
+          {
+            "label": "fresh cached empty project list has no suggestion",
+            "pass": true
+          },
+          {
+            "label": "fresh successful empty result reused for search",
+            "pass": true
+          },
+          {
+            "label": "one visible page Refresh projects action",
+            "pass": true
+          },
+          {
+            "label": "explicit page refresh sends exactly one successful projects GET",
+            "pass": true
+          },
+          {
+            "label": "explicit page refresh does not reload own entries",
+            "pass": true
+          },
+          {
+            "label": "new authorized project appears after explicit page refresh",
+            "pass": true
+          },
+          {
+            "label": "controlled visibility reset restores successful empty result",
+            "pass": true
+          },
+          {
+            "label": "create dialog opens while projects list is empty",
+            "pass": true
+          },
+          {
+            "label": "opening create dialog reuses fresh successful empty result",
+            "pass": true
+          },
+          {
+            "label": "dialog also reuses successful empty suggestions",
+            "pass": true
+          },
+          {
+            "label": "searching the dialog does not reload cached empty projects",
+            "pass": true
+          },
+          {
+            "label": "one visible dialog Refresh projects action",
+            "pass": true
+          },
+          {
+            "label": "explicit dialog refresh sends exactly one successful projects GET",
+            "pass": true
+          },
+          {
+            "label": "explicit dialog refresh does not reload own entries",
+            "pass": true
+          },
+          {
+            "label": "new authorized project appears in dialog after explicit refresh",
+            "pass": true
+          }
+        ],
+        "projectSearchGets": 0,
+        "pageExplicitRefreshGets": 1,
+        "pageExplicitEntriesGets": 0,
+        "openCreateGets": 0,
+        "dialogExplicitRefreshGets": 1,
+        "dialogExplicitEntriesGets": 0,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "page-explicit-refresh",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "dialog-explicit-refresh",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "name": "task-forbidden-history-suggestions",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "timer bootstrap observed authoritative denied task collection",
+            "pass": true
+          },
+          {
+            "label": "bootstrap-denied historical task is not offered",
+            "pass": true
+          },
+          {
+            "label": "authorized own historical row remains rendered",
+            "pass": true
+          },
+          {
+            "label": "controlled focus recovery authoritatively authorizes task collection",
+            "pass": true
+          },
+          {
+            "label": "previously denied historical task offered again after successful authorization",
+            "pass": true
+          },
+          {
+            "label": "authorized task selected in filter",
+            "pass": true
+          },
+          {
+            "label": "one authoritative task denial on the selected task focus wave",
+            "pass": true
+          },
+          {
+            "label": "selection cleared after task access denial",
+            "pass": true
+          },
+          {
+            "label": "own historical row remains after selected-task denial",
+            "pass": true
+          },
+          {
+            "label": "denied historical task not offered again",
+            "pass": true
+          },
+          {
+            "label": "own historical row still visible after searching denied task",
+            "pass": true
+          }
+        ],
+        "selectedTaskDenialGets": 1,
+        "taskFilterClearedAfter403": true,
+        "deniedTaskSuggestedAgain": false,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          },
+          {
+            "phase": "denied-bootstrap-suggestions",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "select-authorized",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "name": "workspace-switch-fresh-return",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "one controlled switch POST",
+            "pass": true
+          },
+          {
+            "label": "return to destination Time Entries within fresh window reuses cached data",
+            "pass": true
+          },
+          {
+            "label": "destination empty state retained",
+            "pass": true
+          }
+        ],
+        "returningDestinationEntryGets": 0,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "POST",
+            "path": "/auth/switch-workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "switch",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "projects",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "B-controlled",
+            "status": 200
+          },
+          {
+            "phase": "return",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "B-controlled",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "name": "empty-project-explicit-refresh",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "successful empty project GET",
+            "pass": true
+          },
+          {
+            "label": "fresh cached empty project list has no suggestion",
+            "pass": true
+          },
+          {
+            "label": "fresh successful empty result reused for search",
+            "pass": true
+          },
+          {
+            "label": "one visible page Refresh projects action",
+            "pass": true
+          },
+          {
+            "label": "explicit page refresh sends exactly one successful projects GET",
+            "pass": true
+          },
+          {
+            "label": "explicit page refresh does not reload own entries",
+            "pass": true
+          },
+          {
+            "label": "new authorized project appears after explicit page refresh",
+            "pass": true
+          },
+          {
+            "label": "controlled visibility reset restores successful empty result",
+            "pass": true
+          },
+          {
+            "label": "create dialog opens while projects list is empty",
+            "pass": true
+          },
+          {
+            "label": "opening create dialog reuses fresh successful empty result",
+            "pass": true
+          },
+          {
+            "label": "dialog also reuses successful empty suggestions",
+            "pass": true
+          },
+          {
+            "label": "searching the dialog does not reload cached empty projects",
+            "pass": true
+          },
+          {
+            "label": "one visible dialog Refresh projects action",
+            "pass": true
+          },
+          {
+            "label": "explicit dialog refresh sends exactly one successful projects GET",
+            "pass": true
+          },
+          {
+            "label": "explicit dialog refresh does not reload own entries",
+            "pass": true
+          },
+          {
+            "label": "new authorized project appears in dialog after explicit refresh",
+            "pass": true
+          }
+        ],
+        "projectSearchGets": 0,
+        "pageExplicitRefreshGets": 1,
+        "pageExplicitEntriesGets": 0,
+        "openCreateGets": 0,
+        "dialogExplicitRefreshGets": 1,
+        "dialogExplicitEntriesGets": 0,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "page-explicit-refresh",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-empty-reset",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "dialog-explicit-refresh",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "name": "task-forbidden-history-suggestions",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "timer bootstrap observed authoritative denied task collection",
+            "pass": true
+          },
+          {
+            "label": "bootstrap-denied historical task is not offered",
+            "pass": true
+          },
+          {
+            "label": "authorized own historical row remains rendered",
+            "pass": true
+          },
+          {
+            "label": "controlled focus recovery authoritatively authorizes task collection",
+            "pass": true
+          },
+          {
+            "label": "previously denied historical task offered again after successful authorization",
+            "pass": true
+          },
+          {
+            "label": "authorized task selected in filter",
+            "pass": true
+          },
+          {
+            "label": "one authoritative task denial on the selected task focus wave",
+            "pass": true
+          },
+          {
+            "label": "selection cleared after task access denial",
+            "pass": true
+          },
+          {
+            "label": "own historical row remains after selected-task denial",
+            "pass": true
+          },
+          {
+            "label": "denied historical task not offered again",
+            "pass": true
+          },
+          {
+            "label": "own historical row still visible after searching denied task",
+            "pass": true
+          }
+        ],
+        "selectedTaskDenialGets": 1,
+        "taskFilterClearedAfter403": true,
+        "deniedTaskSuggestedAgain": false,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          },
+          {
+            "phase": "denied-bootstrap-suggestions",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "select-authorized",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          }
+        ]
+      }
+    ],
+    "entries-fixed-f3-final": [
+      {
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "name": "task-forbidden-history-suggestions",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "timer bootstrap observed authoritative denied task collection",
+            "pass": true
+          },
+          {
+            "label": "bootstrap-denied historical task is not offered",
+            "pass": true
+          },
+          {
+            "label": "authorized own historical row remains rendered",
+            "pass": true
+          },
+          {
+            "label": "controlled focus recovery authoritatively authorizes task collection",
+            "pass": true
+          },
+          {
+            "label": "previously denied historical task offered again after successful authorization",
+            "pass": true
+          },
+          {
+            "label": "authorized task selected in filter",
+            "pass": true
+          },
+          {
+            "label": "one authoritative task denial on the selected task focus wave",
+            "pass": true
+          },
+          {
+            "label": "selection cleared after task access denial",
+            "pass": true
+          },
+          {
+            "label": "own historical row remains after selected-task denial",
+            "pass": true
+          },
+          {
+            "label": "denied historical task not offered again",
+            "pass": true
+          },
+          {
+            "label": "own historical row still visible after searching denied task",
+            "pass": true
+          }
+        ],
+        "selectedTaskDenialGets": 1,
+        "taskFilterClearedAfter403": true,
+        "deniedTaskSuggestedAgain": false,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          },
+          {
+            "phase": "denied-bootstrap-suggestions",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "select-authorized",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          }
+        ]
+      },
+      {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "name": "task-forbidden-history-suggestions",
+        "status": "PASS",
+        "assertions": [
+          {
+            "label": "timer bootstrap observed authoritative denied task collection",
+            "pass": true
+          },
+          {
+            "label": "bootstrap-denied historical task is not offered",
+            "pass": true
+          },
+          {
+            "label": "authorized own historical row remains rendered",
+            "pass": true
+          },
+          {
+            "label": "controlled focus recovery authoritatively authorizes task collection",
+            "pass": true
+          },
+          {
+            "label": "previously denied historical task offered again after successful authorization",
+            "pass": true
+          },
+          {
+            "label": "authorized task selected in filter",
+            "pass": true
+          },
+          {
+            "label": "one authoritative task denial on the selected task focus wave",
+            "pass": true
+          },
+          {
+            "label": "selection cleared after task access denial",
+            "pass": true
+          },
+          {
+            "label": "own historical row remains after selected-task denial",
+            "pass": true
+          },
+          {
+            "label": "denied historical task not offered again",
+            "pass": true
+          },
+          {
+            "label": "own historical row still visible after searching denied task",
+            "pass": true
+          }
+        ],
+        "selectedTaskDenialGets": 1,
+        "taskFilterClearedAfter403": true,
+        "deniedTaskSuggestedAgain": false,
+        "requests": [
+          {
+            "phase": "bootstrap",
+            "method": "POST",
+            "path": "/auth/refresh",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/workspace",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/users/me/workspaces",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/github/owners",
+            "scope": "A-real",
+            "status": 404
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "bootstrap",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          },
+          {
+            "phase": "denied-bootstrap-suggestions",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "controlled-authorized-recovery",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "select-authorized",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries/current",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/time-entries",
+            "scope": "A-real",
+            "status": 200
+          },
+          {
+            "phase": "deny-selected-on-focus",
+            "method": "GET",
+            "path": "/projects/:id/tasks",
+            "scope": "A-real",
+            "status": 403
+          }
+        ]
+      }
+    ],
+    "timer-stale-fixed-results": [
+      {
+        "viewport": {
+          "name": "desktop",
+          "width": 1440,
+          "height": 900
+        },
+        "scenarios": [
+          {
+            "id": "F14-successful-task-removal",
+            "expected": "After authoritative successful task read omits task, reopening picker must not offer it.",
+            "status": "PASS",
+            "evidence": {
+              "initialTaskOffered": true,
+              "authoritativeSuccessfulFilteredReads": 1,
+              "focusTaskGets": 1,
+              "projectsRemovedTask": true,
+              "timerNoEligibleTask": true,
+              "unrelatedTaskPreserved": true,
+              "reopenTaskGets": 0,
+              "staleTaskOffered": false
+            },
+            "requestCounts": {
+              "focus": {
+                "OPTIONS /time-entries/current 204": 1,
+                "OPTIONS /projects 204": 1,
+                "GET /time-entries/current 200": 1,
+                "GET /projects 200": 1,
+                "GET /time-entries?limit=1 200": 1,
+                "OPTIONS /time-entries?limit=1 204": 1,
+                "OPTIONS /projects/:id/tasks 204": 1,
+                "GET /projects/:id/tasks 200": 1
+              },
+              "reopen": {}
+            }
+          },
+          {
+            "id": "F5-within-freshness-control",
+            "expected": "Warm reopening before 30 seconds should preserve task and make zero repeated project-task GETs.",
+            "status": "PASS",
+            "evidence": {
+              "taskOffered": true,
+              "reopenTaskGets": 0
+            },
+            "requestCounts": {}
+          },
+          {
+            "id": "F5-expired-task-picker-cache",
+            "expected": "After >30 seconds since warm cache, next reopen must perform an authoritative task GET and omit removed task.",
+            "status": "PASS",
+            "evidence": {
+              "waitedMs": 32001,
+              "visibilityEventsDuringWait": [],
+              "idleTargetGets": 0,
+              "staleTaskOffered": false,
+              "reopenTaskGets": 1,
+              "authoritativeSuccessfulFilteredReads": 1,
+              "controlledResponseOmissionArmed": true
+            },
+            "requestCounts": {
+              "OPTIONS /projects/:id/tasks 204": 2,
+              "GET /projects/:id/tasks 200": 2
+            }
+          }
+        ],
+        "isolatedServerStillIdle": true
+      },
+      {
+        "viewport": {
+          "name": "mobile",
+          "width": 390,
+          "height": 844
+        },
+        "scenarios": [
+          {
+            "id": "F14-successful-task-removal",
+            "expected": "After authoritative successful task read omits task, reopening picker must not offer it.",
+            "status": "PASS",
+            "evidence": {
+              "initialTaskOffered": true,
+              "authoritativeSuccessfulFilteredReads": 1,
+              "focusTaskGets": 1,
+              "projectsRemovedTask": true,
+              "timerNoEligibleTask": true,
+              "unrelatedTaskPreserved": true,
+              "reopenTaskGets": 0,
+              "staleTaskOffered": false
+            },
+            "requestCounts": {
+              "focus": {
+                "OPTIONS /time-entries/current 204": 1,
+                "OPTIONS /projects 204": 1,
+                "GET /time-entries/current 200": 1,
+                "GET /projects 200": 1,
+                "GET /time-entries?limit=1 200": 1,
+                "OPTIONS /time-entries?limit=1 204": 1,
+                "OPTIONS /projects/:id/tasks 204": 1,
+                "GET /projects/:id/tasks 200": 1
+              },
+              "reopen": {}
+            }
+          },
+          {
+            "id": "F5-within-freshness-control",
+            "expected": "Warm reopening before 30 seconds should preserve task and make zero repeated project-task GETs.",
+            "status": "PASS",
+            "evidence": {
+              "taskOffered": true,
+              "reopenTaskGets": 0
+            },
+            "requestCounts": {}
+          },
+          {
+            "id": "F5-expired-task-picker-cache",
+            "expected": "After >30 seconds since warm cache, next reopen must perform an authoritative task GET and omit removed task.",
+            "status": "PASS",
+            "evidence": {
+              "waitedMs": 32018,
+              "visibilityEventsDuringWait": [],
+              "idleTargetGets": 0,
+              "staleTaskOffered": false,
+              "reopenTaskGets": 1,
+              "authoritativeSuccessfulFilteredReads": 1,
+              "controlledResponseOmissionArmed": true
+            },
+            "requestCounts": {
+              "OPTIONS /projects/:id/tasks 204": 2,
+              "GET /projects/:id/tasks 200": 2
+            }
+          }
+        ],
+        "isolatedServerStillIdle": true
+      }
+    ]
+  },
+  "generalAdmin": [
+    {
+      "viewport": "desktop",
+      "surface": "Settings",
+      "status": "PASS",
+      "scenarios": [
+        {
+          "name": "cold initial",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "successful primary response",
+              "passed": true
+            },
+            {
+              "test": "protected page not redirected",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 3,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 6,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before fresh return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 5,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            },
+            {
+              "test": "zero repeated primary reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "first overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads from unchanged authorization",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh repeated focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero additional authorization reads under 60s",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete stale authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero page reads even when ordinary cache is stale",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "away before stale return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one new primary read on stale route remount",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 3,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one delayed failure injected",
+              "passed": true
+            },
+            {
+              "test": "primary received 503",
+              "passed": true
+            },
+            {
+              "test": "visible explicit retry action",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 3,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 3,
+            "primary": 1
+          }
+        },
+        {
+          "name": "explicit retry after failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "actual fresh successful primary read",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 2,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        }
+      ]
+    },
+    {
+      "viewport": "desktop",
+      "surface": "Reports",
+      "status": "PASS",
+      "scenarios": [
+        {
+          "name": "cold initial",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "successful primary response",
+              "passed": true
+            },
+            {
+              "test": "actual populated report response",
+              "passed": true
+            },
+            {
+              "test": "protected page not redirected",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 3,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 9,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before fresh return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 2,
+            "primary": 1
+          }
+        },
+        {
+          "name": "fresh route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            },
+            {
+              "test": "zero repeated primary reads",
+              "passed": true
+            },
+            {
+              "test": "saved report preset reconciliation is still performed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "first overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads from unchanged authorization",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh repeated focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero additional authorization reads under 60s",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete stale authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero page reads even when ordinary cache is stale",
+              "passed": true
+            },
+            {
+              "test": "keyboard focus remains on report control",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "away before stale return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "stale route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one new primary read on stale route remount",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one delayed failure injected",
+              "passed": true
+            },
+            {
+              "test": "primary received 503",
+              "passed": true
+            },
+            {
+              "test": "visible explicit retry action",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 5,
+            "primary": 1
+          }
+        },
+        {
+          "name": "explicit retry after failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "actual fresh successful primary read",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        }
+      ]
+    },
+    {
+      "viewport": "desktop",
+      "surface": "Invoices",
+      "status": "PASS",
+      "scenarios": [
+        {
+          "name": "cold initial",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "successful primary response",
+              "passed": true
+            },
+            {
+              "test": "correct seeded list count",
+              "passed": true
+            },
+            {
+              "test": "correct seeded list content visible",
+              "passed": true
+            },
+            {
+              "test": "protected page not redirected",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 6,
+            "authorization": 3,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 9,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before fresh return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 4,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            },
+            {
+              "test": "zero repeated primary reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "first overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads from unchanged authorization",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh repeated focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero additional authorization reads under 60s",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete stale authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero page reads even when ordinary cache is stale",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "away before stale return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one new primary read on stale route remount",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one delayed failure injected",
+              "passed": true
+            },
+            {
+              "test": "primary received 503",
+              "passed": true
+            },
+            {
+              "test": "visible explicit retry action",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 5,
+            "primary": 1
+          }
+        },
+        {
+          "name": "explicit retry after failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "actual fresh successful primary read",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 2,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        }
+      ]
+    },
+    {
+      "viewport": "mobile",
+      "surface": "Settings",
+      "status": "PASS",
+      "scenarios": [
+        {
+          "name": "cold initial",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "successful primary response",
+              "passed": true
+            },
+            {
+              "test": "protected page not redirected",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 3,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 6,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before fresh return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 5,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            },
+            {
+              "test": "zero repeated primary reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "first overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads from unchanged authorization",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh repeated focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero additional authorization reads under 60s",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete stale authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero page reads even when ordinary cache is stale",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "away before stale return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one new primary read on stale route remount",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 3,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one delayed failure injected",
+              "passed": true
+            },
+            {
+              "test": "primary received 503",
+              "passed": true
+            },
+            {
+              "test": "visible explicit retry action",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 3,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 3,
+            "primary": 1
+          }
+        },
+        {
+          "name": "explicit retry after failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "actual fresh successful primary read",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 2,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        }
+      ]
+    },
+    {
+      "viewport": "mobile",
+      "surface": "Reports",
+      "status": "PASS",
+      "scenarios": [
+        {
+          "name": "cold initial",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "successful primary response",
+              "passed": true
+            },
+            {
+              "test": "actual populated report response",
+              "passed": true
+            },
+            {
+              "test": "protected page not redirected",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 3,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 9,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before fresh return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 2,
+            "primary": 1
+          }
+        },
+        {
+          "name": "fresh route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            },
+            {
+              "test": "zero repeated primary reads",
+              "passed": true
+            },
+            {
+              "test": "saved report preset reconciliation is still performed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "first overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads from unchanged authorization",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh repeated focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero additional authorization reads under 60s",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete stale authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero page reads even when ordinary cache is stale",
+              "passed": true
+            },
+            {
+              "test": "keyboard focus remains on report control",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "away before stale return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "stale route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one new primary read on stale route remount",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one delayed failure injected",
+              "passed": true
+            },
+            {
+              "test": "primary received 503",
+              "passed": true
+            },
+            {
+              "test": "visible explicit retry action",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 1,
+            "preflight": 5,
+            "primary": 1
+          }
+        },
+        {
+          "name": "explicit retry after failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "actual fresh successful primary read",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 4,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        }
+      ]
+    },
+    {
+      "viewport": "mobile",
+      "surface": "Invoices",
+      "status": "PASS",
+      "scenarios": [
+        {
+          "name": "cold initial",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "successful primary response",
+              "passed": true
+            },
+            {
+              "test": "correct seeded list count",
+              "passed": true
+            },
+            {
+              "test": "correct seeded list content visible",
+              "passed": true
+            },
+            {
+              "test": "protected page not redirected",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 6,
+            "authorization": 3,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 9,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before fresh return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 4,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            },
+            {
+              "test": "zero repeated primary reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "first overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads from unchanged authorization",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "fresh repeated focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "zero additional authorization reads under 60s",
+              "passed": true
+            },
+            {
+              "test": "zero ordinary page reads",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale overlapping focus",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one complete stale authorization pair",
+              "passed": true
+            },
+            {
+              "test": "zero page reads even when ordinary cache is stale",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 0,
+            "authorization": 2,
+            "authPair": [
+              1,
+              1
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "away before stale return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "stale route return",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one new primary read on stale route remount",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        },
+        {
+          "name": "away before injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "dashboard navigation completed",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 0
+          }
+        },
+        {
+          "name": "injected slow failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "one delayed failure injected",
+              "passed": true
+            },
+            {
+              "test": "primary received 503",
+              "passed": true
+            },
+            {
+              "test": "visible explicit retry action",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 5,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 5,
+            "primary": 1
+          }
+        },
+        {
+          "name": "explicit retry after failure",
+          "status": "PASS",
+          "assertions": [
+            {
+              "test": "actual fresh successful primary read",
+              "passed": true
+            }
+          ],
+          "counts": {
+            "ordinary": 2,
+            "authorization": 0,
+            "authPair": [
+              0,
+              0
+            ],
+            "provider": 0,
+            "preset": 0,
+            "preflight": 0,
+            "primary": 1
+          }
+        }
+      ]
+    }
+  ],
+  "generalUser": [
+    {
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      "scenarios": [
+        {
+          "scenario": "populated-projects-initial",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "evidence": {
+            "projectGroups": 1,
+            "layout": "desktop"
+          }
+        },
+        {
+          "scenario": "populated-projects-time-entries-projects-fresh",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "evidence": {
+            "visibleProjectGets": 0,
+            "elapsedUnder30s": true
+          }
+        },
+        {
+          "scenario": "profile-initial",
+          "status": "PASS",
+          "counts": {
+            "GET /github/connection 200": 1,
+            "OPTIONS /github/connection 204": 1
+          },
+          "evidence": {
+            "status": "loaded"
+          }
+        },
+        {
+          "scenario": "profile-fresh-return",
+          "status": "PASS",
+          "counts": {
+            "GET /time-entries/current 200": 1
+          },
+          "evidence": {
+            "statusGets": 0
+          }
+        },
+        {
+          "scenario": "profile-explicit-retry-refresh",
+          "status": "PASS",
+          "counts": {
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "statusGets": 1
+          }
+        },
+        {
+          "scenario": "profile-controlled-callback",
+          "status": "PASS",
+          "counts": {
+            "GET /time-entries/current 200": 2,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "statusGets": 1,
+            "callbackMode": "controlled same-document callback URL; no GitHub OAuth mutation"
+          }
+        },
+        {
+          "scenario": "projects-stale-remount",
+          "status": "PASS",
+          "counts": {
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /time-entries/current 200": 1
+          },
+          "evidence": {
+            "visibleProjectGets": 1,
+            "waitedMs": 30500
+          }
+        },
+        {
+          "scenario": "timer-controlled-external-start-focus",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1
+          },
+          "evidence": {
+            "mode": "controlled running current-timer response based on real seeded entry",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          }
+        },
+        {
+          "scenario": "timer-controlled-stop-access-loss-focus",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1
+          },
+          "evidence": {
+            "mode": "controlled current=null and visible-projects=[] after real initial data",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false,
+            "projectAccessCleared": true
+          }
+        },
+        {
+          "scenario": "empty-projects-initial-controlled",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1
+          },
+          "evidence": {
+            "mode": "controlled 200 []"
+          }
+        },
+        {
+          "scenario": "empty-projects-fresh-return-controlled",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "OPTIONS /time-entries/current 204": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "evidence": {
+            "visibleProjectGets": 0,
+            "mode": "controlled 200 []"
+          }
+        },
+        {
+          "scenario": "projects-slow-failure-retry-controlled",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "evidence": {
+            "mode": "controlled delay 1500ms + 503, then actual server recovery",
+            "loadingObserved": true,
+            "recovered": true
+          }
+        },
+        {
+          "scenario": "profile-failure-retry-controlled",
+          "status": "PASS",
+          "counts": {
+            "GET /github/connection 503": 1,
+            "OPTIONS /github/connection 204": 2,
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "mode": "controlled 503 then real current status",
+            "recovered": true
+          }
+        }
+      ]
+    },
+    {
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "scenarios": [
+        {
+          "scenario": "populated-projects-initial",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "evidence": {
+            "projectGroups": 1,
+            "layout": "mobile"
+          }
+        },
+        {
+          "scenario": "populated-projects-time-entries-projects-fresh",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "evidence": {
+            "visibleProjectGets": 0,
+            "elapsedUnder30s": true
+          }
+        },
+        {
+          "scenario": "profile-initial",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /github/connection 204": 1,
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "status": "loaded"
+          }
+        },
+        {
+          "scenario": "profile-fresh-return",
+          "status": "PASS",
+          "counts": {
+            "GET /time-entries/current 200": 1
+          },
+          "evidence": {
+            "statusGets": 0
+          }
+        },
+        {
+          "scenario": "profile-explicit-retry-refresh",
+          "status": "PASS",
+          "counts": {
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "statusGets": 1
+          }
+        },
+        {
+          "scenario": "profile-controlled-callback",
+          "status": "PASS",
+          "counts": {
+            "GET /time-entries/current 200": 2,
+            "GET /time-entries?limit=1 200": 1,
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "statusGets": 1,
+            "callbackMode": "controlled same-document callback URL; no GitHub OAuth mutation"
+          }
+        },
+        {
+          "scenario": "projects-stale-remount",
+          "status": "PASS",
+          "counts": {
+            "GET /projects 200": 1,
+            "GET /projects/:id/tasks 200": 1,
+            "GET /time-entries/current 200": 1
+          },
+          "evidence": {
+            "visibleProjectGets": 1,
+            "waitedMs": 30500
+          }
+        },
+        {
+          "scenario": "timer-controlled-external-start-focus",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1
+          },
+          "evidence": {
+            "mode": "controlled running current-timer response based on real seeded entry",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": true
+          }
+        },
+        {
+          "scenario": "timer-controlled-stop-access-loss-focus",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /time-entries?limit=1 200": 1
+          },
+          "evidence": {
+            "mode": "controlled current=null and visible-projects=[] after real initial data",
+            "focusMode": "controlled document visibility + window focus events",
+            "elapsedVisible": false,
+            "projectAccessCleared": true
+          }
+        },
+        {
+          "scenario": "empty-projects-initial-controlled",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 1,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 200": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1
+          },
+          "evidence": {
+            "mode": "controlled 200 []"
+          }
+        },
+        {
+          "scenario": "empty-projects-fresh-return-controlled",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /time-entries?limit=20 204": 1,
+            "OPTIONS /time-entries/current 204": 2,
+            "GET /time-entries?limit=20 200": 1,
+            "GET /time-entries/current 200": 2
+          },
+          "evidence": {
+            "visibleProjectGets": 0,
+            "mode": "controlled 200 []"
+          }
+        },
+        {
+          "scenario": "projects-slow-failure-retry-controlled",
+          "status": "PASS",
+          "counts": {
+            "OPTIONS /auth/refresh 204": 1,
+            "POST /auth/refresh 200": 1,
+            "GET /users/me 200": 1,
+            "OPTIONS /users/me 204": 1,
+            "OPTIONS /workspace 204": 1,
+            "OPTIONS /users/me/workspaces 204": 1,
+            "OPTIONS /time-entries/current 204": 1,
+            "OPTIONS /projects 204": 2,
+            "OPTIONS /github/owners 204": 1,
+            "GET /workspace 200": 1,
+            "GET /users/me/workspaces 200": 1,
+            "GET /time-entries/current 200": 1,
+            "GET /projects 503": 1,
+            "GET /github/owners 404": 1,
+            "GET /time-entries?limit=1 200": 1,
+            "OPTIONS /time-entries?limit=1 204": 1,
+            "GET /projects 200": 1,
+            "OPTIONS /projects/:id/tasks 204": 1,
+            "GET /projects/:id/tasks 200": 1
+          },
+          "evidence": {
+            "mode": "controlled delay 1500ms + 503, then actual server recovery",
+            "loadingObserved": true,
+            "recovered": true
+          }
+        },
+        {
+          "scenario": "profile-failure-retry-controlled",
+          "status": "PASS",
+          "counts": {
+            "GET /github/connection 503": 1,
+            "OPTIONS /github/connection 204": 2,
+            "GET /github/connection 200": 1
+          },
+          "evidence": {
+            "mode": "controlled 503 then real current status",
+            "recovered": true
+          }
+        }
+      ]
+    }
+  ],
+  "finalSourceHashes": {
+    "apps/admin-web/src/App.spec.ts": "10cf4c7cb7c19e82e8817eb9c733af954074294d330e30747f601f2b4051d21c",
+    "apps/admin-web/src/stores/auth.ts": "d7486b3b84754bc435900259db432dc47b3e7337b9537a3f37f731ccf15e336d",
+    "apps/user-web/src/components/dashboard/DashboardOverview.spec.ts": "f030139319ce1582ea1783aa6c6d59805c18609df5cb6f2f8d54366e49192cd5",
+    "apps/user-web/src/components/dashboard/DashboardOverview.vue": "09f9afc43b0b73101a908c72506118f0c289e1b650366491259d7c0f266af7ec",
+    "apps/user-web/src/components/time-entries/RefreshVisibleProjectsButton.vue": "a9bc8d894c03d08e185172a3004cd4d2c3961556698669b37c024a61618d35ab",
+    "apps/user-web/src/components/time-entries/TimeEntriesFilters.test.ts": "0f94fb2538ae6ca0652698a047b2fad925f2a12c54a449dbb26c65fceef56491",
+    "apps/user-web/src/components/time-entries/TimeEntriesFilters.vue": "ec15f5d8e2594df62ac462bede3dd01fc3099ae90859f84d81860c58be953c5a",
+    "apps/user-web/src/components/time-entries/TimeEntryDialog.spec.ts": "ef2b7dd8c1d14561e332a00e769bcbe32aa59d528624f8cef616cdf3dcf59ec1",
+    "apps/user-web/src/components/time-entries/TimeEntryDialog.vue": "b8accf21a650a907e13e02baa046716932b9c717891c6ffbe66ac4009d37c242",
+    "apps/user-web/src/components/time-entries/TimeEntryDialogConnection.vue": "ddab7662978c9043ae72956ba83b27e7b3c1402c920f1dd8fb64fdeee8e2758b",
+    "apps/user-web/src/composables/query/index.spec.ts": "11e44220a824c54e5387dee22d17a34306f9b2835b39fb29c1f301205eaf1d41",
+    "apps/user-web/src/composables/query/index.ts": "6d3b42e85dab22bddd4598fe2588302cc049326fff5c75bb64bee7be9b62119f",
+    "apps/user-web/src/composables/time-entries/useTimeEntriesData.spec.ts": "7a3e9d53cf6a1d1973a8f4c969c802ae2c26308eaf3de35bb26877eb798f904a",
+    "apps/user-web/src/composables/timer/useTopBarTaskCreation.ts": "608daf021db2043276844d5c322ddab21e9c669b798ef6162c7c1ba3a8d2f032",
+    "apps/user-web/src/composables/timer/useTopBarTaskOptions.ts": "a0b0a0a885d6a5eef5378eaa52e4ad718cf94f340ad151359dc78c7e49eaf66b",
+    "apps/user-web/src/composables/timer/useTopBarTimer.spec.ts": "f4bd2d3245b49b03338a33d77d3f58abd4a9dd730611b7adddab82b4313da5cd",
+    "apps/user-web/src/lib/query-keys.ts": "9ed3e84e540be8404f2d88b2355d6b829c397992c5b021d0046ec26b5c5ddf1b",
+    "apps/user-web/src/lib/task-lookup-access.spec.ts": "a5a2e75eb62be5a1bf3ac821226e31eab758f7f65e7e6ed4072bb306e97591b2",
+    "apps/user-web/src/lib/task-lookup-access.ts": "cc0958936fb23a7790c923cea0cbbf5f9a2420c556e199601bd85c43533470a2",
+    "apps/user-web/src/query-client.ts": "06ff9c5e39378a9ddc9e99da249883dc29144c5e0ced79d4ac5980dd28bda3ef",
+    "apps/user-web/src/views/TimeEntriesView.spec.ts": "fbfb209e67278c076d80cfd4437b6254d73cc37f02333b64da95ed218422f1fc",
+    "apps/user-web/src/views/TimeEntriesView.vue": "c38ac5ccd94a871b8f58fe8526930e3e946b765bf3d0becc726d034bdb086799",
+    "docs/ui/pages-user.md": "6148095731135d60c56779fdffafcf286913f2f2e7f4f1a7ce50f3b62b33b858",
+    "packages/web-shared/src/auth/session-core.spec.ts": "b77986e69d429462965dac59791da6b5f2e8eeb55a627fc448ccdc3dd3a049df",
+    "packages/web-shared/src/auth/session-core.ts": "5ff46e47d273a3e319aac99c340f2237addddb63f60062904fcef6a2bf94d43e"
+  },
+  "automation": {
+    "typecheck": "PASS",
+    "lint": "PASS with existing warnings",
+    "rootTests": 5271,
+    "apiE2eTests": 634,
+    "productionBuild": "PASS both SPAs",
+    "strictOpenSpec": "PASS",
+    "uncheckedTasks": 0
+  }
+}

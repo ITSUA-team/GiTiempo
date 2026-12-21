@@ -4,6 +4,7 @@ import {
   WorkspaceSwitchDialog,
   getCounterpartWorkspaceAppHref,
 } from "@gitiempo/web-shared";
+import { SessionContextChangedError } from "@gitiempo/web-shared/auth";
 import { hasAllowedRole } from "@gitiempo/web-shared/router";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -49,7 +50,14 @@ onMounted(() => {
     return;
   }
 
-  void authStore.loadWorkspaceMemberships().catch((error) => {
+  void authStore.loadWorkspaceMemberships().catch(async (error) => {
+    if (error instanceof SessionContextChangedError) {
+      if (error.localSessionInvalidated && !authStore.isAuthenticated &&
+        !authStore.isSubmitting && router.currentRoute.value.meta.requiresAuth) {
+        await router.replace({ name: routeNames.login });
+      }
+      return;
+    }
     const message =
       error instanceof Error ? error.message : "Could not load workspaces.";
 
@@ -83,6 +91,13 @@ async function handleWorkspaceSwitch(workspaceId: string): Promise<void> {
       );
     }
   } catch (error) {
+    if (!authStore.isAuthenticated) {
+      if (!authStore.isSubmitting && router.currentRoute.value.meta.requiresAuth) {
+        await router.replace({ name: routeNames.login });
+      }
+      return;
+    }
+    if (error instanceof SessionContextChangedError) return;
     const message =
       error instanceof Error ? error.message : "Could not switch workspace.";
 
