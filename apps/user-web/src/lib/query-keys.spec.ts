@@ -4,6 +4,8 @@ import { QueryClient } from "@tanstack/vue-query";
 import {
   normalizeTimeEntryListQuery,
   getScopeKey,
+  readProjectTaskDetailQueryKey,
+  readProjectTasksQueryKey,
   readTimeEntryListQueryKey,
   timeEntriesKeys,
   timerKeys,
@@ -97,6 +99,28 @@ describe("user-web query keys", () => {
     expect(timerKeys.projectTaskOptions(scope, "project-1", "project")).not.toEqual(
       timerKeys.projectTaskOptions(scope, "project-1", "own-time"),
     );
+  });
+
+  it.each(["project", "own-time", null, undefined] as const)(
+    "reads the complete project-task identity for access scope %s",
+    (accessScope) => {
+      expect(readProjectTasksQueryKey(userProjectsKeys.projectTasks(scope, "project-1", accessScope))).toEqual({
+        scope,
+        projectId: "project-1",
+        accessScope,
+      });
+    },
+  );
+
+  it("distinguishes task-detail keys from project-task keys and rejects partial or malformed keys", () => {
+    const detailKey = userProjectsKeys.taskDetail(scope, "task-1");
+    expect(readProjectTaskDetailQueryKey(detailKey)).toEqual({ scope, taskId: "task-1" });
+    expect(readProjectTasksQueryKey(detailKey)).toBeNull();
+    expect(readProjectTaskDetailQueryKey(userProjectsKeys.projectTasks(scope, "project-1", "project"))).toBeNull();
+    expect(readProjectTasksQueryKey(userProjectsKeys.projectTasksAll(scope, "project-1"))).toBeNull();
+    expect(readProjectTasksQueryKey(userProjectsKeys.projectTasks(scope, null, null))).toBeNull();
+    expect(readProjectTasksQueryKey([...userProjectsKeys.projectTasksAll(scope, "project-1"), "invalid"])).toBeNull();
+    expect(readProjectTaskDetailQueryKey(userProjectsKeys.taskDetail(scope, null))).toBeNull();
   });
 
   it("keeps all-page time-entry keys separate from paginated list keys", () => {

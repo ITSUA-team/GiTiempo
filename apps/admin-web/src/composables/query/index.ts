@@ -390,8 +390,8 @@ export const useWorkspaceMembersQuery = (options: UseWorkspaceMembersQueryOption
   useQuery({
     queryKey: computed(() => adminMembersKeys.list(toValue(options.scope))),
     enabled: computed(() => isQueryEnabled(options)),
-    gcTime: options.gcTime,
-    staleTime: options.staleTime,
+    ...(options.gcTime !== undefined ? { gcTime: options.gcTime } : {}),
+    ...(options.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
     queryFn: () => options.client.listMembers(),
   });
 

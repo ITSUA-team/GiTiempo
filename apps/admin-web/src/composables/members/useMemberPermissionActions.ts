@@ -1,3 +1,4 @@
+import type { TrackMemberMutation } from './useMemberMutationCache';
 import { ref, type ComputedRef, type Ref } from 'vue';
 import type { WorkspaceMemberResponse } from '@gitiempo/shared';
 
@@ -11,6 +12,7 @@ import type { MembersTableRow } from '@/lib/members-table';
 
 interface UseMemberPermissionActionsOptions {
   getVisit?: () => number;
+  trackMutation?: TrackMemberMutation;
   accessToken: Ref<string | null> | ComputedRef<string | null>;
   client?: Pick<AdminMembersClient, 'updateMemberPermissions'>;
   onError: (message: string, error: unknown, action: string) => void;
@@ -21,6 +23,7 @@ interface UseMemberPermissionActionsOptions {
 export function useMemberPermissionActions({
   accessToken,
   getVisit = () => 0,
+  trackMutation,
   client = adminMembersClient,
   onError,
   onSaved,
@@ -37,12 +40,14 @@ export function useMemberPermissionActions({
     }
 
     const visit = getVisit();
+    const cacheMutation = trackMutation?.();
     updatingPermissionMemberId.value = row.member.id;
 
     try {
       const updated = await client.updateMemberPermissions(row.member.id, {
         canViewInvoices: value,
       });
+      cacheMutation?.committed();
       if (visit !== getVisit()) return;
 
       onSaved(updated);
@@ -58,6 +63,7 @@ export function useMemberPermissionActions({
       await refreshMembers();
       if (visit !== getVisit()) return;
     } finally {
+      cacheMutation?.stop();
       if (visit === getVisit()) updatingPermissionMemberId.value = null;
     }
   }

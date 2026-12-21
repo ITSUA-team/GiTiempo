@@ -3,11 +3,14 @@ import { ApiError } from "@gitiempo/web-shared/http";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TimeEntriesClient } from "@/services/time-entries-client";
+import { createTestQueryClient } from "@/test/query-client";
 
 import {
   loadGitHubProjectIssues,
   loadOrganizationGitHubProjects,
 } from "./timer-github-projects";
+import { timerGithubKeys } from "./query-keys";
+import { prefetchTimerOptions, TIMER_OPTIONS_STALE_TIME } from "./timer-options-cache";
 
 function project(
   title: string,
@@ -110,6 +113,7 @@ function clientMock(
   >,
 ): TimeEntriesClient {
   return {
+    listVisibleProjects: vi.fn().mockResolvedValue([]),
     listGitHubOwners:
       overrides.listGitHubOwners ?? vi.fn().mockResolvedValue({ items: [] }),
     listGitHubProjects:
@@ -201,10 +205,9 @@ describe("loadOrganizationGitHubProjects", () => {
         .mockRejectedValue(new Error("GitHub is temporarily unavailable")),
     });
 
-    const result = await loadOrganizationGitHubProjects({ client });
-
-    expect(result.errorMessage).toBe("GitHub is temporarily unavailable");
-    expect(result.projects).toEqual([]);
+    await expect(loadOrganizationGitHubProjects({ client })).rejects.toThrow(
+      "GitHub is temporarily unavailable",
+    );
   });
 
   it("stops at the page cap and reports truncation", async () => {
@@ -313,14 +316,74 @@ describe("loadGitHubProjectIssues", () => {
         .mockRejectedValue(new Error("Project items unavailable")),
     });
 
-    const result = await loadGitHubProjectIssues({
+    await expect(loadGitHubProjectIssues({
       client,
       githubProjectId: "PVT_GiTimpo",
-    });
+    })).rejects.toThrow("Project items unavailable");
+  });
+});
 
-    expect(result.errorMessage).toBe("Project items unavailable");
-    expect(result.issues).toEqual([]);
-    expect(result.draftCount).toBe(0);
+describe("timer GitHub query recovery", () => {
+  const scope = { userId: "user", workspaceId: "workspace" };
+
+  it.each(["owners", "boards"] as const)(
+    "retries a failed %s prefetch on opening the picker and reuses only successful results",
+    async (resource) => {
+      const queryClient = createTestQueryClient();
+      const unavailable = new ApiError("Temporarily unavailable", { status: 503 });
+      const listGitHubOwners = vi.fn().mockResolvedValue(ownersResponse(["ITSUA-team"]));
+      const listGitHubProjects = vi.fn().mockResolvedValue(projectsResponse([project("Board", 7)]));
+      const failingRead = resource === "owners" ? listGitHubOwners : listGitHubProjects;
+      failingRead.mockRejectedValueOnce(unavailable);
+      const client = clientMock({ listGitHubOwners, listGitHubProjects });
+      const queryKey = timerGithubKeys.boards(scope);
+
+      try {
+        await prefetchTimerOptions({ client, queryClient, scope });
+        expect(queryClient.getQueryState(queryKey)?.status).toBe("error");
+        expect(queryClient.getQueryData(queryKey)).toBeUndefined();
+        expect(failingRead).toHaveBeenCalledTimes(1);
+
+        const options = {
+          queryKey,
+          queryFn: () => loadOrganizationGitHubProjects({ client }),
+          staleTime: TIMER_OPTIONS_STALE_TIME,
+        };
+        const recovered = await queryClient.fetchQuery(options);
+        expect(recovered.projects.map(({ title }) => title)).toEqual(["Board"]);
+        expect(queryClient.getQueryState(queryKey)?.status).toBe("success");
+        expect(await queryClient.fetchQuery(options)).toBe(recovered);
+        expect(failingRead).toHaveBeenCalledTimes(2);
+      } finally {
+        queryClient.clear();
+      }
+    },
+  );
+
+  it("retries a failed board issues request on reselection and reuses the recovered response", async () => {
+    const queryClient = createTestQueryClient();
+    const githubProjectId = "PVT_Board";
+    const listGitHubProjectIssues = vi.fn()
+      .mockRejectedValueOnce(new ApiError("Temporarily unavailable", { status: 503 }))
+      .mockResolvedValue(issuesResponse([issueItem("ITSUA-team/GiTiempo", 7, "Recovered issue")]));
+    const client = clientMock({ listGitHubProjectIssues });
+    const options = {
+      queryKey: timerGithubKeys.boardIssues(scope, githubProjectId),
+      queryFn: () => loadGitHubProjectIssues({ client, githubProjectId }),
+      staleTime: TIMER_OPTIONS_STALE_TIME,
+    };
+
+    try {
+      await expect(queryClient.fetchQuery(options)).rejects.toThrow("Temporarily unavailable");
+      expect(queryClient.getQueryState(options.queryKey)?.status).toBe("error");
+      expect(queryClient.getQueryData(options.queryKey)).toBeUndefined();
+      const recovered = await queryClient.fetchQuery(options);
+      expect(recovered.issues.map(({ issueTitle }) => issueTitle)).toEqual(["Recovered issue"]);
+      expect(await queryClient.fetchQuery(options)).toBe(recovered);
+      expect(listGitHubProjectIssues).toHaveBeenCalledTimes(2);
+    } finally {
+      queryClient.clear();
+    }
   });
 });
 

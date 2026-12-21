@@ -237,6 +237,102 @@ describe("useTimeEntryTaskOptions", () => {
     )).toEqual([ownTask]);
   });
 
+  it.each(["workspace", "login", "return"])("stops pending GitHub pagination when the %s changes", async (transition) => {
+    const mounted = mountTaskOptions({
+      project: createProject({ source: "github" }),
+      tasks: [[createTask()]],
+    });
+    wrappers.push(mounted.wrapper);
+    let finishPage!: (response: GitHubRepositoryIssueListResponse) => void;
+    mounted.client.listProjectGitHubIssues.mockImplementationOnce(
+      () => new Promise((resolve) => { finishPage = resolve; }),
+    );
+
+    const result = mounted.taskOptions.loadProjectTaskOptions(projectId);
+    const rejected = expect(result).rejects.toThrow("Your session changed");
+    await flushPromises();
+    expect(mounted.client.listProjectGitHubIssues).toHaveBeenCalledOnce();
+    const firstScope = mounted.scope.value;
+    mounted.scope.value = transition === "login"
+      ? { userId: "new-user", workspaceId: firstScope.workspaceId }
+      : { ...firstScope, workspaceId: "workspace-2" };
+    if (transition === "return") mounted.scope.value = firstScope;
+    finishPage({ items: [], pagination: { hasNextPage: true, limit: 30, nextPageToken: "next" } });
+
+    await rejected;
+    expect(mounted.client.listProjectTasks).toHaveBeenCalledOnce();
+    expect(mounted.client.listProjectGitHubIssues).toHaveBeenCalledOnce();
+  });
+
+  it("does not restart an old task request after login replaces the same scope and clears its cache", async () => {
+    const mounted = mountTaskOptions({ project: createProject({ source: "github" }), tasks: [[createTask()]] });
+    wrappers.push(mounted.wrapper);
+    mounted.queryClient.setQueryData(userProjectsKeys.visibleProjects(mounted.scope.value), [mounted.project.value]);
+    let finishPage!: (response: GitHubRepositoryIssueListResponse) => void;
+    mounted.client.listProjectGitHubIssues.mockImplementationOnce(() => new Promise((resolve) => { finishPage = resolve; }));
+    const result = mounted.taskOptions.loadProjectTaskOptions(projectId);
+    const rejected = expect(result).rejects.toThrow("Your session changed");
+    await flushPromises();
+    mounted.queryClient.clear();
+    mounted.queryClient.setQueryData(userProjectsKeys.visibleProjects(mounted.scope.value), [mounted.project.value]);
+    finishPage({ items: [], pagination: { hasNextPage: true, limit: 30, nextPageToken: "next" } });
+    await rejected;
+    expect(mounted.client.listProjectTasks).toHaveBeenCalledOnce();
+    expect(mounted.client.listProjectGitHubIssues).toHaveBeenCalledOnce();
+  });
+
+  it("does not restart a failed previous-scope task lookup using the destination scope", async () => {
+    const mounted = mountTaskOptions();
+    wrappers.push(mounted.wrapper);
+    let rejectTasks!: (error: Error) => void;
+    mounted.client.listProjectTasks.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectTasks = reject; }));
+    const result = mounted.taskOptions.loadProjectTaskOptions(projectId);
+    const rejected = expect(result).rejects.toThrow("Your session changed");
+    mounted.scope.value = { userId: "user-1", workspaceId: "workspace-2" };
+    rejectTasks(new Error("Old request failed"));
+    await rejected;
+    expect(mounted.client.listProjectTasks).toHaveBeenCalledOnce();
+  });
+
+  it("uses the latest authorized local tasks when another task lookup finishes during GitHub pagination", async () => {
+    const original = createTask();
+    const replacement = createTask({ id: "task-2", title: "Current task" });
+    const mounted = mountTaskOptions({ project: createProject({ source: "github" }), tasks: [[original], [replacement]] });
+    wrappers.push(mounted.wrapper);
+    let finishPage!: (response: GitHubRepositoryIssueListResponse) => void;
+    mounted.client.listProjectGitHubIssues.mockImplementationOnce(() => new Promise((resolve) => { finishPage = resolve; }));
+
+    const load = mounted.taskOptions.loadProjectTaskOptions(projectId);
+    await flushPromises();
+    await mounted.queryClient.fetchQuery({
+      queryKey: userProjectsKeys.projectTasks(mounted.scope.value, projectId, "project"),
+      queryFn: () => mounted.client.listProjectTasks(),
+      staleTime: 0,
+    });
+    finishPage(createGitHubIssueResponse([]));
+
+    await expect(load).resolves.toMatchObject({ taskOptions: [expect.objectContaining({ id: replacement.id })] });
+    expect(mounted.client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(mounted.client.listProjectGitHubIssues).toHaveBeenCalledOnce();
+  });
+
+  it("stops GitHub pagination if the same project's source changes while the page is pending", async () => {
+    const task = createTask();
+    const mounted = mountTaskOptions({ project: createProject({ source: "github" }), tasks: [[task]] });
+    wrappers.push(mounted.wrapper);
+    let finishPage!: (response: GitHubRepositoryIssueListResponse) => void;
+    mounted.client.listProjectGitHubIssues.mockImplementationOnce(() => new Promise((resolve) => { finishPage = resolve; }));
+
+    const load = mounted.taskOptions.loadProjectTaskOptions(projectId);
+    await flushPromises();
+    mounted.project.value = createProject({ source: "manual" });
+    finishPage({ items: [], pagination: { hasNextPage: true, limit: 30, nextPageToken: "next" } });
+
+    await expect(load).resolves.toMatchObject({ taskOptions: [expect.objectContaining({ id: task.id })] });
+    expect(mounted.client.listProjectTasks).toHaveBeenCalledOnce();
+    expect(mounted.client.listProjectGitHubIssues).toHaveBeenCalledOnce();
+  });
+
   it("bypasses local task options after the backing query is invalidated", async () => {
     const firstTask = createTask();
     const refreshedTask = createTask({ id: "task-2", title: "Refreshed task" });

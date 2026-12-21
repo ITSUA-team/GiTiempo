@@ -577,6 +577,7 @@ async function mountView(
           emits: [
             "close",
             "deleteEntry",
+            "refreshProjects",
             "save",
             "taskSearch",
             "update:description",
@@ -592,6 +593,7 @@ async function mountView(
             "endedAt",
             "errors",
             "isDeleting",
+            "isLoadingTasks",
             "isOpen",
             "isReconcilingTarget",
             "isSaving",
@@ -608,7 +610,7 @@ async function mountView(
             },
           },
           template: `
-            <div v-if="isOpen" data-testid="time-entry-dialog">
+            <div v-if="isOpen" data-testid="time-entry-dialog" :data-loading-tasks="String(isLoadingTasks)">
               <p data-testid="dialog-description-value">{{ valueDescription }}</p>
               <p data-testid="dialog-started-value">{{ formatDialogTime(startedAt) }}</p>
               <p data-testid="dialog-ended-value">{{ formatDialogTime(endedAt) }}</p>
@@ -620,6 +622,7 @@ async function mountView(
               <div data-testid="dialog-task-suggestions">
                 <p v-for="suggestion in taskSuggestions" :key="suggestion.id">{{ suggestion.title }}</p>
               </div>
+              <button data-testid="dialog-refresh-projects" type="button" @click="$emit('refreshProjects')">Refresh projects</button>
               <button data-testid="dialog-project-admin" type="button" @click="$emit('update:projectId', '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f1002')">Project</button>
               <button data-testid="dialog-project-github" type="button" @click="$emit('update:projectId', '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f1003')">GitHub project</button>
               <button data-testid="dialog-task-search-empty" type="button" @click="$emit('taskSearch', '')">Search all tasks</button>
@@ -630,6 +633,12 @@ async function mountView(
                 projectId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f1002',
                 title: 'Ship admin polish'
               })">Task</button>
+              <button data-testid="dialog-task-original" type="button" @click="$emit('update:taskValue', {
+                id: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f2001',
+                isActive: true,
+                projectId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f1002',
+                title: 'Original own task'
+              })">Original task</button>
               <button data-testid="dialog-task-github-issue" type="button" @click="$emit('update:taskValue', {
                 defaultBillableForTimeEntries: true,
                 githubIssue: {
@@ -1359,7 +1368,7 @@ describe("TimeEntriesView", () => {
     expect(router.currentRoute.value.query).toEqual({});
   });
 
-  it("restores filters when navigating back to a previously filtered history entry", async () => {
+  it.each([0, 30_000])("restores filters with the appropriate cache freshness when returning after %i ms", async (elapsed) => {
     const client = createClientMock();
     const { router, wrapper } = await mountView(client, {
       initialUrl: `/time-entries?projectId=${TEST_IDS.projectOrion}`,
@@ -1374,6 +1383,8 @@ describe("TimeEntriesView", () => {
       wrapper.get('[data-testid="project-filter-autocomplete"]').attributes("data-model-id"),
     ).toBe(TEST_IDS.projectAdmin);
 
+    const calls = client.listOwnEntries.mock.calls.length;
+    vi.setSystemTime(Date.now() + elapsed);
     await router.back();
     await flushPromises();
 
@@ -1383,8 +1394,9 @@ describe("TimeEntriesView", () => {
     expect(
       wrapper.get('[data-testid="project-filter-autocomplete"]').attributes("data-model-id"),
     ).toBe(TEST_IDS.projectOrion);
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(calls + (elapsed === 0 ? 0 : 1));
     expect(client.listOwnEntries.mock.calls.at(-1)?.[0]).toMatchObject({
-      projectId: TEST_IDS.projectOrion,
+      projectId: elapsed === 0 ? TEST_IDS.projectAdmin : TEST_IDS.projectOrion,
       page: 1,
     });
   });
@@ -1806,6 +1818,108 @@ describe("TimeEntriesView", () => {
     expect(filterSuggestions.text()).not.toContain("Improve reports filters");
   });
 
+  it.each([403, 404])("does not reoffer a denied historical task after a %s", async (status) => {
+    const task = createTask({
+      id: TEST_IDS.taskAdmin,
+      projectId: TEST_IDS.projectAdmin,
+      title: "Ship admin polish",
+    });
+    const client = createClientMock({
+      entriesResponse: createEntryListResponse([
+        createEntry({
+          project: { id: TEST_IDS.projectAdmin, name: "Admin Web" },
+          projectId: TEST_IDS.projectAdmin,
+          task: { id: task.id, title: task.title },
+          taskId: task.id,
+        }),
+        createEntry({ id: TEST_IDS.runningEntry }),
+      ]),
+    });
+    client.listProjectTasks.mockRejectedValueOnce(new ApiError("Task access denied", { status }));
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+
+    const filter = wrapper.get('[data-testid="filter-task-autocomplete"]');
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(filter.text()).toContain(task.title);
+    await wrapper.get('[data-testid="filter-task-select"]').trigger("click");
+    await flushPromises();
+
+    expect(filter.attributes("data-model-id")).toBe("");
+    expect(filter.text()).not.toContain(task.title);
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(filter.text()).not.toContain(task.title);
+    expect(filter.text()).toContain("Improve reports filters");
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+
+    await queryClient.fetchQuery({
+      queryKey: userProjectsKeys.projectTasks({ userId: null, workspaceId: null }, task.projectId, "project"),
+      queryFn: async () => [task],
+      staleTime: 0,
+    });
+    await flushPromises();
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(filter.text()).toContain(task.title);
+  });
+
+  it("does not reoffer a historical task omitted by a successful lookup even with server clock skew", async () => {
+    const task = createTask({
+      id: TEST_IDS.taskAdmin,
+      projectId: TEST_IDS.projectAdmin,
+      title: "Ship admin polish",
+    });
+    const client = createClientMock({
+      entriesResponse: createEntryListResponse([
+        createEntry({
+          createdAt: new Date(Date.now() + 300_000).toISOString(),
+          project: { id: TEST_IDS.projectAdmin, name: "Admin Web" },
+          projectId: TEST_IDS.projectAdmin,
+          task: { id: task.id, title: task.title },
+          taskId: task.id,
+        }),
+      ]),
+    });
+    client.listProjectTasks.mockResolvedValueOnce([]);
+    const { wrapper } = await mountView(client);
+    await flushPromises();
+    const filter = wrapper.get('[data-testid="filter-task-autocomplete"]');
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(filter.text()).toContain(task.title);
+    await wrapper.get('[data-testid="filter-task-select"]').trigger("click");
+    await flushPromises();
+    expect(filter.attributes("data-model-id")).toBe("");
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(filter.text()).not.toContain(task.title);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it("explicitly refreshes a successful empty project list without refetching entries", async () => {
+    const client = createClientMock({ visibleProjects: [] });
+    const { wrapper } = await mountView(client);
+    await flushPromises();
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(1);
+    await wrapper.get('[data-testid="project-filter-search"]').trigger("click");
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(1);
+
+    const refresh = () => wrapper.findAll("button").find((button) => button.text() === "Refresh projects");
+    expect(refresh()).toBeDefined();
+    const listReadsBeforeRefresh = client.listOwnEntries.mock.calls.length;
+    client.listVisibleProjects.mockRejectedValueOnce(new ApiError("Temporarily unavailable", { status: 503 }));
+    await refresh()!.trigger("click");
+    await flushPromises();
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).toContain("Temporarily unavailable");
+
+    client.listVisibleProjects.mockResolvedValueOnce([createProject()]);
+    await refresh()!.trigger("click");
+    await flushPromises();
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(3);
+    expect(refresh()).toBeUndefined();
+    await wrapper.get('[data-testid="project-filter-search"]').trigger("click");
+    expect(wrapper.get('[data-testid="project-filter-autocomplete"]').text()).toContain("Project Orion");
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(listReadsBeforeRefresh);
+  });
+
   it("filters closed tasks from manual entry selection without hiding historical filters", async () => {
     const closedTask = createTask({
       id: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f2999",
@@ -1873,6 +1987,21 @@ describe("TimeEntriesView", () => {
 
     expect(dialogSuggestions.text()).toContain("Ship admin polish");
     expect(dialogSuggestions.text()).not.toContain("Ship closed archive");
+  });
+
+  it("refreshes the empty project list from the open manual entry dialog", async () => {
+    const client = createClientMock({ visibleProjects: [] });
+    const { wrapper } = await mountView(client);
+    await flushPromises();
+
+    await wrapper.get('[data-testid="time-entries-day-create-2026-04-21"]').trigger("click");
+    await flushPromises();
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(1);
+    client.listVisibleProjects.mockResolvedValueOnce([createProject()]);
+    await wrapper.get('[data-testid="dialog-refresh-projects"]').trigger("click");
+    await flushPromises();
+    expect(client.listVisibleProjects).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="time-entry-dialog"]').exists()).toBe(true);
   });
 
   it("shows all open project tasks in the create dialog after an empty task dropdown query", async () => {
@@ -2481,9 +2610,9 @@ describe("TimeEntriesView", () => {
     expect(client.createManualEntry).not.toHaveBeenCalled();
   });
 
-  it("clears project and task filters with their suggestions when project access is revoked", async () => {
+  it.each([200, 403, 404, 503])("reconciles project and task filters and URL on a visible-project response of %i", async (status) => {
     const client = createClientMock();
-    const { queryClient, wrapper } = await mountView(client);
+    const { queryClient, router, wrapper } = await mountView(client, { initialUrl: "/time-entries" });
 
     await flushPromises();
     await wrapper.get('[data-testid="project-filter-search"]').trigger("click");
@@ -2498,15 +2627,49 @@ describe("TimeEntriesView", () => {
     expect(taskFilter.attributes("data-model-id")).toBe(TEST_IDS.taskAdmin);
     expect(projectFilter.text()).toContain("Project Orion");
 
-    queryClient.setQueryData(
-      userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
-      [],
-    );
+    const key = userProjectsKeys.visibleProjects({ userId: null, workspaceId: null });
+    if (status === 200) queryClient.setQueryData(key, []);
+    else await expect(queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: async () => { throw new ApiError("Project read failed", { status }); },
+      staleTime: 0,
+    })).rejects.toThrow("Project read failed");
     await flushPromises();
 
+    if (status === 503) {
+      expect(projectFilter.attributes("data-model-id")).toBe(TEST_IDS.projectAdmin);
+      expect(taskFilter.attributes("data-model-id")).toBe(TEST_IDS.taskAdmin);
+      expect(router.currentRoute.value.query).toEqual({
+        projectId: TEST_IDS.projectAdmin, taskId: TEST_IDS.taskAdmin,
+      });
+      return;
+    }
     expect(projectFilter.attributes("data-model-id")).toBe("");
     expect(taskFilter.attributes("data-model-id")).toBe("");
     expect(projectFilter.text()).not.toContain("Project Orion");
+    expect(router.currentRoute.value.query).toEqual({});
+  });
+
+  it("keeps authorized historical entries without suggesting tasks from revoked projects again", async () => {
+    const client = createClientMock({
+      entriesResponse: createEntryListResponse([createEntry()]),
+    });
+    const { queryClient, wrapper } = await mountView(client);
+    const taskFilter = wrapper.get('[data-testid="filter-task-autocomplete"]');
+    await flushPromises();
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(taskFilter.text()).toContain("Improve reports filters");
+
+    queryClient.setQueryData(
+      userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
+      [createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web" })],
+    );
+    await flushPromises();
+    expect(client.listOwnEntries).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(`[data-testid="time-entry-range-${TEST_IDS.completedEntry}"]`).exists()).toBe(true);
+
+    await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+    expect(taskFilter.text()).not.toContain("Improve reports filters");
   });
 
   it("reloads task suggestions with the narrowed project scope after the dialog reopens", async () => {
@@ -2566,7 +2729,7 @@ describe("TimeEntriesView", () => {
     expect(taskSuggestions).not.toContain("Restricted sibling task");
   });
 
-  it("clears a selected task when project access remains but that task no longer is visible", async () => {
+  it.each([200, 403, 404, 503])("reconciles a selected task when its visible project task read returns %s", async (status) => {
     const client = createClientMock({
       entriesResponse: createEntryListResponse([createEntry()]),
     });
@@ -2580,7 +2743,8 @@ describe("TimeEntriesView", () => {
 
     expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("Ship admin polish");
 
-    client.listProjectTasks.mockResolvedValueOnce([]);
+    if (status === 200) client.listProjectTasks.mockResolvedValueOnce([]);
+    else client.listProjectTasks.mockRejectedValueOnce(new ApiError("Task read failed", { status }));
     queryClient.setQueryData(
       userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
       [
@@ -2595,7 +2759,8 @@ describe("TimeEntriesView", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(status === 503 ? "Ship admin polish" : "");
+    if (status === 503) return;
 
     await wrapper.get('[data-testid="dialog-save"]').trigger("click");
     await flushPromises();
@@ -2644,6 +2809,352 @@ describe("TimeEntriesView", () => {
     expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeUndefined();
   });
 
+  it.each([false, true])("reconciles an edit replacement after own-time access narrows while preserving the original entry (cancel previous focus %s)", async (cancelPreviousFocus) => {
+    const project = createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web" });
+    const original = createTask({ projectId: project.id, title: "Original own task" });
+    const replacement = createTask({ id: TEST_IDS.taskAdmin, projectId: project.id, title: "Ship admin polish" });
+    const entry = createEntry({
+      projectId: project.id, project: { id: project.id, name: project.name },
+      taskId: original.id, task: { id: original.id, title: original.title },
+    });
+    const client = createClientMock({
+      entriesResponse: createEntryListResponse([entry]),
+      visibleProjects: [project, createProject({ id: TEST_IDS.githubProject })],
+      tasksByProject: { [project.id]: [original, replacement] },
+    });
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    await wrapper.get('[data-testid="time-entry-edit-entry-completed"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(replacement.title);
+
+    let resolveTasks!: (tasks: TaskResponse[]) => void;
+    client.listProjectTasks.mockImplementationOnce(() => new Promise((resolve) => { resolveTasks = resolve; }));
+    queryClient.setQueryData(
+      userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
+      [{ ...project, accessScope: "own-time", capabilities: { canManageTasks: false } }, createProject({ id: TEST_IDS.githubProject })],
+    );
+    await nextTick();
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+    // A successful refresh of an unrelated project must not supersede the
+    // pending selected-project lookup or issue another request.
+    queryClient.setQueryData(
+      userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
+      [{ ...project, accessScope: "own-time", capabilities: { canManageTasks: false } }, createProject({ id: TEST_IDS.githubProject, name: "Renamed" })],
+    );
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    const ownTasks = [{ ...original, accessScope: "own-time" as const, capabilities: { canManageTasks: false } }];
+    if (cancelPreviousFocus) {
+      const narrowedKey = userProjectsKeys.projectTasks(
+        { userId: null, workspaceId: null }, project.id, "own-time",
+      );
+      let finishReplacement!: (tasks: TaskResponse[]) => void;
+      client.listProjectTasks.mockImplementationOnce(() => new Promise((resolve) => { finishReplacement = resolve; }));
+      // The timer's authoritative check discards reads that predate a
+      // distinct focus wave. Both consumers share the replacement.
+      await queryClient.cancelQueries({ exact: true, queryKey: narrowedKey });
+      const replacementRead = queryClient.fetchQuery({
+        queryKey: narrowedKey,
+        queryFn: () => client.listProjectTasks(project.id),
+        staleTime: 0,
+      });
+      await flushPromises();
+      expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+      expect(wrapper.get('[data-testid="time-entry-dialog"]').attributes("data-loading-tasks")).toBe("true");
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(3);
+      resolveTasks(ownTasks);
+      await flushPromises();
+      expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+      finishReplacement(ownTasks);
+      await replacementRead;
+    } else {
+      resolveTasks(ownTasks);
+    }
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(replacement.title);
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).toContain(original.title);
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    await flushPromises();
+    expect(client.updateEntry).not.toHaveBeenCalled();
+
+    await wrapper.get('[data-testid="dialog-task-original"]').trigger("click");
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    await flushPromises();
+    expect(client.updateEntry).toHaveBeenCalledOnce();
+    expect(client.updateEntry).toHaveBeenCalledWith(entry.id, expect.objectContaining({ taskId: original.id }));
+  });
+
+  it("revalidates an own-time edit replacement when the visible-project response is structurally unchanged", async () => {
+    const project = createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web", accessScope: "own-time", capabilities: { canManageTasks: false } });
+    const original = createTask({ projectId: project.id, title: "Original own task" });
+    const replacement = createTask({ id: TEST_IDS.taskAdmin, projectId: project.id, title: "Ship admin polish" });
+    const entry = createEntry({ projectId: project.id, project: { id: project.id, name: project.name }, taskId: original.id, task: { id: original.id, title: original.title } });
+    const client = createClientMock({ entriesResponse: createEntryListResponse([entry]), visibleProjects: [project], tasksByProject: { [project.id]: [original, replacement] } });
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    await wrapper.get('[data-testid="time-entry-edit-entry-completed"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    const key = userProjectsKeys.visibleProjects({ userId: null, workspaceId: null });
+    const previous = queryClient.getQueryData(key);
+    client.listProjectTasks.mockResolvedValueOnce([original]);
+    await queryClient.fetchQuery({ queryKey: key, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+
+    expect(queryClient.getQueryData(key)).toBe(previous);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(replacement.title);
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    expect(client.updateEntry).not.toHaveBeenCalled();
+  });
+
+  function createOwnTimeRefreshFixture(accessScope: ProjectResponse["accessScope"] = "own-time") {
+    const project = createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web", accessScope, capabilities: { canManageTasks: accessScope === "project" } });
+    const retained = createTask({ projectId: project.id, title: "Original own task", accessScope, capabilities: project.capabilities });
+    const revoked = createTask({ id: TEST_IDS.taskAdmin, projectId: project.id, title: "Ship admin polish", accessScope, capabilities: project.capabilities });
+    const entry = createEntry({ projectId: project.id, project: { id: project.id, name: project.name }, taskId: retained.id, task: { id: retained.id, title: retained.title } });
+    const siblingEntry = createEntry({ id: TEST_IDS.updatedEntry, projectId: project.id, project: entry.project, taskId: revoked.id, task: { id: revoked.id, title: revoked.title } });
+    const running = createEntry({ id: TEST_IDS.runningEntry, endedAt: null, durationSeconds: null, source: "web" });
+    const client = createClientMock({
+      entriesResponse: createEntryListResponse([entry, siblingEntry]),
+      visibleProjects: [project, createProject()], tasksByProject: { [project.id]: [retained, revoked] },
+    });
+    client.getCurrentTimer.mockResolvedValue({ timeEntry: running });
+    return { client, project, retained, revoked, entry };
+  }
+
+  it.each(["create", "edit"])("refreshes every open own-time dialog target on unchanged visibility (%s)", async (mode) => {
+    const { client, retained, revoked } = createOwnTimeRefreshFixture();
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    if (mode === "create") {
+      await wrapper.get('[data-testid="time-entries-day-create-2026-04-21"]').trigger("click");
+      await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
+    } else {
+      await wrapper.get('[data-testid="time-entry-edit-entry-completed"]').trigger("click");
+    }
+    await flushPromises();
+    const selectedBefore = mode === "create" ? "" : retained.title;
+    const suggestions = wrapper.get('[data-testid="dialog-task-suggestions"]');
+    expect(suggestions.text()).toContain(revoked.title);
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(selectedBefore);
+    const visibleKey = userProjectsKeys.visibleProjects({ userId: null, workspaceId: null });
+    const previous = queryClient.getQueryData(visibleKey);
+    let resolveTasks!: (tasks: TaskResponse[]) => void;
+    client.listProjectTasks.mockImplementationOnce(() => new Promise(resolve => { resolveTasks = resolve; }));
+    await queryClient.fetchQuery({ queryKey: visibleKey, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    expect(queryClient.getQueryData(visibleKey)).toBe(previous);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+    expect(suggestions.text()).not.toContain(revoked.title);
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    expect(client.createManualEntry).not.toHaveBeenCalled();
+    expect(client.updateEntry).not.toHaveBeenCalled();
+    resolveTasks([retained]);
+    await flushPromises();
+    expect(suggestions.text()).not.toContain(revoked.title);
+    expect(suggestions.text()).toContain(retained.title);
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(selectedBefore);
+    // A delayed option-selection event cannot reintroduce a revoked task.
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(selectedBefore);
+    if (mode === "create") {
+      await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+      expect(client.createManualEntry).not.toHaveBeenCalled();
+      await wrapper.get('[data-testid="dialog-task-original"]').trigger("click");
+      await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+      await flushPromises();
+      expect(client.createManualEntry).toHaveBeenCalledWith(expect.objectContaining({ taskId: retained.id }));
+    } else {
+      await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+      await flushPromises();
+      expect(client.updateEntry).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ taskId: retained.id }));
+    }
+  });
+
+  it.each(["revoked", "retained", "shared", "full-scope"])("checks own-time filter access after identical visible projects (%s)", async (variant) => {
+    const { client, project, retained, revoked } = createOwnTimeRefreshFixture(variant === "full-scope" ? "project" : "own-time");
+    const selected = variant === "retained" ? retained : revoked;
+    const { queryClient, wrapper, router } = await mountView(client, { initialUrl: `/time-entries?projectId=${project.id}&taskId=${selected.id}` });
+    await flushPromises();
+    const taskFilter = wrapper.get('[data-testid="filter-task-autocomplete"]');
+    expect(taskFilter.attributes("data-model-id")).toBe(selected.id);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    if (variant === "shared" || variant === "full-scope") {
+      await wrapper.get('[data-testid="time-entries-day-create-2026-04-21"]').trigger("click");
+      await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
+      await flushPromises();
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    }
+    const key = userProjectsKeys.visibleProjects({ userId: null, workspaceId: null });
+    const before = queryClient.getQueryData(key);
+    client.listProjectTasks.mockResolvedValueOnce([retained]);
+    await queryClient.fetchQuery({ queryKey: key, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    expect(queryClient.getQueryData(key)).toBe(before);
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(variant === "full-scope" ? 1 : 2);
+    expect(client.listProjectTasks.mock.calls.every(([id]) => id === project.id)).toBe(true);
+    if (variant === "retained" || variant === "full-scope") {
+      expect(taskFilter.attributes("data-model-id")).toBe(selected.id);
+      expect(router.currentRoute.value.query.taskId).toBe(selected.id);
+    } else {
+      expect(taskFilter.attributes("data-model-id")).toBe("");
+      expect(router.currentRoute.value.query.taskId).toBeUndefined();
+      expect(router.currentRoute.value.query.projectId).toBe(project.id);
+      await wrapper.get('[data-testid="filter-task-focus"]').trigger("click");
+      expect(taskFilter.text()).not.toContain(revoked.title);
+    }
+    if (variant === "shared") {
+      const suggestions = wrapper.get('[data-testid="dialog-task-suggestions"]');
+      expect(suggestions.text()).toContain(retained.title);
+      expect(suggestions.text()).not.toContain(revoked.title);
+    }
+  });
+
+  it("supersedes an unresolved own-time dialog read on a distinct visibility wave", async () => {
+    const { client, retained, revoked } = createOwnTimeRefreshFixture();
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    await wrapper.get('[data-testid="time-entries-day-create-2026-04-21"]').trigger("click");
+    await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
+    await flushPromises();
+    let resolveOld!: (tasks: TaskResponse[]) => void;
+    let resolveCurrent!: (tasks: TaskResponse[]) => void;
+    client.listProjectTasks.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    client.listProjectTasks.mockImplementationOnce(() => new Promise(resolve => { resolveCurrent = resolve; }));
+    const key = userProjectsKeys.visibleProjects({ userId: null, workspaceId: null });
+    await queryClient.fetchQuery({ queryKey: key, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(2);
+    await queryClient.fetchQuery({ queryKey: key, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(3);
+    resolveOld([retained, revoked]);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(revoked.title);
+    resolveCurrent([retained]);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeUndefined();
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(revoked.title);
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).toContain(retained.title);
+  });
+
+  it("does not publish a pre-visibility task result while the next own-time check is held", async () => {
+    const { client, retained, revoked, project } = createOwnTimeRefreshFixture();
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    await wrapper.get('[data-testid="time-entries-day-create-2026-04-21"]').trigger("click");
+    await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
+    await flushPromises();
+    let resolveOld!: (tasks: TaskResponse[]) => void;
+    let resolveProjects!: (projects: ProjectResponse[]) => void;
+    client.listProjectTasks.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    const key = userProjectsKeys.visibleProjects({ userId: null, workspaceId: null });
+    await queryClient.fetchQuery({ queryKey: key, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    client.listVisibleProjects.mockImplementationOnce(() => new Promise(resolve => { resolveProjects = resolve; }));
+    client.listProjectTasks.mockResolvedValueOnce([retained]);
+    const visibility = queryClient.fetchQuery({ queryKey: key, queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    resolveOld([retained, revoked]);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="dialog-task-search-empty"]').trigger("click");
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(revoked.title);
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    expect(client.createManualEntry).not.toHaveBeenCalled();
+    resolveProjects([project, createProject()]);
+    await visibility;
+    await flushPromises();
+    expect(client.listProjectTasks).toHaveBeenCalledTimes(3);
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeUndefined();
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(revoked.title);
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).toContain(retained.title);
+  });
+
+  it.each(["refresh", "project", "original"])("blocks a narrowed replacement following a failed task read and preserves the draft (retry %s)", async (retry) => {
+    const project = createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web" });
+    const narrowed = { ...project, accessScope: "own-time" as const, capabilities: { canManageTasks: false } };
+    const original = createTask({ projectId: project.id, title: "Original own task" });
+    const replacement = createTask({ id: TEST_IDS.taskAdmin, projectId: project.id, title: "Ship admin polish" });
+    const entry = createEntry({ projectId: project.id, project: { id: project.id, name: project.name }, taskId: original.id, task: { id: original.id, title: original.title } });
+    const client = createClientMock({ entriesResponse: createEntryListResponse([entry]), visibleProjects: [project], tasksByProject: { [project.id]: [original, replacement] } });
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    await wrapper.get('[data-testid="time-entry-edit-entry-completed"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    await wrapper.get('[data-testid="dialog-description"]').trigger("click");
+
+    client.listVisibleProjects.mockResolvedValue([narrowed]);
+    client.listProjectTasks.mockRejectedValueOnce(new ApiError("Task read failed", { status: 503 }));
+    await queryClient.fetchQuery({ queryKey: userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }), queryFn: client.listVisibleProjects, staleTime: 0 });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe(replacement.title);
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).not.toContain(replacement.title);
+    expect(wrapper.get('[data-testid="dialog-tasks-error"]').text()).toBe("Task read failed");
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    await flushPromises();
+    expect(client.updateEntry).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="dialog-request-error"]').text()).toContain("Task access could not be verified");
+
+    if (retry === "refresh") {
+      client.listProjectTasks.mockResolvedValueOnce([original]);
+      await wrapper.get('[data-testid="dialog-refresh-projects"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(3);
+    }
+    if (retry === "project") {
+      client.listProjectTasks.mockResolvedValueOnce([original, replacement]);
+      await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    } else {
+      await wrapper.get('[data-testid="dialog-task-original"]').trigger("click");
+    }
+    await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+    await flushPromises();
+    expect(client.updateEntry).toHaveBeenCalledOnce();
+    expect(client.updateEntry).toHaveBeenCalledWith(entry.id, expect.objectContaining({ taskId: retry === "project" ? replacement.id : original.id, description: "Manual cleanup" }));
+  });
+
+  it("does not let the old edit target reconciliation lock or overwrite a newly selected project", async () => {
+    const client = createClientMock({ entriesResponse: createEntryListResponse([createEntry()]) });
+    const { queryClient, wrapper } = await mountView(client);
+    await flushPromises();
+    await wrapper.get('[data-testid="time-entry-edit-entry-completed"]').trigger("click");
+    await flushPromises();
+    let resolveOldTasks!: (tasks: TaskResponse[]) => void;
+    client.listProjectTasks.mockImplementationOnce(() => new Promise((resolve) => { resolveOldTasks = resolve; }));
+    queryClient.setQueryData(
+      userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
+      [createProject({ accessScope: "own-time", capabilities: { canManageTasks: false } }),
+        createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web" })],
+    );
+    await nextTick();
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeUndefined();
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("Ship admin polish");
+    resolveOldTasks([]);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("Ship admin polish");
+    expect(wrapper.get('[data-testid="dialog-task-suggestions"]').text()).toContain("Ship admin polish");
+    expect(wrapper.get('[data-testid="dialog-save"]').attributes("disabled")).toBeUndefined();
+  });
+
   it("keeps an owned entry target while its project becomes inactive", async () => {
     const entry = createEntry({
       project: { id: TEST_IDS.projectAdmin, name: "Admin Web" },
@@ -2677,6 +3188,14 @@ describe("TimeEntriesView", () => {
       TEST_IDS.projectAdmin,
     );
     expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("Ship admin polish");
+    await expect(queryClient.fetchQuery({
+      queryKey: userProjectsKeys.visibleProjects({ userId: null, workspaceId: null }),
+      queryFn: async () => { throw new ApiError("Project collection denied", { status: 403 }); },
+      staleTime: 0,
+    })).rejects.toThrow("Project collection denied");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="time-entry-dialog"]').attributes("project-id")).toBeUndefined();
+    expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
   });
 
   it("rejects a stale New task selection in an own-time project before requesting creation", async () => {

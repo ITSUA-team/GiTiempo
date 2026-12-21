@@ -9,6 +9,7 @@ import {
   type UserResponse,
 } from "@gitiempo/shared";
 
+import { SessionContextChangedError } from "@gitiempo/web-shared/auth";
 import { clearRefreshToken } from "@gitiempo/web-shared/session-storage";
 import { waitForRoute } from "@gitiempo/web-shared/testing";
 import { createAppRouter, routeNames } from "@/router";
@@ -166,7 +167,7 @@ describe("ForbiddenView", () => {
     expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
   });
 
-  it("opens the workspace switcher and switches the selected workspace", async () => {
+  it.each([false, true])("opens the workspace switcher and handles lost session: %s", async (sessionLost) => {
     const { router, wrapper } = await mountForbiddenView([
       {
         isCurrent: true,
@@ -184,15 +185,22 @@ describe("ForbiddenView", () => {
     const authStore = useAuthStore();
     const switchWorkspaceSpy = vi
       .spyOn(authStore, "switchWorkspace")
-      .mockImplementation(async () => ({
-        profileReloaded: true,
-        profileReloadError: null,
-        membershipsReloaded: true,
-        reloadError: null,
-      }));
+      .mockImplementation(async () => {
+        if (sessionLost) {
+          authStore.accessToken = null;
+          throw new SessionContextChangedError(true);
+        }
+        return {
+          profileReloaded: true,
+          profileReloadError: null,
+          membershipsReloaded: true,
+          reloadError: null,
+        };
+      });
+    const expectedRoute = sessionLost ? routeNames.login : routeNames.dashboard;
     const routeReady = waitForRoute(
       router,
-      () => router.currentRoute.value.name === routeNames.dashboard,
+      () => router.currentRoute.value.name === expectedRoute,
     );
 
     await wrapper.get('[data-testid="secondary-action"]').trigger("click");
@@ -206,6 +214,6 @@ describe("ForbiddenView", () => {
     expect(switchWorkspaceSpy).toHaveBeenCalledWith(
       "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002",
     );
-    expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
+    expect(router.currentRoute.value.name).toBe(expectedRoute);
   });
 });

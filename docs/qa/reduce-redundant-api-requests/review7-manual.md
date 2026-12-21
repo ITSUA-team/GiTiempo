@@ -1,0 +1,32 @@
+# Consensus review 7 — manual confirmation
+
+Date: 2026-12-18. Branch: `spec/651-reduce-redundant-api-requests`. Candidate HEAD: `b01e6ab7` plus the 16 source/test changes verified in review 6. The SHA-256 hashes of those 16 files still match the [review 6 evidence](review6-fix-trace.json). The [sanitized review 7 trace](review7-manual-trace.json) contains current branch source hashes, request paths/statuses, viewport, observed interaction states and assertions.
+
+**Result: FAIL — all seven distinct findings reproduced on desktop and mobile.** Across primary, repeated and control scenarios, 22 of 29 cases failed and 7 passed. All 20 primary viewport cases failed as expected when reproducing the reported defects. Two additional failures repeat the invoice-switch case after a completed fresh authorization check. No final case was blocked.
+
+## Environment and method
+
+Chrome for Testing 161.0.8219.4, desktop 1440×900 and mobile emulation 390×844. Actual Admin and User SPA pages served from the current worktree, with an isolated local Nest API, migrated and seeded disposable PostgreSQL tmpfs database and fake Firebase test authentication. HTTP responses for permission changes, provider errors, timing races and selected writes were controlled. The CORS control used the actual API without interception. No real time entries, permissions, accounts or live provider data were mutated. The GitHub callback race uses same-document Vue Router navigation to the real callback route while a focus operation remains pending. An ordinary full page navigation would discard the previous JavaScript context.
+
+## Findings
+
+| Review issue | Expected | Observed on both viewports | Result |
+| --- | --- | --- | --- |
+| 1 — obsolete authorization check during new login | Old focus work cannot renew or erase a replacing session. | Held profile/membership reads and a pending callback exchange. Old reads returned 401, one refresh POST returned 401, and the persisted credential was removed before the exchange finished. Releasing the valid callback 200 left the app on /login, without the replacement profile or credential. Control with the callback completing first loaded /members and made zero obsolete refresh requests. | FAIL 2/2 |
+| 2 — edit running timer | A successful change has one authoritative current-timer read. | Both change-description and change-task actions performed one exact-entry PATCH 200 followed by **two** GET /time-entries/current 200 responses. The updated UI rendered correctly. | FAIL 4/4 |
+| 3 — revoked project with timer picker open on Profile | The next required focus check removes the revoked selection. | One current-timer GET, zero visible-project GETs and zero target-task GETs. Old project/task selection and option remained available. On Time Entries the control issued one visible-project GET and cleared both selections, keeping Stop enabled and Change task disabled. | FAIL 2/2 |
+| 4 — focus while initial picker projects request is pending | Once the successful read settles, the dialog should show usable Project and Task controls. | Focus cleared loading before the held projects response completed. The transport completed 200, but its result was discarded at the query/consumer layer. Zero target-task GETs, blank Project and Task, Task disabled. Reopening sent one new projects GET and restored selection. Without focus, the equivalent held request populated both controls. | FAIL 2/2 |
+| 5 — PM switches workspace from Invoices | Redirect to Dashboard as soon as the new profile establishes that invoice access is absent. | Switch POST and destination profile GET both returned 200. With memberships held, invoice content was hidden but URL remained /invoices after 900 ms. Releasing memberships redirected to /. Repeated the same finding inside the 60-second window after a complete successful focus check. | FAIL 2/2 primary + 2/2 repeat |
+| 6 — unchanged own-time project loses a task | Authoritative focus reconciliation removes the newly inaccessible task while retaining another allowed task. | Focus after 683 ms desktop / 494 ms mobile issued one GET /projects and zero target task GETs; the revoked task remained visible. The real elapsed 31s+ control issued one projects and one task GET, removed the revoked task and retained the allowed one. | FAIL 2/2 |
+| 7 — transient GitHub error | After service recovery, reopening or reselecting retries the failed resource. | Owners and boards 503 during prefetch: zero new failing-resource GETs on first open and on reopen, same inline error and no board offered. Issues: initial selection issued one GET 503, reselect and reopen issued zero new GETs and preserved error. Hard reload obtained the recovered resource with one GET and offered the board/issue. Tested immediately after recovery; the configured 300-second TTL was inspected in source, not waited out in the browser. | FAIL 6/6 |
+
+## Controls and evidence limits
+
+- Admin replacement callback completed before the old 401: PASS 2/2. A separate repeat of invoice-switch used a completed focus within 60 seconds and reproduced the delay on both viewports.
+- Timer held initial load without focus: PASS 2/2.
+- Timer project removal from the Time Entries page: PASS 2/2.
+- Real CORS preflight: PASS. First protected browser GET received 401 after OPTIONS 204 with Access-Control-Max-Age 7200; the repeated GET received 401 without another OPTIONS.
+- Design references consulted: GITiempo.pen frames rLP7z, LKDTn, yAu6B, FRM1d, eStIM and existing invoice views, plus docs/ui/pages-user.md, pages-admin.md and patterns.md. Screenshots show the actual changed interaction states. No implementation edits or PrimeVue substitutions were made; full pixel parity was outside this behavioral regression run.
+- Earlier harness-only Profile connection schema and Escape animation timing failures were corrected before the final GitHub run. Initial blocked attempts are excluded from final counts. All final primary scenarios reproduced their issue.
+- The additional previously unconfirmed idle GitHub materialization finding was not exercised; the idle UI has a Start action, not a separate confirm action. Real live GitHub OAuth and physical mobile-device behavior remain unverified.
+- Review 6 automated checks were not rerun in this manual-only review. The disposable API, Vite processes and database have been stopped. Local screenshots and harnesses: `/tmp/gi651-review7-manual/`. Repository QA trace contains sanitized durable evidence. No production source changes, commit or push.

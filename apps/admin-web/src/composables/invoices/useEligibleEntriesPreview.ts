@@ -31,6 +31,7 @@ export function useEligibleEntriesPreview({
 
   const entriesQuery = useQuery({
     enabled: computed(() => settledQuery.value !== null),
+    staleTime: 0,
     queryFn: () => {
       const currentQuery = settledQuery.value;
       if (!currentQuery) {

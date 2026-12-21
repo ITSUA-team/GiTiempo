@@ -1,3 +1,4 @@
+import type { TrackMemberMutation } from './useMemberMutationCache';
 import { watch } from 'vue';
 import { useRouter } from 'vue-router';
 import type { WorkspaceMemberResponse, WorkspaceRole } from '@gitiempo/shared';
@@ -10,10 +11,11 @@ import { useAuthStore } from '@/stores/auth';
 
 interface Options {
   getVisit: () => number;
+  trackMutation?: TrackMemberMutation;
   onError: (message: string, error: unknown, action: string) => void;
 }
 
-export function useMemberRoleActions({ getVisit, onError }: Options) {
+export function useMemberRoleActions({ getVisit, onError, trackMutation }: Options) {
   const auth = useAuthStore();
   const router = useRouter();
 
@@ -32,6 +34,7 @@ export function useMemberRoleActions({ getVisit, onError }: Options) {
 
     const self = member.userId === userId;
     const visit = getVisit();
+    const cacheMutation = trackMutation?.();
     let sameSession = true;
     const stopWatching = watch(
       [() => scope().workspaceId, () => scope().userId, () => Boolean(auth.accessToken)],
@@ -42,6 +45,7 @@ export function useMemberRoleActions({ getVisit, onError }: Options) {
       let updated: WorkspaceMemberResponse | undefined;
       try {
         updated = await adminMembersClient.updateMemberRole(member.id, { role });
+        if (!self) cacheMutation?.committed();
       } catch (error) {
         if (!sameSession) return;
         if (!self || isApiErrorStatus(error, [400, 401, 403, 404, 409, 422])) {
@@ -65,6 +69,7 @@ export function useMemberRoleActions({ getVisit, onError }: Options) {
       }
     } finally {
       stopWatching();
+      cacheMutation?.stop();
     }
   }
 

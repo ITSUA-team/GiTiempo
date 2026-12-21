@@ -1,0 +1,1969 @@
+{
+  "baseCommit": "67498b64d24c707f3ef2e3390cb5bbe1d883827e",
+  "branch": "spec/651-reduce-redundant-api-requests",
+  "candidate": "dirty working tree matches all 25 hashes in post-manual-fix-trace.json",
+  "chrome": "161.0.8219.4",
+  "environment": "Isolated PostgreSQL tmpfs Docker database gitiempo_e2e_review5, migrated and seeded, separate local API instances and two Vite apps. Fake Firebase. No real service or production data.",
+  "browserRuns": {
+    "admin": {
+      "commit": "67498b64 + current dirty working tree",
+      "chrome": "161.0.8219.4",
+      "method": "Real isolated seeded admin SPA/API. Before first membership GET goes to the server, hold the request while page loads. Set a visible Members search filter and dispatch a window focus event. Await the focus profile GET, then release the original membership request through to unmodified server. Compare actual HTTP request counts, original search node connectivity, and retained search value. A second focus verifies the freshness window. No non-auth fixture writes.",
+      "results": [
+        {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "scenario": "successful first focus joins pending shell memberships",
+          "status": "FAIL",
+          "assertions": [
+            {
+              "detail": "initial visible search is populated",
+              "passed": true
+            },
+            {
+              "detail": "initial shell has one pending membership GET",
+              "passed": true
+            },
+            {
+              "detail": "focus shares held shell GET instead of issuing second membership read",
+              "passed": true
+            },
+            {
+              "detail": "joined focus returns unchanged access successfully",
+              "passed": true
+            },
+            {
+              "detail": "successful authorization check does not repeat page reads",
+              "passed": false
+            },
+            {
+              "detail": "successful focus preserves mounted search element",
+              "passed": false
+            },
+            {
+              "detail": "successful focus preserves typed search filter",
+              "passed": false
+            },
+            {
+              "detail": "stays on the members route",
+              "passed": true
+            },
+            {
+              "detail": "second focus within freshness window performs zero authorization reads",
+              "passed": true
+            }
+          ],
+          "requests": [
+            {
+              "phase": "initial shell",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/members",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/invites",
+              "status": 200
+            },
+            {
+              "phase": "focus while shell pending",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "release shared success",
+              "method": "GET",
+              "path": "/members",
+              "status": 200
+            },
+            {
+              "phase": "release shared success",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "release shared success",
+              "method": "GET",
+              "path": "/invites",
+              "status": 200
+            }
+          ],
+          "pageErrors": [],
+          "beforeScreenshot": "admin-focus-success-1440-before.png",
+          "pageReadsBefore": {
+            "/members": 1,
+            "/projects": 1,
+            "/invites": 1
+          },
+          "searchAfter": "",
+          "originalInputConnected": false,
+          "pageReadsAfter": {
+            "/members": 2,
+            "/projects": 2,
+            "/invites": 2
+          },
+          "extraPageReads": {
+            "/members": 1,
+            "/projects": 1,
+            "/invites": 1
+          },
+          "toastDetails": [],
+          "afterScreenshot": "admin-focus-success-1440-after.png"
+        },
+        {
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "scenario": "successful first focus joins pending shell memberships",
+          "status": "FAIL",
+          "assertions": [
+            {
+              "detail": "initial visible search is populated",
+              "passed": true
+            },
+            {
+              "detail": "initial shell has one pending membership GET",
+              "passed": true
+            },
+            {
+              "detail": "focus shares held shell GET instead of issuing second membership read",
+              "passed": true
+            },
+            {
+              "detail": "joined focus returns unchanged access successfully",
+              "passed": true
+            },
+            {
+              "detail": "successful authorization check does not repeat page reads",
+              "passed": false
+            },
+            {
+              "detail": "successful focus preserves mounted search element",
+              "passed": false
+            },
+            {
+              "detail": "successful focus preserves typed search filter",
+              "passed": false
+            },
+            {
+              "detail": "stays on the members route",
+              "passed": true
+            },
+            {
+              "detail": "second focus within freshness window performs zero authorization reads",
+              "passed": true
+            }
+          ],
+          "requests": [
+            {
+              "phase": "initial shell",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/members",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "initial shell",
+              "method": "GET",
+              "path": "/invites",
+              "status": 200
+            },
+            {
+              "phase": "focus while shell pending",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "release shared success",
+              "method": "GET",
+              "path": "/members",
+              "status": 200
+            },
+            {
+              "phase": "release shared success",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "release shared success",
+              "method": "GET",
+              "path": "/invites",
+              "status": 200
+            }
+          ],
+          "pageErrors": [],
+          "beforeScreenshot": "admin-focus-success-390-before.png",
+          "pageReadsBefore": {
+            "/members": 1,
+            "/projects": 1,
+            "/invites": 1
+          },
+          "searchAfter": "",
+          "originalInputConnected": false,
+          "pageReadsAfter": {
+            "/members": 2,
+            "/projects": 2,
+            "/invites": 2
+          },
+          "extraPageReads": {
+            "/members": 1,
+            "/projects": 1,
+            "/invites": 1
+          },
+          "toastDetails": [],
+          "afterScreenshot": "admin-focus-success-390-after.png"
+        }
+      ]
+    },
+    "entries": {
+      "candidate": "67498b64 plus uncommitted fourth-review fixes",
+      "chrome": "161.0.8219.4",
+      "method": "Real isolated seeded API authentication, own time entries and project fixture reads. Controlled project scope and task collection responses, held unchanged project response, and controlled rejection of any update. UI-only interaction in desktop/mobile Chrome for Testing; visibility change events explicitly generated. No mutation forwarded except auth. All IDs sanitized.",
+      "cases": [
+        {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "requests": [
+            {
+              "phase": "bootstrap",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/workspace",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects",
+              "targetProject": false,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/github/owners",
+              "targetProject": false,
+              "status": 404
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "targetProject": true,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/projects",
+              "targetProject": false,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "targetProject": true,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/projects",
+              "targetProject": false,
+              "status": 200,
+              "servedScope": "own-time"
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "targetProject": true,
+              "status": 200,
+              "servedScope": "own-time"
+            },
+            {
+              "phase": "attempt-save-revoked-task",
+              "method": "PATCH",
+              "path": "/time-entries/:id",
+              "targetProject": false,
+              "status": 403,
+              "requestedRevokedReplacement": true
+            }
+          ],
+          "findings": {
+            "focus": {
+              "status": "FAIL",
+              "before": {
+                "focused": true,
+                "disabled": false,
+                "valuePresent": true
+              },
+              "during": {
+                "focused": false,
+                "disabled": true,
+                "activeElement": {
+                  "tag": "BODY",
+                  "id": null
+                },
+                "dialogVisible": true
+              },
+              "after": {
+                "focused": false,
+                "disabled": false,
+                "valuePresent": true
+              },
+              "projectsReads": 1
+            },
+            "narrowing": {
+              "status": "FAIL",
+              "selectedBefore": true,
+              "projectNarrowedReads": 1,
+              "narrowTaskReads": 1,
+              "retainedReplacement": true,
+              "saveEnabled": true,
+              "rejectedReplacementWrites": 1,
+              "inlineErrorVisible": true,
+              "replacementStillOffered": true
+            }
+          },
+          "fixture": {
+            "originalScope": "project",
+            "narrowedScope": "own-time",
+            "baselineContainsReplacement": true,
+            "narrowedContainsReplacement": false,
+            "originalOwnTaskRetained": true,
+            "syntheticReplacement": true
+          }
+        },
+        {
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "requests": [
+            {
+              "phase": "bootstrap",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/workspace",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects",
+              "targetProject": false,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/github/owners",
+              "targetProject": false,
+              "status": 404
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "targetProject": true,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/projects",
+              "targetProject": false,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "held-unchanged-projects",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "targetProject": true,
+              "status": 200,
+              "servedScope": "project"
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/projects",
+              "targetProject": false,
+              "status": 200,
+              "servedScope": "own-time"
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/time-entries",
+              "targetProject": false,
+              "status": 200
+            },
+            {
+              "phase": "narrow-project-scope",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "targetProject": true,
+              "status": 200,
+              "servedScope": "own-time"
+            },
+            {
+              "phase": "attempt-save-revoked-task",
+              "method": "PATCH",
+              "path": "/time-entries/:id",
+              "targetProject": false,
+              "status": 403,
+              "requestedRevokedReplacement": true
+            }
+          ],
+          "findings": {
+            "focus": {
+              "status": "FAIL",
+              "before": {
+                "focused": true,
+                "disabled": false,
+                "valuePresent": true
+              },
+              "during": {
+                "focused": false,
+                "disabled": true,
+                "activeElement": {
+                  "tag": "BODY",
+                  "id": null
+                },
+                "dialogVisible": true
+              },
+              "after": {
+                "focused": false,
+                "disabled": false,
+                "valuePresent": true
+              },
+              "projectsReads": 1
+            },
+            "narrowing": {
+              "status": "FAIL",
+              "selectedBefore": true,
+              "projectNarrowedReads": 1,
+              "narrowTaskReads": 1,
+              "retainedReplacement": true,
+              "saveEnabled": true,
+              "rejectedReplacementWrites": 1,
+              "inlineErrorVisible": true,
+              "replacementStillOffered": true
+            }
+          },
+          "fixture": {
+            "originalScope": "project",
+            "narrowedScope": "own-time",
+            "baselineContainsReplacement": true,
+            "narrowedContainsReplacement": false,
+            "originalOwnTaskRetained": true,
+            "syntheticReplacement": true
+          }
+        }
+      ]
+    },
+    "timer": {
+      "baseCommit": "67498b64",
+      "candidate": "current dirty worktree",
+      "method": "Real User SPA in Chrome for Testing. Seeded API login and fixture reads. Only controlled workspace switch, late POST result and selected delayed GETs. All synthetic destination requests intercepted; no real mutation.",
+      "cases": [
+        {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "kind": "delayed-create",
+          "status": "FAIL",
+          "network": [
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "phase": "A create pending",
+              "scope": "A",
+              "method": "POST",
+              "path": "/projects/:id/tasks",
+              "status": 201
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/switch-workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "assertions": [
+            {
+              "description": "late A completion must not replace the selected B task",
+              "pass": false
+            },
+            {
+              "description": "B selected task remains valid",
+              "pass": false
+            },
+            {
+              "description": "B cache contains no late A task",
+              "pass": false
+            }
+          ],
+          "evidence": {
+            "aCreateRequestHeld": true,
+            "beforeRelease": {
+              "project": "QA destination project B",
+              "task": "QA destination task B"
+            },
+            "afterRelease": {
+              "project": "QA destination project B",
+              "task": "QA delayed task from workspace A",
+              "destinationTaskReads": 1
+            },
+            "screenshot": "timer-delayed-create-1440.png",
+            "cacheInspection": [
+              {
+                "keyParts": [
+                  "user-web",
+                  "top-bar-timer",
+                  "project-task-options",
+                  "A-project"
+                ],
+                "scopeB": true,
+                "oldTaskPresent": true
+              }
+            ]
+          }
+        },
+        {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "kind": "delayed-load",
+          "status": "FAIL",
+          "network": [
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 503
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/switch-workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "assertions": [
+            {
+              "description": "scope switch cancellation must not display an old picker error toast in B",
+              "pass": false
+            },
+            {
+              "description": "late A replies must not alter B picker data",
+              "pass": true
+            }
+          ],
+          "evidence": {
+            "aPendingBeforeSwitch": {
+              "projects": 1,
+              "githubOwners": 1,
+              "count": 2
+            },
+            "switchToasts": [
+              "Could not load timer task optionsRefresh and try again."
+            ],
+            "cancelledDialogToast": true,
+            "switchScreenshot": "timer-delayed-load-1440-switch.png",
+            "destinationBeforeOldReadsRelease": {
+              "project": "QA destination project B",
+              "task": "QA destination task B"
+            },
+            "destinationAfterOldReadsRelease": {
+              "project": "QA destination project B",
+              "task": "QA destination task B",
+              "dialogError": false,
+              "cancelledDialogToast": true
+            },
+            "screenshot": "timer-delayed-load-1440.png"
+          }
+        },
+        {
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "kind": "delayed-create",
+          "status": "FAIL",
+          "network": [
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "phase": "A create pending",
+              "scope": "A",
+              "method": "POST",
+              "path": "/projects/:id/tasks",
+              "status": 201
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/switch-workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "switch to B with A create held",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "assertions": [
+            {
+              "description": "late A completion must not replace the selected B task",
+              "pass": false
+            },
+            {
+              "description": "B selected task remains valid",
+              "pass": false
+            },
+            {
+              "description": "B cache contains no late A task",
+              "pass": false
+            }
+          ],
+          "evidence": {
+            "aCreateRequestHeld": true,
+            "beforeRelease": {
+              "project": "QA destination project B",
+              "task": "QA destination task B"
+            },
+            "afterRelease": {
+              "project": "QA destination project B",
+              "task": "QA delayed task from workspace A",
+              "destinationTaskReads": 1
+            },
+            "screenshot": "timer-delayed-create-390.png",
+            "cacheInspection": [
+              {
+                "keyParts": [
+                  "user-web",
+                  "top-bar-timer",
+                  "project-task-options",
+                  "A-project"
+                ],
+                "scopeB": true,
+                "oldTaskPresent": true
+              }
+            ]
+          }
+        },
+        {
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "kind": "delayed-load",
+          "status": "FAIL",
+          "network": [
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 503
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "scope": "A",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "A",
+              "method": "POST",
+              "path": "/auth/switch-workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "switch to B with pending A reads",
+              "scope": "B",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "assertions": [
+            {
+              "description": "scope switch cancellation must not display an old picker error toast in B",
+              "pass": false
+            },
+            {
+              "description": "late A replies must not alter B picker data",
+              "pass": true
+            }
+          ],
+          "evidence": {
+            "aPendingBeforeSwitch": {
+              "projects": 1,
+              "githubOwners": 1,
+              "count": 2
+            },
+            "switchToasts": [
+              "Could not load timer task optionsRefresh and try again."
+            ],
+            "cancelledDialogToast": true,
+            "switchScreenshot": "timer-delayed-load-390-switch.png",
+            "destinationBeforeOldReadsRelease": {
+              "project": "QA destination project B",
+              "task": "QA destination task B"
+            },
+            "destinationAfterOldReadsRelease": {
+              "project": "QA destination project B",
+              "task": "QA destination task B",
+              "dialogError": false,
+              "cancelledDialogToast": true
+            },
+            "screenshot": "timer-delayed-load-390.png"
+          }
+        }
+      ],
+      "chrome": "161.0.8219.4"
+    },
+    "controlled403": {
+      "cases": [
+        {
+          "scenario": "controlled-projects-403",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "status": "FAIL",
+          "network": [
+            {
+              "phase": "bootstrap",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "phase": "controlled403",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "controlled403",
+              "method": "GET",
+              "path": "/projects",
+              "status": 403
+            },
+            {
+              "phase": "controlled403",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "time-entries",
+              "method": "GET",
+              "path": "/projects",
+              "status": 403
+            },
+            {
+              "phase": "time-entries",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "time-entries",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            }
+          ],
+          "before": {
+            "projectsVisible": true,
+            "targetVisible": true
+          },
+          "after": {
+            "projectGroupsVisible": true,
+            "refreshErrorVisible": true,
+            "targetVisible": true,
+            "filterOptionVisible": true
+          }
+        },
+        {
+          "scenario": "controlled-projects-403",
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "status": "FAIL",
+          "network": [
+            {
+              "phase": "bootstrap",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            },
+            {
+              "phase": "bootstrap",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "controlled403",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "controlled403",
+              "method": "GET",
+              "path": "/projects",
+              "status": 403
+            },
+            {
+              "phase": "controlled403",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "time-entries",
+              "method": "GET",
+              "path": "/projects",
+              "status": 403
+            },
+            {
+              "phase": "time-entries",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "time-entries",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/github/owners",
+              "status": 404
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            },
+            {
+              "phase": "restore",
+              "method": "GET",
+              "path": "/projects/:id/tasks",
+              "status": 200
+            }
+          ],
+          "before": {
+            "projectsVisible": true,
+            "targetVisible": true
+          },
+          "after": {
+            "projectGroupsVisible": true,
+            "refreshErrorVisible": true,
+            "targetVisible": true,
+            "filterOptionVisible": true
+          }
+        }
+      ]
+    },
+    "realMembershipRemoval": {
+      "cases": [
+        {
+          "scenario": "real-membership-revocation",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "status": "PASS",
+          "initialProjectVisible": true,
+          "network": [
+            {
+              "phase": "real-revocation",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "real-revocation",
+              "method": "GET",
+              "path": "/projects",
+              "status": 401
+            },
+            {
+              "phase": "real-revocation",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 401
+            },
+            {
+              "phase": "real-revocation",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            }
+          ],
+          "route": "/login",
+          "projectGroupsVisible": false
+        },
+        {
+          "scenario": "real-membership-revocation",
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "status": "PASS",
+          "network": [
+            {
+              "phase": "real-revocation",
+              "method": "GET",
+              "path": "/time-entries/current",
+              "status": 200
+            },
+            {
+              "phase": "real-revocation",
+              "method": "GET",
+              "path": "/projects",
+              "status": 401
+            },
+            {
+              "phase": "real-revocation",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 401
+            },
+            {
+              "phase": "real-revocation",
+              "method": "GET",
+              "path": "/time-entries",
+              "status": 200
+            }
+          ],
+          "initialProjectVisible": true,
+          "route": "/login",
+          "projectGroupsVisible": false
+        }
+      ]
+    },
+    "optionalRoleRenewal": {
+      "name": "F7 UI reachability while role renewal is held",
+      "method": "Actual Admin Members route; seed login and authenticated profile/membership fixture retrieved from isolated API. Add synthetic second membership; simulate role changed to PM in focus reads and hold role-renewal POST before real network. Measure whether workspace selection stays accessible in an already-open menu. No forced clicks or direct store dispatch and no backend membership writes. This is limited reachability evidence.",
+      "chrome": "161.0.8219.4",
+      "cases": [
+        {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "status": "NOT_REPRODUCED",
+          "checks": [
+            {
+              "label": "switch is accessible in open menu before role renewal",
+              "passed": true
+            },
+            {
+              "label": "alternative workspace visible during held renewal",
+              "actual": false
+            },
+            {
+              "label": "protected member UI visible during held renewal",
+              "actual": false
+            }
+          ],
+          "requests": [
+            {
+              "phase": "initial",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": 200
+            },
+            {
+              "phase": "initial",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "initial",
+              "method": "GET",
+              "path": "/workspace",
+              "status": 200
+            },
+            {
+              "phase": "initial",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "initial",
+              "method": "GET",
+              "path": "/members",
+              "status": 200
+            },
+            {
+              "phase": "initial",
+              "method": "GET",
+              "path": "/projects",
+              "status": 200
+            },
+            {
+              "phase": "initial",
+              "method": "GET",
+              "path": "/invites",
+              "status": 200
+            },
+            {
+              "phase": "role-change focus",
+              "method": "GET",
+              "path": "/users/me",
+              "status": 200
+            },
+            {
+              "phase": "role-change focus",
+              "method": "GET",
+              "path": "/users/me/workspaces",
+              "status": 200
+            },
+            {
+              "phase": "role-change focus",
+              "method": "POST",
+              "path": "/auth/refresh",
+              "status": null
+            }
+          ],
+          "reason": "Alternative removed from already-open menu while renewal held; could not begin switch via normal UI."
+        }
+      ]
+    },
+    "optionalDistinctFocusWaves": {
+      "scenario": "F8-F11-overlapping-distinct-focus-waves",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "status": "OBSERVED",
+      "note": "Two distinct controlled visibility transitions intentionally generated; counts alone do not prove a spec violation.",
+      "counts": {
+        "first focus": [
+          {
+            "path": "/time-entries/current",
+            "cancelled": true,
+            "status": null
+          },
+          {
+            "path": "/projects",
+            "cancelled": false,
+            "status": 200
+          }
+        ],
+        "second focus": [
+          {
+            "path": "/time-entries/current",
+            "cancelled": false,
+            "status": 200
+          },
+          {
+            "path": "/projects",
+            "cancelled": false,
+            "status": 200
+          }
+        ]
+      }
+    }
+  },
+  "excludedHarnessAttempts": [
+    "Vite host allowlist interruption before normal UI; restarted local Vite with allowed test hostname",
+    "Initial timer run: overlay and header menu obstructed action, replay passed prerequisites",
+    "Initial mobile 403 replay: toast obstructed input, repeated with toast dismissed"
+  ],
+  "sourceHashes": {
+    "apps/admin-web/src/App.spec.ts": "10cf4c7cb7c19e82e8817eb9c733af954074294d330e30747f601f2b4051d21c",
+    "apps/admin-web/src/stores/auth.ts": "d7486b3b84754bc435900259db432dc47b3e7337b9537a3f37f731ccf15e336d",
+    "apps/user-web/src/components/dashboard/DashboardOverview.spec.ts": "f030139319ce1582ea1783aa6c6d59805c18609df5cb6f2f8d54366e49192cd5",
+    "apps/user-web/src/components/dashboard/DashboardOverview.vue": "09f9afc43b0b73101a908c72506118f0c289e1b650366491259d7c0f266af7ec",
+    "apps/user-web/src/components/time-entries/RefreshVisibleProjectsButton.vue": "a9bc8d894c03d08e185172a3004cd4d2c3961556698669b37c024a61618d35ab",
+    "apps/user-web/src/components/time-entries/TimeEntriesFilters.test.ts": "0f94fb2538ae6ca0652698a047b2fad925f2a12c54a449dbb26c65fceef56491",
+    "apps/user-web/src/components/time-entries/TimeEntriesFilters.vue": "ec15f5d8e2594df62ac462bede3dd01fc3099ae90859f84d81860c58be953c5a",
+    "apps/user-web/src/components/time-entries/TimeEntryDialog.spec.ts": "ef2b7dd8c1d14561e332a00e769bcbe32aa59d528624f8cef616cdf3dcf59ec1",
+    "apps/user-web/src/components/time-entries/TimeEntryDialog.vue": "b8accf21a650a907e13e02baa046716932b9c717891c6ffbe66ac4009d37c242",
+    "apps/user-web/src/components/time-entries/TimeEntryDialogConnection.vue": "ddab7662978c9043ae72956ba83b27e7b3c1402c920f1dd8fb64fdeee8e2758b",
+    "apps/user-web/src/composables/query/index.spec.ts": "11e44220a824c54e5387dee22d17a34306f9b2835b39fb29c1f301205eaf1d41",
+    "apps/user-web/src/composables/query/index.ts": "6d3b42e85dab22bddd4598fe2588302cc049326fff5c75bb64bee7be9b62119f",
+    "apps/user-web/src/composables/time-entries/useTimeEntriesData.spec.ts": "7a3e9d53cf6a1d1973a8f4c969c802ae2c26308eaf3de35bb26877eb798f904a",
+    "apps/user-web/src/composables/timer/useTopBarTaskCreation.ts": "608daf021db2043276844d5c322ddab21e9c669b798ef6162c7c1ba3a8d2f032",
+    "apps/user-web/src/composables/timer/useTopBarTaskOptions.ts": "a0b0a0a885d6a5eef5378eaa52e4ad718cf94f340ad151359dc78c7e49eaf66b",
+    "apps/user-web/src/composables/timer/useTopBarTimer.spec.ts": "f4bd2d3245b49b03338a33d77d3f58abd4a9dd730611b7adddab82b4313da5cd",
+    "apps/user-web/src/lib/query-keys.ts": "9ed3e84e540be8404f2d88b2355d6b829c397992c5b021d0046ec26b5c5ddf1b",
+    "apps/user-web/src/lib/task-lookup-access.spec.ts": "a5a2e75eb62be5a1bf3ac821226e31eab758f7f65e7e6ed4072bb306e97591b2",
+    "apps/user-web/src/lib/task-lookup-access.ts": "cc0958936fb23a7790c923cea0cbbf5f9a2420c556e199601bd85c43533470a2",
+    "apps/user-web/src/query-client.ts": "06ff9c5e39378a9ddc9e99da249883dc29144c5e0ced79d4ac5980dd28bda3ef",
+    "apps/user-web/src/views/TimeEntriesView.spec.ts": "fbfb209e67278c076d80cfd4437b6254d73cc37f02333b64da95ed218422f1fc",
+    "apps/user-web/src/views/TimeEntriesView.vue": "c38ac5ccd94a871b8f58fe8526930e3e946b765bf3d0becc726d034bdb086799",
+    "docs/ui/pages-user.md": "6148095731135d60c56779fdffafcf286913f2f2e7f4f1a7ce50f3b62b33b858",
+    "packages/web-shared/src/auth/session-core.spec.ts": "b77986e69d429462965dac59791da6b5f2e8eeb55a627fc448ccdc3dd3a049df",
+    "packages/web-shared/src/auth/session-core.ts": "5ff46e47d273a3e319aac99c340f2237addddb63f60062904fcef6a2bf94d43e"
+  },
+  "summary": {
+    "controlledOrRealPrimaryScenarios": 12,
+    "failedPrimaryScenarios": 12,
+    "realMembershipRevocationControlPass": 2,
+    "optionalUnconfirmedObservations": 2
+  },
+  "limits": [
+    "All findings verified by actual rendered browser behavior, with controlled timing and responses for race and 403 cases. The backend itself responds 401 on loss of membership, redirects both viewports to login; no demonstrated unauthorized server access.",
+    "F9 confirmed erroneous old cancellation toast only, no persistent B picker overwrite on late GET release.",
+    "F7 normal click path not reproduced; F8/F11 separate controlled visibility waves duplicated reads but a violation of the stated spec is not established.",
+    "Only behavior-focused regression QA, no additional full root unit/E2E run or new pixel audit."
+  ]
+}
