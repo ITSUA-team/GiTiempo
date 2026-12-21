@@ -15,7 +15,10 @@ import { DRIZZLE } from '../../db/db.constants';
 import type { DrizzleDB } from '../../db/db.types';
 import { users } from '../../users/schemas/users.schema';
 import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
-import { RegistrationEmailDeliveryService } from './registration-email-delivery.service';
+import {
+  REGISTRATION_EMAIL_SEND_TIMEOUT_MS,
+  RegistrationEmailDeliveryService,
+} from './registration-email-delivery.service';
 import {
   registrationEmailJobs,
   registrationEmailJobRowSelection,
@@ -47,7 +50,10 @@ export const DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS: RegistrationEmailWorker
   {
     pollIntervalMs: 3_000,
     leaseBatchSize: 10,
-    leaseDurationMs: 60_000,
+    // Three SMTP send ceilings wide (F12): every in-flight send aborts within
+    // REGISTRATION_EMAIL_SEND_TIMEOUT_MS, so its lease always outlives it and
+    // crash recovery can never sweep or re-claim a send that is still running.
+    leaseDurationMs: 3 * REGISTRATION_EMAIL_SEND_TIMEOUT_MS,
     maxAttempts: 6,
     backoffBaseMs: 30_000,
     backoffMaxMs: 900_000,
@@ -92,24 +98,33 @@ function emailAdvisoryLockKey(normalizedEmail: string): number {
 }
 
 /**
+ * Thrown when the issuance's ownership check finds the leased job no longer
+ * held by this worker: crash recovery reset the row or another instance
+ * re-claimed it. The transaction rolls back before the cooldown stamp, so a
+ * stale worker can neither stamp `last_issued_at` nor send a duplicate.
+ */
+class RegistrationLeaseLostError extends Error {
+  constructor(jobId: string) {
+    super(`registration email lease lost before issuance (job ${jobId})`);
+    this.name = 'RegistrationLeaseLostError';
+  }
+}
+
+/**
  * In-process interval worker for the durable registration email queue
- * (design D1). Each cycle leases due rows with
- * `SELECT ... FOR UPDATE SKIP LOCKED`, applies the account-state policy from
- * D5 (local users table only), the resend cooldown gate from D6, and purges
- * terminal rows past the retention threshold.
- *
- * Rows left `processing` by a crashed or restarted process are reset to
- * `pending` once their lease window lapses, so the queue always resumes.
- * Handler failures re-queue the row with bounded exponential backoff up to
- * `maxAttempts`, then mark it `failed`; failed rows surface only in
- * operational logs and never change client-visible behavior.
- *
- * Issued rows deliver the completion link through
- * `RegistrationEmailDeliveryService`; delivery failures flow into the same
- * retry/failure accounting. Verification tokens and links never reach the
- * logs; the duplicate-registration skip logs only a pseudonymized HMAC
- * reference of the address, every other operational event the normalized
- * email.
+ * (design D1): leases due rows with `SELECT ... FOR UPDATE SKIP LOCKED`,
+ * applies the D5 account-state policy and the D6 resend cooldown gate,
+ * delivers through `RegistrationEmailDeliveryService`, and purges terminal
+ * rows past the retention threshold. Failures re-queue with bounded
+ * exponential backoff; rows left `processing` by a crashed process reset to
+ * `pending` once the lease window lapses. The injected clock is read at the
+ * point of use — each claim, each issuance under the per-address advisory
+ * lock, each failure — never once per cycle (F11), and issuance is fenced by
+ * an in-transaction lease re-assert before sending (F12): the full issuance
+ * protocol is documented on `issueSupersedingVerification`. Verification
+ * tokens and links never reach the logs; the duplicate-registration skip
+ * logs only a pseudonymized HMAC reference of the address, every other
+ * operational event the normalized email.
  */
 @Injectable()
 export class RegistrationEmailWorkerService
@@ -126,6 +141,7 @@ export class RegistrationEmailWorkerService
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly delivery: RegistrationEmailDeliveryService,
     settings: Partial<RegistrationEmailWorkerSettings> = {},
+    private readonly clock: () => Date = () => new Date(),
   ) {
     this.settings = {
       ...DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS,
@@ -163,21 +179,22 @@ export class RegistrationEmailWorkerService
    * due rows. Exposed for tests and for manual triggering; the module
    * lifecycle drives the polling loop.
    */
-  async runOnce(now: Date = new Date()): Promise<void> {
-    await this.purgeIfDue(now);
+  async runOnce(): Promise<void> {
+    await this.purgeIfDue(this.clock());
     // Each due row is leased singly right before it is processed (F12): a
     // batch lease hands every row the same lease window, so slow SMTP on the
     // first rows lets a crashed-worker recovery reclaim and re-send later
-    // rows while the original cycle is still running. The cycle cap keeps the
-    // previous per-cycle throughput bound.
+    // rows while the original cycle is still running. The claim itself reads
+    // the clock, so rows leased behind a delayed send never inherit an
+    // already-overdue lease window from the cycle start (F11).
     for (
       let processedInCycle = 0;
       processedInCycle < this.settings.leaseBatchSize;
       processedInCycle++
     ) {
-      const job = await this.leaseNextAvailableJob(now);
+      const job = await this.leaseNextAvailableJob();
       if (!job) return;
-      await this.processLeasedJob(job, now);
+      await this.processLeasedJob(job);
     }
   }
 
@@ -267,9 +284,8 @@ export class RegistrationEmailWorkerService
     await this.purgeRetention(now);
   }
 
-  private async leaseNextAvailableJob(
-    now: Date,
-  ): Promise<RegistrationEmailJobRow | null> {
+  private async leaseNextAvailableJob(): Promise<RegistrationEmailJobRow | null> {
+    const now = this.clock();
     const leased = await this.db.transaction(async (tx) => {
       await tx
         .update(registrationEmailJobs)
@@ -316,19 +332,27 @@ export class RegistrationEmailWorkerService
     return leased[0] ?? null;
   }
 
-  private async processLeasedJob(
-    job: RegistrationEmailJobRow,
-    now: Date,
-  ): Promise<void> {
+  private async processLeasedJob(job: RegistrationEmailJobRow): Promise<void> {
     try {
-      await this.handleJob(job, now);
+      await this.handleJob(job);
       await this.leaseGuardUpdate(job, {
         status: 'processed',
-        processedAt: now,
+        processedAt: this.clock(),
       });
     } catch (error) {
+      if (error instanceof RegistrationLeaseLostError) {
+        // No write was performed and the row now belongs to reclamation or
+        // another owner, so retry accounting must not run under this attempt.
+        this.logger.warn({
+          event: 'registration_email.lease_lost',
+          jobId: job.id,
+          normalizedEmail: job.normalizedEmail,
+          attempts: job.attempts,
+        });
+        return;
+      }
       try {
-        await this.recordFailure(job, now, error);
+        await this.recordFailure(job, error);
       } catch (recordError) {
         this.logger.error({
           event: 'registration_email.job_failure_unrecordable',
@@ -345,10 +369,7 @@ export class RegistrationEmailWorkerService
    * addresses are resolved silently; every other address gets the
    * cooldown-gated superseding issuance below (D6).
    */
-  private async handleJob(
-    job: RegistrationEmailJobRow,
-    now: Date,
-  ): Promise<void> {
+  private async handleJob(job: RegistrationEmailJobRow): Promise<void> {
     const registeredUserId = await this.findLocalUserId(job.normalizedEmail);
     if (registeredUserId !== null) {
       // A duplicate registration attempt resolves silently in the HTTP path;
@@ -360,7 +381,7 @@ export class RegistrationEmailWorkerService
       });
       return;
     }
-    await this.issueSupersedingVerification(job.normalizedEmail, now);
+    await this.issueSupersedingVerification(job);
   }
 
   private pseudonymizeEmail(email: string): string {
@@ -392,32 +413,41 @@ export class RegistrationEmailWorkerService
    * not-yet-issued marker, so both emails went out and the first link was
    * invalidated by the second upsert.
    *
+   * The clock is read inside the lock: the gate re-check and the stamps must
+   * describe the moment of issuance, not the moment the job was claimed —
+   * waiting behind another issuer for the same address must not age them.
+   *
    * The lock orders issuers; under the lock the stored stamp is re-checked,
-   * then the upsert closes the cooldown immediately by stamping
-   * last_issued_at, making the reservation atomic and suppressing every
-   * issuance that races for the same window. The send runs outside the
-   * transaction; when it fails, the stamp is re-opened (guarded by the token
-   * hash) so the backoff retry re-issues instead of being suppressed by its
-   * own failed reservation.
+   * the leased job's ownership is re-asserted and its lease window extended,
+   * and only then the upsert stamps last_issued_at — reservation, ownership,
+   * and cooldown close atomically and suppress every issuance that races for
+   * the same window. A worker whose lease was reset or re-claimed aborts
+   * here, before any stamp or send. The send runs outside the transaction
+   * under the freshly extended lease window (F12), fenced after the fact by
+   * the guarded job and stamp writes; when it fails, the stamp is re-opened
+   * (guarded by the token hash) so the backoff retry re-issues instead of
+   * being suppressed by its own failed reservation.
    */
   private async issueSupersedingVerification(
-    normalizedEmail: string,
-    now: Date,
+    job: RegistrationEmailJobRow,
   ): Promise<void> {
+    const normalizedEmail = job.normalizedEmail;
     const rawToken = randomBytes(VERIFICATION_TOKEN_BYTES).toString(
       'base64url',
     );
     const tokenHash = sha256Hex(rawToken);
-    const expiresAt = new Date(
-      now.getTime() + this.settings.tokenTtlSeconds * 1_000,
-    );
-    const cooldownCutoff = new Date(
-      now.getTime() - this.settings.resendCooldownSeconds * 1_000,
-    );
 
     const issued = await this.db.transaction(async (tx) => {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(${emailAdvisoryLockKey(normalizedEmail)})`,
+      );
+
+      const now = this.clock();
+      const cooldownCutoff = new Date(
+        now.getTime() - this.settings.resendCooldownSeconds * 1_000,
+      );
+      const expiresAt = new Date(
+        now.getTime() + this.settings.tokenTtlSeconds * 1_000,
       );
 
       const [existing] = await tx
@@ -427,6 +457,25 @@ export class RegistrationEmailWorkerService
         .limit(1);
       if (existing && existing.lastIssuedAt > cooldownCutoff) {
         return null;
+      }
+
+      // Ownership re-assert (F11/F12): the stamp and the renewed lease are
+      // committed together, fencing the send that follows the commit.
+      const retained = await tx
+        .update(registrationEmailJobs)
+        .set({
+          availableAt: new Date(now.getTime() + this.settings.leaseDurationMs),
+        })
+        .where(
+          and(
+            eq(registrationEmailJobs.id, job.id),
+            eq(registrationEmailJobs.status, 'processing'),
+            eq(registrationEmailJobs.attempts, job.attempts),
+          ),
+        )
+        .returning({ id: registrationEmailJobs.id });
+      if (retained.length === 0) {
+        throw new RegistrationLeaseLostError(job.id);
       }
 
       const superseded = await tx
@@ -466,11 +515,7 @@ export class RegistrationEmailWorkerService
       await this.deliverVerification(normalizedEmail, rawToken);
     } catch (error) {
       try {
-        await this.reopenCooldownAfterDeliveryFailure(
-          issued.id,
-          tokenHash,
-          now,
-        );
+        await this.reopenCooldownAfterDeliveryFailure(issued.id, tokenHash);
       } catch (reopenError) {
         this.logger.warn({
           event: 'registration_email.cooldown_reopen_failed',
@@ -496,11 +541,10 @@ export class RegistrationEmailWorkerService
   private async reopenCooldownAfterDeliveryFailure(
     pendingId: string,
     tokenHash: string,
-    now: Date,
   ): Promise<void> {
     await this.db
       .update(pendingEmailVerifications)
-      .set({ lastIssuedAt: NOT_YET_ISSUED_AT, updatedAt: now })
+      .set({ lastIssuedAt: NOT_YET_ISSUED_AT, updatedAt: this.clock() })
       .where(
         and(
           eq(pendingEmailVerifications.id, pendingId),
@@ -527,9 +571,9 @@ export class RegistrationEmailWorkerService
 
   private async recordFailure(
     job: RegistrationEmailJobRow,
-    now: Date,
     error: unknown,
   ): Promise<void> {
+    const now = this.clock();
     if (job.attempts >= this.settings.maxAttempts) {
       this.logger.warn({
         event: 'registration_email.job_failed',

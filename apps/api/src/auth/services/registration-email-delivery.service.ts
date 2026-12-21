@@ -8,9 +8,26 @@ export interface DeliverRegistrationEmailInput {
   token: string;
 }
 
+type RegistrationEmailTransporter = ReturnType<
+  typeof nodemailer.createTransport
+>;
+
+/**
+ * Hard wall-clock ceiling for one SMTP send (F12). Nodemailer only enforces
+ * connect, greeting, and inactivity timeouts — none bounds the total send
+ * duration — so the send is raced against this deadline and the transport is
+ * force-closed when it fires. The worker's default lease window is sized at
+ * three times this ceiling, so an in-flight send always settles before its
+ * lease can lapse and be reclaimed by another instance.
+ */
+export const REGISTRATION_EMAIL_SEND_TIMEOUT_MS = 30_000;
+
 @Injectable()
 export class RegistrationEmailDeliveryService {
   private readonly logger = new Logger(RegistrationEmailDeliveryService.name);
+
+  /** Overridden in tests to keep the ceiling tight. */
+  private sendTimeoutMs = REGISTRATION_EMAIL_SEND_TIMEOUT_MS;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
 
@@ -49,7 +66,7 @@ export class RegistrationEmailDeliveryService {
       auth: this.getAuth(),
     });
 
-    await transporter.sendMail({
+    const send = transporter.sendMail({
       from: this.config.get('EMAIL_FROM', { infer: true }),
       to: input.email,
       subject: 'Finish creating your GiTiempo account',
@@ -63,6 +80,38 @@ export class RegistrationEmailDeliveryService {
         'If you did not request it, you can safely ignore this email.',
       ].join('\n'),
     });
+    await this.withinSendDeadline(transporter, send);
+  }
+
+  /**
+   * Races the send against the hard ceiling and closes the transport when it
+   * fires (F12): without a total-duration bound a stalled server — one that
+   * defeats Nodemailer's inactivity-based socketTimeout — could hold a worker
+   * past its lease and let another instance reclaim the job mid-send. The
+   * losing send promise is silenced inside this helper (the rejection goes to
+   * a no-op catch), so an abort never surfaces as an unhandled rejection.
+   */
+  private async withinSendDeadline(
+    transporter: RegistrationEmailTransporter,
+    send: Promise<unknown>,
+  ): Promise<void> {
+    send.catch(() => undefined);
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      deadlineTimer = setTimeout(() => {
+        transporter.close();
+        reject(
+          new Error(
+            `registration email send timed out after ${this.sendTimeoutMs}ms`,
+          ),
+        );
+      }, this.sendTimeoutMs);
+    });
+    try {
+      await Promise.race([send, deadline]);
+    } finally {
+      clearTimeout(deadlineTimer);
+    }
   }
 
   private getAuth(): { user: string; pass: string } | undefined {

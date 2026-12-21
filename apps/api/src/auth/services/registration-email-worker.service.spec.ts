@@ -8,6 +8,7 @@ import {
   vi,
 } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { resolve } from 'node:path';
 import { eq, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -20,13 +21,21 @@ import type { DrizzleDB } from '../../db/db.types';
 import * as schema from '../../db/schema';
 import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
 import { registrationEmailJobs } from '../schemas/registration-email-jobs.schema';
-import type { RegistrationEmailDeliveryService } from './registration-email-delivery.service';
+import {
+  REGISTRATION_EMAIL_SEND_TIMEOUT_MS,
+  RegistrationEmailDeliveryService,
+} from './registration-email-delivery.service';
 import {
   DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS,
   RegistrationEmailWorkerService,
   registrationWorkerSettingsFromEnv,
   type RegistrationEmailJobRow,
 } from './registration-email-worker.service';
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 const pgDialect = new PgDialect();
 const BASE = new Date('2026-06-01T10:00:00Z');
@@ -60,6 +69,8 @@ interface HarnessOptions {
   leasedRows?: RegistrationEmailJobRow[];
   userRows?: Array<{ id: string }>;
   pendingUpsertRows?: Array<{ id: string }>;
+  /** Lease re-assert results inside the issuance tx, consumed in order. */
+  ownershipLookups?: Array<Array<{ id: string }>>;
   purgePendingRows?: Array<{ id: string }>;
   purgeJobRows?: Array<{ id: string }>;
   /** Cooldown re-check results, consumed in order; the last one repeats. */
@@ -104,15 +115,36 @@ function leasedRow(
   });
 }
 
+/**
+ * Controllable clock (F11): the worker reads this at every claim, issuance,
+ * and failure instead of a cached cycle-start timestamp, so tests advance it
+ * to simulate a delayed cycle.
+ */
+function createFakeClock(startMs: number) {
+  let currentMs = startMs;
+  const clock = vi.fn(() => new Date(currentMs));
+  return {
+    clock,
+    advanceMs: (ms: number): Date => {
+      currentMs += ms;
+      return new Date(currentMs);
+    },
+    now: (): Date => new Date(currentMs),
+  };
+}
+
 function createWorkerHarness(options: HarnessOptions = {}) {
   const claimed = options.leasedRows ?? [];
   const claimQueue = [...claimed];
   const cooldownLookups = [...(options.cooldownLookups ?? [])];
+  const ownershipLookups = [...(options.ownershipLookups ?? [])];
+  const clockState = createFakeClock(BASE.getTime());
   const captured = {
     resetUpdate: null as UpdateCapture | null,
     leaseSelectWhere: null as SQL | null,
     leaseSelectForArgs: [] as Array<unknown[]>,
-    leaseUpdates: [] as Array<UpdateCapture & { returning: unknown }>,
+    leaseUpdates: [] as UpdateCapture[],
+    ownershipUpdates: [] as UpdateCapture[],
     cooldownWheres: [] as SQL[],
     advisoryLocks: [] as SQL[],
     userLookupWhere: null as SQL | null,
@@ -123,10 +155,12 @@ function createWorkerHarness(options: HarnessOptions = {}) {
     purgeWheres: [] as Array<{ table: unknown; where: SQL }>,
   };
 
+  let lastLeasedBatch: RegistrationEmailJobRow[] = [];
   // Each cycle leases one row at a time (F12), so a claim is consumed once and
   // the pool drains across the runOnce lease loop.
   const leaseSelectLimit = vi.fn(async () => {
     const next = claimQueue.shift();
+    if (next) lastLeasedBatch = [next];
     return next ? [next] : [];
   });
   const leaseSelectFor = vi.fn((...args: unknown[]) => {
@@ -163,18 +197,32 @@ function createWorkerHarness(options: HarnessOptions = {}) {
     captured.advisoryLocks.push(query);
   });
 
-  const leaseUpdateReturning = vi.fn(async () => options.leasedRows ?? []);
+  // The claim lease update writes status + attempts + availableAt; the
+  // ownership re-assert inside the issuance transaction (F11/F12) extends
+  // availableAt only, so the two are told apart by their SET columns.
+  const leaseUpdateReturning = vi.fn(async () => lastLeasedBatch);
+  const ownershipUpdateReturning = vi.fn(async () =>
+    ownershipLookups.length > 1
+      ? ownershipLookups.shift()!
+      : (ownershipLookups[0] ?? [{ id: 'still-owned' }]),
+  );
   const txSet = vi.fn((values: Record<string, unknown>) => {
+    if ('availableAt' in values && 'status' in values) {
+      return {
+        where: (where: SQL) => {
+          captured.leaseUpdates.push({ values, where });
+          return Object.assign(Promise.resolve(undefined), {
+            returning: leaseUpdateReturning,
+          });
+        },
+      };
+    }
     if ('availableAt' in values) {
       return {
         where: (where: SQL) => {
-          captured.leaseUpdates.push({
-            values,
-            where,
-            returning: undefined,
-          });
+          captured.ownershipUpdates.push({ values, where });
           return Object.assign(Promise.resolve(undefined), {
-            returning: leaseUpdateReturning,
+            returning: ownershipUpdateReturning,
           });
         },
       };
@@ -252,27 +300,36 @@ function createWorkerHarness(options: HarnessOptions = {}) {
     transaction,
   } as unknown as DrizzleDB;
 
+  const deliverMock = vi.fn(async (input: { email: string; token: string }) => {
+    captured.deliveries.push(input);
+    if (options.deliveryError) throw options.deliveryError;
+  });
   const delivery = {
-    deliver: vi.fn(async (input: { email: string; token: string }) => {
-      captured.deliveries.push(input);
-      if (options.deliveryError) throw options.deliveryError;
-    }),
+    deliver: deliverMock,
   } as unknown as RegistrationEmailDeliveryService;
 
-  const worker = new RegistrationEmailWorkerService(db, delivery);
+  const worker = new RegistrationEmailWorkerService(
+    db,
+    delivery,
+    {},
+    clockState.clock,
+  );
   const loggerLogSpy = vi.spyOn(worker['logger'], 'log');
   const loggerWarnSpy = vi.spyOn(worker['logger'], 'warn');
   const loggerErrorSpy = vi.spyOn(worker['logger'], 'error');
 
   return {
     captured,
+    clock: clockState,
     db,
     delivery,
+    deliverMock,
     worker,
     spies: {
       leaseSelectFor,
       leaseSelectLimit,
       leaseUpdateReturning,
+      ownershipUpdateReturning,
       cooldownLimit,
       cooldownSelectWhere,
       txExecute,
@@ -303,6 +360,23 @@ function loggedEventNames(
   });
 }
 
+/**
+ * Workers constructed outside the harness carry their own logger, so their
+ * events must be captured separately; the spies must be attached before the
+ * run that is meant to be observed.
+ */
+function captureLoggedEvents(
+  worker: RegistrationEmailWorkerService,
+): () => string[] {
+  const logSpy = vi.spyOn(worker['logger'], 'log');
+  const warnSpy = vi.spyOn(worker['logger'], 'warn');
+  return () =>
+    [...logSpy.mock.calls, ...warnSpy.mock.calls].flatMap((payload) => {
+      const event = (payload[0] as { event?: unknown } | undefined)?.event;
+      return typeof event === 'string' ? [event] : [];
+    });
+}
+
 describe('RegistrationEmailWorkerService', () => {
   let harness: ReturnType<typeof createWorkerHarness>;
 
@@ -311,6 +385,16 @@ describe('RegistrationEmailWorkerService', () => {
   });
 
   describe('lease and crash recovery', () => {
+    it('sizes the default lease three SMTP send ceilings wide', () => {
+      // F12: the delivery service hard-bounds each send in wall-clock time;
+      // the lease must comfortably outlive that ceiling or crash recovery
+      // could sweep a send that is still running.
+      expect(REGISTRATION_EMAIL_SEND_TIMEOUT_MS).toBeGreaterThan(0);
+      expect(DEFAULT_REGISTRATION_EMAIL_WORKER_SETTINGS.leaseDurationMs).toBe(
+        3 * REGISTRATION_EMAIL_SEND_TIMEOUT_MS,
+      );
+    });
+
     it('resumes rows left in-flight by a crashed worker and completes them', async () => {
       const crashed = jobRow({
         status: 'processing',
@@ -322,7 +406,7 @@ describe('RegistrationEmailWorkerService', () => {
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       const reset = harness.captured.resetUpdate;
       expect(reset).toEqual({
@@ -351,6 +435,9 @@ describe('RegistrationEmailWorkerService', () => {
         '"attempts" + 1',
       );
       expect(harness.spies.leaseUpdateReturning).toHaveBeenCalledTimes(1);
+      // The issuance re-asserted the lease in its own transaction (F11/F12)
+      // before the send ran.
+      expect(harness.spies.ownershipUpdateReturning).toHaveBeenCalledTimes(1);
       // One job is leased per transaction (F12), so each claim targets a
       // single row.
       expect(harness.spies.leaseSelectLimit).toHaveBeenCalledWith(1);
@@ -369,7 +456,7 @@ describe('RegistrationEmailWorkerService', () => {
     });
 
     it('leaves the queue untouched when no rows are due', async () => {
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.captured.jobUpdates).toEqual([]);
       expect(harness.spies.leaseSelectLimit).toHaveBeenCalledTimes(1);
@@ -386,9 +473,10 @@ describe('RegistrationEmailWorkerService', () => {
         harness.db,
         harness.delivery,
         { leaseBatchSize: 2 },
+        harness.clock.clock,
       );
 
-      await worker.runOnce(BASE);
+      await worker.runOnce();
 
       // Three due rows are queued, but the F12 cycle cap stops the lease
       // loop after the second request: the third row is left for the next
@@ -400,6 +488,7 @@ describe('RegistrationEmailWorkerService', () => {
       });
       expect(harness.captured.leaseUpdates).toHaveLength(2);
       expect(harness.spies.userLimit).toHaveBeenCalledTimes(2);
+      expect(harness.spies.ownershipUpdateReturning).toHaveBeenCalledTimes(2);
       expect(
         harness.captured.jobUpdates.map((update) => update.values),
       ).toEqual([
@@ -416,7 +505,7 @@ describe('RegistrationEmailWorkerService', () => {
         handlerError: new Error('upsert failed'),
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.captured.jobUpdates).toEqual([
         {
@@ -440,7 +529,7 @@ describe('RegistrationEmailWorkerService', () => {
         handlerError: new Error('upsert failed'),
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.captured.jobUpdates[0].values).toEqual({
         status: 'pending',
@@ -460,9 +549,10 @@ describe('RegistrationEmailWorkerService', () => {
           backoffMaxMs: 45_000,
           maxAttempts: 10,
         },
+        harness.clock.clock,
       );
 
-      await worker.runOnce(BASE);
+      await worker.runOnce();
 
       expect(harness.captured.jobUpdates[0].values.availableAt).toEqual(
         new Date(BASE.getTime() + 45_000),
@@ -475,7 +565,7 @@ describe('RegistrationEmailWorkerService', () => {
         handlerError: new Error('upsert failed'),
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.captured.jobUpdates).toEqual([
         {
@@ -493,7 +583,7 @@ describe('RegistrationEmailWorkerService', () => {
         userRows: [{ id: 'user-1' }],
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.spies.pendingValues).not.toHaveBeenCalled();
       expect(harness.captured.deliveries).toEqual([]);
@@ -517,12 +607,13 @@ describe('RegistrationEmailWorkerService', () => {
     });
 
     it('issues a superseding verification for an unregistered address', async () => {
+      const job = leasedRow();
       harness = createWorkerHarness({
-        leasedRows: [leasedRow()],
+        leasedRows: [job],
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       // The cooldown is reserved inside the issuance transaction (F11): the
       // upsert stamps last_issued_at up front instead of leaving the row
@@ -566,6 +657,19 @@ describe('RegistrationEmailWorkerService', () => {
       expect(cooldown.params[0]).toBe('user@example.com');
       expect(harness.spies.cooldownLimit).toHaveBeenCalledWith(1);
 
+      // The lease is re-asserted inside the issuance transaction (F11/F12):
+      // the cooldown stamp and the renewed lease window commit atomically, so
+      // a stamp is never written by a worker that lost its lease, and the
+      // send that follows is protected by the extended window.
+      const [ownership] = harness.captured.ownershipUpdates;
+      expect(ownership.values).toEqual({
+        availableAt: new Date(BASE.getTime() + LEASE_MS),
+      });
+      const ownershipRendered = pgDialect.sqlToQuery(ownership.where);
+      expect(ownershipRendered.params[0]).toBe(job.id);
+      expect(ownershipRendered.params[1]).toBe('processing');
+      expect(Number(ownershipRendered.params[2])).toBe(1);
+
       const [mark] = harness.captured.jobUpdates;
       expect(mark.values).toEqual({
         status: 'processed',
@@ -578,7 +682,7 @@ describe('RegistrationEmailWorkerService', () => {
         leasedRows: [leasedRow()],
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
       const firstHash = harness.captured.pendingInsertValues[0]
         .tokenHash as string;
 
@@ -586,7 +690,7 @@ describe('RegistrationEmailWorkerService', () => {
         leasedRows: [leasedRow()],
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
-      await secondHarness.worker.runOnce(BASE);
+      await secondHarness.worker.runOnce();
       const secondHash = secondHarness.captured.pendingInsertValues[0]
         .tokenHash as string;
 
@@ -603,11 +707,15 @@ describe('RegistrationEmailWorkerService', () => {
         cooldownLookups: [[{ lastIssuedAt: BASE }]],
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
-      // The re-check under the per-address advisory lock sees a stamp fresher
-      // than the cutoff, so the upsert never runs and nothing is sent.
+      // The re-check under the per-address advisory lock (a control-flow pin
+      // here; the mocks cannot prove real lock semantics — see the
+      // recovery-database and e2e tests for those) sees a stamp fresher than
+      // the cutoff, so the issuance stops before the ownership check, the
+      // upsert never runs and nothing is sent.
       expect(harness.spies.pendingValues).not.toHaveBeenCalled();
+      expect(harness.spies.ownershipUpdateReturning).not.toHaveBeenCalled();
       expect(harness.captured.deliveries).toEqual([]);
       const events = loggedEventNames(harness);
       expect(events).toContain('registration_email.skipped_cooldown');
@@ -628,21 +736,27 @@ describe('RegistrationEmailWorkerService', () => {
         // stamp inside the cooldown window and skips.
         cooldownLookups: [[], [{ lastIssuedAt: BASE }]],
       });
+      const concurrentJob = leasedRow({ normalizedEmail: 'user@example.com' });
       const issue = () =>
-        concurrent.worker['issueSupersedingVerification'](
-          'user@example.com',
-          BASE,
-        );
+        concurrent.worker['issueSupersedingVerification'](concurrentJob);
 
       await Promise.all([issue(), issue()]);
 
-      // Both issuances passed through the advisory lock, but only the first
-      // reached the upsert and the send; the second was suppressed instead of
-      // invalidating the first link.
+      // Control-flow pin, not a lock-semantics proof: the fake queues let
+      // both issuances through their transactions, and what this pins is that
+      // the second is suppressed at the cooldown re-check instead of reaching
+      // the upsert and the send. The real per-address advisory-lock
+      // serialization is covered by the recovery-database race test and the
+      // e2e delayed-winner test.
       expect(concurrent.spies.txExecute).toHaveBeenCalledTimes(2);
       expect(concurrent.spies.cooldownLimit).toHaveBeenCalledTimes(2);
       expect(concurrent.spies.pendingValues).toHaveBeenCalledTimes(1);
       expect(concurrent.captured.deliveries).toHaveLength(1);
+      // Only the winner reached the ownership re-assert; the suppressed
+      // issuer stopped before touching the job's lease.
+      expect(concurrent.spies.ownershipUpdateReturning).toHaveBeenCalledTimes(
+        1,
+      );
       const events = loggedEventNames(concurrent);
       expect(events).toContain('registration_email.delivered');
       expect(events).toContain('registration_email.skipped_cooldown');
@@ -652,7 +766,7 @@ describe('RegistrationEmailWorkerService', () => {
       // a global monotonic counter across the mock tracks, so only a lock
       // taken ahead of every re-check keeps the re-check trustworthy; moving
       // the re-check ahead of the lock would let a late issuer observe a
-      // stamp from before the serialization point and double-send.
+      // stamp from before the issuance point and double-send.
       const lockOrders = concurrent.spies.txExecute.mock.invocationCallOrder;
       const recheckOrders =
         concurrent.spies.cooldownSelectWhere.mock.invocationCallOrder;
@@ -662,13 +776,202 @@ describe('RegistrationEmailWorkerService', () => {
     });
   });
 
+  describe('lease fencing and delayed-cycle clocks (F11/F12)', () => {
+    it('leases and stamps each job with the clock reading of its own claim during a delayed cycle', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [
+          leasedRow({ normalizedEmail: 'first@example.com' }),
+          leasedRow({ normalizedEmail: 'second@example.com' }),
+        ],
+        pendingUpsertRows: [{ id: 'pending-1' }, { id: 'pending-2' }],
+      });
+      // The first send takes 65s (simulated): the fake delivery advances the
+      // clock, so the second claim and issuance of the cycle must observe a
+      // much later time instead of a cached cycle-start timestamp.
+      harness.deliverMock.mockImplementationOnce(async (input) => {
+        harness.captured.deliveries.push(input);
+        harness.clock.advanceMs(65_000);
+      });
+      await harness.worker.runOnce();
+
+      const [firstClaim, secondClaim] = harness.captured.leaseUpdates;
+      expect(firstClaim.values.availableAt).toEqual(
+        new Date(BASE.getTime() + LEASE_MS),
+      );
+      // The follow-up job's lease starts at its actual claim time — not 5
+      // seconds overdue like a lease computed from the cycle start would be.
+      expect(secondClaim.values.availableAt).toEqual(
+        new Date(BASE.getTime() + 65_000 + LEASE_MS),
+      );
+
+      const [firstIssue, secondIssue] = harness.captured.pendingInsertValues;
+      expect(firstIssue.lastIssuedAt).toEqual(BASE);
+      expect(secondIssue.lastIssuedAt).toEqual(
+        new Date(BASE.getTime() + 65_000),
+      );
+      expect(secondIssue.expiresAt).toEqual(
+        new Date(BASE.getTime() + 65_000 + TOKEN_TTL_MS),
+      );
+
+      // Every lease renewal inside issuance is stamped from the same fresh
+      // reads, so the in-flight send of each job sits inside its window.
+      const [firstFence, secondFence] = harness.captured.ownershipUpdates;
+      expect(firstFence.values.availableAt).toEqual(
+        new Date(BASE.getTime() + LEASE_MS),
+      );
+      expect(secondFence.values.availableAt).toEqual(
+        new Date(BASE.getTime() + 65_000 + LEASE_MS),
+      );
+      expect(harness.captured.deliveries).toHaveLength(2);
+    });
+
+    it('judges the cooldown against the issuance-time clock, not the cycle start', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [
+          leasedRow({ normalizedEmail: 'same@example.com' }),
+          leasedRow({ normalizedEmail: 'same@example.com' }),
+        ],
+        pendingUpsertRows: [{ id: 'pending-1' }, { id: 'pending-2' }],
+        // Two jobs for the same address in one delayed cycle: the first
+        // issues and stamps; the second observes that stamp.
+        cooldownLookups: [[], [{ lastIssuedAt: BASE }]],
+      });
+      harness.deliverMock.mockImplementationOnce(async (input) => {
+        harness.captured.deliveries.push(input);
+        harness.clock.advanceMs(65_000);
+      });
+      await harness.worker.runOnce();
+
+      // Real time has moved 65s past the stamp while the cooldown is 60s:
+      // only a fresh clock read at the second issuance can see that the
+      // cooldown has elapsed. Judged against the cycle start, the same stamp
+      // would have suppressed this resend and lost the email.
+      expect(harness.spies.pendingValues).toHaveBeenCalledTimes(2);
+      expect(harness.captured.deliveries).toHaveLength(2);
+      const secondGate = pgDialect.sqlToQuery(
+        harness.captured.pendingConflictConfigs[1].setWhere as SQL,
+      );
+      expect(paramMs(secondGate.params[0])).toBe(
+        BASE.getTime() + 65_000 - 60_000,
+      );
+      expect(harness.captured.pendingInsertValues[1]!.lastIssuedAt).toEqual(
+        new Date(BASE.getTime() + 65_000),
+      );
+      const events = loggedEventNames(harness);
+      expect(events).not.toContain('registration_email.skipped_cooldown');
+    });
+
+    it('aborts before stamping or sending when the lease was lost to another worker', async () => {
+      const job = leasedRow({ normalizedEmail: 'lost@example.com' });
+      harness = createWorkerHarness({
+        leasedRows: [job],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+        // The ownership re-assert finds the row reset to pending for crash
+        // recovery or re-claimed by another instance.
+        ownershipLookups: [[]],
+      });
+
+      await harness.worker.runOnce();
+
+      // No irreversible action ran: no token issued, no email, no stamp.
+      expect(harness.spies.pendingValues).not.toHaveBeenCalled();
+      expect(harness.captured.pendingConflictConfigs).toEqual([]);
+      expect(harness.captured.deliveries).toEqual([]);
+      // Lease loss is not a handler failure: nothing was written and the row
+      // now belongs to reclamation or another owner, so retry accounting
+      // must not run — the operator sees the lease_lost event instead of a
+      // misleading job_retry_scheduled / job_failed entry.
+      const events = loggedEventNames(harness);
+      expect(events).toEqual(['registration_email.lease_lost']);
+      const leaseLostEvent = harness.spies.loggerWarn.mock.calls
+        .map(([payload]) => payload as { event?: string })
+        .find((payload) => payload.event === 'registration_email.lease_lost');
+      expect(leaseLostEvent).toMatchObject({
+        jobId: job.id,
+        normalizedEmail: 'lost@example.com',
+        attempts: 1,
+      });
+      // No failure bookkeeping either: the attempt counter, status, and
+      // available_at of the row this worker no longer owns stay untouched.
+      expect(harness.captured.jobUpdates).toEqual([]);
+    });
+
+    it('asserts lease ownership inside the issuance transaction before the cooldown stamp', async () => {
+      harness = createWorkerHarness({
+        leasedRows: [leasedRow()],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+      });
+      await harness.worker.runOnce();
+
+      // Invocation order proof: beneath the per-address advisory lock, the
+      // ownership re-assert resolves before the guarded upsert runs, so the
+      // stamp and the renewed lease commit as one unit.
+      const lockOrder = harness.spies.txExecute.mock.invocationCallOrder[0]!;
+      const ownershipOrder =
+        harness.spies.ownershipUpdateReturning.mock.invocationCallOrder[0]!;
+      const upsertOrder =
+        harness.spies.pendingValues.mock.invocationCallOrder[0]!;
+      expect(lockOrder).toBeLessThan(ownershipOrder);
+      expect(ownershipOrder).toBeLessThan(upsertOrder);
+    });
+
+    it('delivers exactly one link when two workers process two queued jobs for one address', async () => {
+      const shared = createWorkerHarness({
+        leasedRows: [
+          leasedRow({ normalizedEmail: 'race@example.com' }),
+          leasedRow({ normalizedEmail: 'race@example.com' }),
+        ],
+        pendingUpsertRows: [{ id: 'pending-1' }],
+        cooldownLookups: [[], [{ lastIssuedAt: BASE }]],
+      });
+      const first = new RegistrationEmailWorkerService(
+        shared.db,
+        shared.delivery,
+        {},
+        shared.clock.clock,
+      );
+      const second = new RegistrationEmailWorkerService(
+        shared.db,
+        shared.delivery,
+        {},
+        shared.clock.clock,
+      );
+      // The two extra workers log through their own logger instances; attach
+      // the event spies before the race so both sides are observed.
+      const firstEvents = captureLoggedEvents(first);
+      const secondEvents = captureLoggedEvents(second);
+
+      await Promise.all([first.runOnce(), second.runOnce()]);
+
+      // Control-flow pin against mock queues, not a lock-semantics proof:
+      // both workers are granted their transactions by the fakes, and the
+      // single delivery here comes from the second issuance's cooldown
+      // re-check observing the first stamp. The real per-address advisory
+      // lock guarantee is exercised by the recovery-database and e2e tests.
+      expect(shared.spies.txExecute).toHaveBeenCalledTimes(2);
+      expect(shared.spies.pendingValues).toHaveBeenCalledTimes(1);
+      expect(shared.captured.deliveries).toHaveLength(1);
+      expect(shared.captured.ownershipUpdates).toHaveLength(1);
+      const events = [...firstEvents(), ...secondEvents()];
+      expect(events).toContain('registration_email.delivered');
+      expect(events).toContain('registration_email.skipped_cooldown');
+      // Both jobs settled as processed — the loser consumed without sending.
+      expect(shared.captured.jobUpdates.map((update) => update.values)).toEqual(
+        [
+          { status: 'processed', processedAt: BASE },
+          { status: 'processed', processedAt: BASE },
+        ],
+      );
+    });
+  });
+
   describe('email delivery', () => {
     it('delivers the completion link with the issued token and marks processed', async () => {
       harness = createWorkerHarness({
         leasedRows: [leasedRow()],
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.captured.deliveries).toEqual([
         {
@@ -695,7 +998,7 @@ describe('RegistrationEmailWorkerService', () => {
         pendingUpsertRows: [],
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       // Fallback gate: with no earlier stamp around, the re-check passes, so
       // an empty RETURNING from the guarded upsert is what suppresses the
@@ -721,7 +1024,7 @@ describe('RegistrationEmailWorkerService', () => {
         deliveryError: new Error('smtp down'),
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       const events = loggedEventNames(harness);
       expect(events).toContain('registration_email.delivery_failed');
@@ -752,7 +1055,7 @@ describe('RegistrationEmailWorkerService', () => {
         pendingUpsertRows: [{ id: 'pending-1' }],
         deliveryError: new Error('smtp down'),
       });
-      await failed.worker.runOnce(BASE);
+      await failed.worker.runOnce();
 
       // The cooldown is reserved up front (the upsert stamps last_issued_at),
       // so concurrent issuances are blocked while the slow send runs; a
@@ -790,7 +1093,10 @@ describe('RegistrationEmailWorkerService', () => {
         // not-yet-issued marker.
         cooldownLookups: [[{ lastIssuedAt: new Date(0) }]],
       });
-      await retry.worker.runOnce(retryAt);
+      // The retry cycle runs at the backoff instant, so the clock is advanced
+      // from the cycle start before the row is claimed and issued.
+      retry.clock.advanceMs(30_000);
+      await retry.worker.runOnce();
 
       // The epoch marker is not inside the cooldown window: the re-check
       // passes and the retry re-issues and delivers.
@@ -819,7 +1125,7 @@ describe('RegistrationEmailWorkerService', () => {
         deliveryError: new Error('smtp down'),
       });
 
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       expect(harness.captured.jobUpdates.at(-1)?.values).toEqual({
         status: 'failed',
@@ -835,7 +1141,7 @@ describe('RegistrationEmailWorkerService', () => {
         leasedRows: [leasedRow()],
         pendingUpsertRows: [{ id: 'pending-1' }],
       });
-      await harness.worker.runOnce(BASE);
+      await harness.worker.runOnce();
 
       const rawToken = harness.captured.deliveries[0]!.token as string;
       expect(rawToken.length).toBeGreaterThan(10);
@@ -888,12 +1194,14 @@ describe('RegistrationEmailWorkerService', () => {
         {
           purgeIntervalMs: 10_000,
         },
+        harness.clock.clock,
       );
 
-      await worker.runOnce(BASE);
+      await worker.runOnce();
       expect(harness.spies.purgePendingReturning).not.toHaveBeenCalled();
 
-      await worker.runOnce(new Date(BASE.getTime() + 20_000));
+      harness.clock.advanceMs(20_000);
+      await worker.runOnce();
       expect(harness.spies.purgePendingReturning).toHaveBeenCalledTimes(1);
       expect(harness.spies.purgeJobsReturning).toHaveBeenCalledTimes(1);
     });
@@ -905,10 +1213,12 @@ describe('RegistrationEmailWorkerService', () => {
         {
           purgeIntervalMs: 0,
         },
+        harness.clock.clock,
       );
 
-      await worker.runOnce(BASE);
-      await worker.runOnce(new Date(BASE.getTime() + DAY_MS));
+      await worker.runOnce();
+      harness.clock.advanceMs(DAY_MS);
+      await worker.runOnce();
 
       expect(harness.spies.purgePendingReturning).not.toHaveBeenCalled();
       expect(harness.spies.purgeJobsReturning).not.toHaveBeenCalled();
@@ -1016,10 +1326,13 @@ describeWithRecoveryDatabase(
         },
       } as unknown as RegistrationEmailDeliveryService;
 
-      const worker = new RegistrationEmailWorkerService(db, delivery, {
-        purgeIntervalMs: 0,
-      });
-      await worker.runOnce(runAt);
+      const worker = new RegistrationEmailWorkerService(
+        db,
+        delivery,
+        { purgeIntervalMs: 0 },
+        () => runAt,
+      );
+      await worker.runOnce();
 
       // The stale lease was reset inside the cycle (otherwise the row could
       // not have been claimed) and completed with one attempt bumped onto it.
@@ -1049,6 +1362,323 @@ describeWithRecoveryDatabase(
       expect(deliveries).toEqual([
         { email, token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) },
       ]);
+    });
+
+    it('delivers exactly one verification when two workers race the same address in real transactions', async () => {
+      const email = `worker-race-${randomUUID()}@example.com`;
+      await db.insert(registrationEmailJobs).values(
+        [0, 1].map(() => ({
+          normalizedEmail: email,
+          status: 'pending' as const,
+          attempts: 0,
+          availableAt: new Date(),
+          createdAt: new Date(),
+        })),
+      );
+
+      const deliveries: Array<{ email: string; token: string }> = [];
+      const delivery = {
+        deliver: async (input: { email: string; token: string }) => {
+          deliveries.push(input);
+        },
+      } as unknown as RegistrationEmailDeliveryService;
+
+      const first = new RegistrationEmailWorkerService(db, delivery, {
+        purgeIntervalMs: 0,
+      });
+      const second = new RegistrationEmailWorkerService(db, delivery, {
+        purgeIntervalMs: 0,
+      });
+      await Promise.all([first.runOnce(), second.runOnce()]);
+
+      // The per-address advisory lock serialized the issuances: exactly one
+      // reservation won and its send is the only one; the other job consumed
+      // silently instead of invalidating the winner's token.
+      expect(deliveries).toHaveLength(1);
+      const pending = await db
+        .select()
+        .from(pendingEmailVerifications)
+        .where(eq(pendingEmailVerifications.normalizedEmail, email));
+      expect(pending).toHaveLength(1);
+      expect(pending[0]!.tokenHash).toBe(
+        createHash('sha256').update(deliveries[0]!.token).digest('hex'),
+      );
+
+      const jobs = await db
+        .select()
+        .from(registrationEmailJobs)
+        .where(eq(registrationEmailJobs.normalizedEmail, email));
+      expect(jobs).toHaveLength(2);
+      expect(jobs.every((row) => row.status === 'processed')).toBe(true);
+      expect(jobs.every((row) => row.attempts === 1)).toBe(true);
+    });
+
+    it('keeps a reclaimed in-flight send fenced: no duplicate link and no state clobber', async () => {
+      const email = `worker-reclaim-${randomUUID()}@example.com`;
+      await db.insert(registrationEmailJobs).values({
+        normalizedEmail: email,
+        status: 'pending',
+        attempts: 0,
+        availableAt: new Date(),
+        createdAt: new Date(),
+      });
+
+      const deliveries: Array<{ email: string; token: string }> = [];
+      // A zero lease makes crash recovery reclaim the row deterministically
+      // once the first send is in flight; the first send blocks until the
+      // reclaim has fully landed.
+      let blockNextSend = true;
+      let releaseFirstSend: (() => void) | undefined;
+      const firstSendReleased = new Promise<void>((resolve) => {
+        releaseFirstSend = resolve;
+      });
+      const delivery = {
+        deliver: async (input: { email: string; token: string }) => {
+          deliveries.push(input);
+          if (blockNextSend) {
+            blockNextSend = false;
+            await firstSendReleased;
+          }
+        },
+      } as unknown as RegistrationEmailDeliveryService;
+
+      const first = new RegistrationEmailWorkerService(db, delivery, {
+        purgeIntervalMs: 0,
+        leaseDurationMs: 0,
+      });
+      const firstCycle = first.runOnce();
+      await vi.waitFor(() => expect(deliveries).toHaveLength(1));
+
+      const second = new RegistrationEmailWorkerService(db, delivery, {
+        purgeIntervalMs: 0,
+        leaseDurationMs: 0,
+      });
+      await second.runOnce();
+
+      // The reclaim landed while the original send was still blocked: the
+      // row was re-claimed (attempts bumped) and consumed under the fresh
+      // cooldown stamp the first worker wrote.
+      const [midJob] = await db
+        .select()
+        .from(registrationEmailJobs)
+        .where(eq(registrationEmailJobs.normalizedEmail, email));
+      expect(midJob!.attempts).toBe(2);
+      expect(midJob!.status).toBe('processed');
+
+      releaseFirstSend!();
+      await firstCycle;
+
+      // The stale worker's guarded terminal write found attempts=2 and
+      // no-oped, so no clobber happened and no second email was sent: the
+      // first worker's in-flight link stays the latest valid token.
+      expect(deliveries).toHaveLength(1);
+      const [job] = await db
+        .select()
+        .from(registrationEmailJobs)
+        .where(eq(registrationEmailJobs.normalizedEmail, email));
+      expect(job!.status).toBe('processed');
+      expect(job!.attempts).toBe(2);
+      const [pending] = await db
+        .select()
+        .from(pendingEmailVerifications)
+        .where(eq(pendingEmailVerifications.normalizedEmail, email));
+      expect(pending!.tokenHash).toBe(
+        createHash('sha256').update(deliveries[0]!.token).digest('hex'),
+      );
+    });
+
+    it('protects an in-flight send from reclaim while its lease is valid', async () => {
+      const email = `worker-protected-${randomUUID()}@example.com`;
+      await db.insert(registrationEmailJobs).values({
+        normalizedEmail: email,
+        status: 'pending',
+        attempts: 0,
+        availableAt: new Date(),
+        createdAt: new Date(),
+      });
+
+      const deliveries: Array<{ email: string; token: string }> = [];
+      let blockNextSend = true;
+      let releaseFirstSend: (() => void) | undefined;
+      const firstSendReleased = new Promise<void>((resolve) => {
+        releaseFirstSend = resolve;
+      });
+      const delivery = {
+        deliver: async (input: { email: string; token: string }) => {
+          deliveries.push(input);
+          if (blockNextSend) {
+            blockNextSend = false;
+            await firstSendReleased;
+          }
+        },
+      } as unknown as RegistrationEmailDeliveryService;
+
+      // A 30s lease: while this send is blocked mid-flight, its lease window
+      // still has tens of seconds left, matching the protective geometry the
+      // production defaults guarantee via the hard send ceiling.
+      const settings = { purgeIntervalMs: 0, leaseDurationMs: 30_000 };
+      const first = new RegistrationEmailWorkerService(db, delivery, settings);
+      const firstCycle = first.runOnce();
+      await vi.waitFor(() => expect(deliveries).toHaveLength(1));
+
+      // A second instance cycles while the first send is in flight: crash
+      // recovery must not sweep the row and there must be nothing to claim.
+      const second = new RegistrationEmailWorkerService(db, delivery, settings);
+      await second.runOnce();
+
+      const [midJob] = await db
+        .select()
+        .from(registrationEmailJobs)
+        .where(eq(registrationEmailJobs.normalizedEmail, email));
+      expect(midJob!.status).toBe('processing');
+      expect(midJob!.attempts).toBe(1);
+      expect(deliveries).toHaveLength(1);
+
+      releaseFirstSend!();
+      await firstCycle;
+
+      // The protected send completed uninterrupted: no duplicate email, no
+      // reclaim, exactly one processed attempt.
+      expect(deliveries).toHaveLength(1);
+      const [job] = await db
+        .select()
+        .from(registrationEmailJobs)
+        .where(eq(registrationEmailJobs.normalizedEmail, email));
+      expect(job!.status).toBe('processed');
+      expect(job!.attempts).toBe(1);
+      const [pending] = await db
+        .select()
+        .from(pendingEmailVerifications)
+        .where(eq(pendingEmailVerifications.normalizedEmail, email));
+      expect(pending!.tokenHash).toBe(
+        createHash('sha256').update(deliveries[0]!.token).digest('hex'),
+      );
+    });
+
+    it('aborts a stalled SMTP send at the delivery ceiling and requeues it for retry without mid-send reclaim', async () => {
+      const email = `worker-bounded-${randomUUID()}@example.com`;
+      await db.insert(registrationEmailJobs).values({
+        normalizedEmail: email,
+        status: 'pending',
+        attempts: 0,
+        availableAt: new Date(),
+        createdAt: new Date(),
+      });
+
+      // A real silent SMTP server: the socket is accepted and nothing is
+      // ever answered, so Nodemailer blocks on its greeting and only the
+      // delivery service's hard send ceiling can end the send. A closed port
+      // would fail fast with ECONNREFUSED — a send that settles immediately
+      // is indistinguishable from removing the ceiling entirely.
+      const acceptedSockets = new Set<Socket>();
+      const silentServer = createServer((socket) => {
+        acceptedSockets.add(socket);
+        socket.on('error', () => undefined);
+        socket.on('close', () => acceptedSockets.delete(socket));
+      });
+      const smtpPort = await new Promise<number>((resolve, reject) => {
+        silentServer.once('error', reject);
+        silentServer.listen(0, '127.0.0.1', () => {
+          resolve((silentServer.address() as AddressInfo).port);
+        });
+      });
+      const silentSmtpConfig = {
+        get: (key: string) => {
+          if (key === 'SMTP_HOST') return '127.0.0.1';
+          if (key === 'SMTP_PORT') return smtpPort;
+          if (key === 'USER_SPA_URL') return 'https://app.example.test';
+          if (key === 'EMAIL_FROM') return 'noreply@example.test';
+          if (key === 'NODE_ENV') return 'test';
+          return undefined;
+        },
+      } as unknown as ConfigService<Env, true>;
+      const boundedDelivery = new RegistrationEmailDeliveryService(
+        silentSmtpConfig,
+      );
+      const sendTimeoutMs = 250;
+      // Well under Nodemailer's own greeting timeout, so the delivery
+      // ceiling — not an internal socket timeout — is what ends the send.
+      boundedDelivery['sendTimeoutMs'] = sendTimeoutMs;
+
+      try {
+        // The lease is three ceilings wide — the same geometry the production
+        // defaults guarantee — so the stalled send can never be swept.
+        const workerSettings = {
+          purgeIntervalMs: 0,
+          leaseDurationMs: 3 * sendTimeoutMs,
+          backoffBaseMs: 300,
+          backoffMaxMs: 600,
+          resendCooldownSeconds: 0,
+        };
+        const first = new RegistrationEmailWorkerService(
+          db,
+          boundedDelivery,
+          workerSettings,
+        );
+        const firstWarnSpy = vi
+          .spyOn(first['logger'], 'warn')
+          .mockImplementation(() => undefined);
+        await first.runOnce();
+
+        // The ceiling fired, not a connect failure: the recorded failure is
+        // the hard send deadline itself.
+        expect(firstWarnSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'registration_email.job_retry_scheduled',
+            reason: expect.stringContaining(
+              `registration email send timed out after ${sendTimeoutMs}ms`,
+            ),
+          }),
+        );
+
+        // The send window sat far inside the lease: crash recovery never swept
+        // the row — the bounded failure accounting re-queued it itself, and the
+        // reserve-then-fail protocol re-opened the cooldown gate for a retry.
+        const [afterFirst] = await db
+          .select()
+          .from(registrationEmailJobs)
+          .where(eq(registrationEmailJobs.normalizedEmail, email));
+        expect(afterFirst!.status).toBe('pending');
+        expect(afterFirst!.attempts).toBe(1);
+        expect(afterFirst!.processedAt).toBeNull();
+        const [pendingAfterFirst] = await db
+          .select()
+          .from(pendingEmailVerifications)
+          .where(eq(pendingEmailVerifications.normalizedEmail, email));
+        expect(pendingAfterFirst!.lastIssuedAt!.getTime()).toBe(0);
+        const hashAfterFirst = pendingAfterFirst!.tokenHash;
+
+        // The retry only becomes available after the failed send has fully
+        // settled: a second instance picks the re-queued job up once the backoff
+        // elapses and re-issues a fresh token.
+        await sleep(400);
+        const second = new RegistrationEmailWorkerService(
+          db,
+          boundedDelivery,
+          workerSettings,
+        );
+        await second.runOnce();
+
+        const [afterRetry] = await db
+          .select()
+          .from(registrationEmailJobs)
+          .where(eq(registrationEmailJobs.normalizedEmail, email));
+        expect(afterRetry!.status).toBe('pending');
+        expect(afterRetry!.attempts).toBe(2);
+        const [pendingAfterRetry] = await db
+          .select()
+          .from(pendingEmailVerifications)
+          .where(eq(pendingEmailVerifications.normalizedEmail, email));
+        expect(pendingAfterRetry!.tokenHash).not.toBe(hashAfterFirst);
+        expect(pendingAfterRetry!.lastIssuedAt!.getTime()).toBe(0);
+      } finally {
+        for (const socket of acceptedSockets) {
+          socket.destroy();
+        }
+        await new Promise<void>((resolve) => {
+          silentServer.close(() => resolve());
+        });
+      }
     });
   },
 );

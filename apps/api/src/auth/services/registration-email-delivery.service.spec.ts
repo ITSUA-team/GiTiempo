@@ -5,10 +5,19 @@ import {
 } from './registration-email-delivery.service';
 
 const sendMailMock = vi.fn().mockResolvedValue(undefined);
+const closeTransportMock = vi.fn();
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 vi.mock('nodemailer', () => ({
   default: {
-    createTransport: vi.fn(() => ({ sendMail: sendMailMock })),
+    createTransport: vi.fn(() => ({
+      sendMail: sendMailMock,
+      close: closeTransportMock,
+    })),
   },
 }));
 
@@ -145,5 +154,61 @@ describe('RegistrationEmailDeliveryService', () => {
     const mail = sendMailMock.mock.lastCall?.[0] as { text: string };
     expect(mail.text).toContain('/register/complete/');
     expect(mail.text).not.toContain('?');
+  });
+
+  it('aborts a send that hangs past the hard ceiling and closes the transport', async () => {
+    // Nodemailer itself has no total send duration bound (only connect,
+    // greeting, and inactivity timeouts), so a stalled SMTP server would
+    // otherwise hold the worker past its lease window (F12).
+    sendMailMock.mockClear();
+    closeTransportMock.mockClear();
+    sendMailMock.mockImplementationOnce(() => new Promise(() => undefined));
+
+    const service = makeService(false);
+    service['sendTimeoutMs'] = 5;
+
+    await expect(service.deliver(input)).rejects.toThrow(
+      /registration email send timed out after 5ms/,
+    );
+    expect(closeTransportMock).toHaveBeenCalledTimes(1);
+    expect(closeTransportMock).toHaveBeenCalledWith();
+  });
+
+  it('propagates the original error when the send rejects before the deadline', async () => {
+    // Guards the race teardown mechanics the ceiling test cannot: the
+    // finally-cleared deadline must never fire after an early rejection
+    // (its callback closes the transport), and the silenced send promise
+    // must not surface an unhandled rejection.
+    sendMailMock.mockClear();
+    closeTransportMock.mockClear();
+    sendMailMock.mockImplementationOnce(() =>
+      Promise.reject(new Error('smtp rejected: 550 mailbox unavailable')),
+    );
+
+    const service = makeService(false);
+    const sendTimeoutMs = 25;
+    service['sendTimeoutMs'] = sendTimeoutMs;
+
+    await expect(service.deliver(input)).rejects.toThrow(
+      'smtp rejected: 550 mailbox unavailable',
+    );
+    expect(closeTransportMock).not.toHaveBeenCalled();
+
+    // Outlive the deadline in real time: a timer left pending by a missing
+    // clearTimeout would fire here, close the transport (and reject into
+    // the settled race), so this assertion pins the finally-clear.
+    await sleep(sendTimeoutMs * 3);
+    expect(closeTransportMock).not.toHaveBeenCalled();
+  });
+
+  it('leaves the transport untouched and never starts the deadline for a send that settles in time', async () => {
+    sendMailMock.mockClear();
+    closeTransportMock.mockClear();
+
+    const service = makeService(false);
+    service['sendTimeoutMs'] = 5_000;
+
+    await expect(service.deliver(input)).resolves.toBeUndefined();
+    expect(closeTransportMock).not.toHaveBeenCalled();
   });
 });
