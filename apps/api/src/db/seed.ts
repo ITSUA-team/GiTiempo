@@ -4,7 +4,7 @@
  */
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { users } from '../users/schemas/users.schema';
 import { workspaces } from '../workspaces/schemas/workspaces.schema';
 import { workspaceSettings } from '../workspaces/schemas/workspace-settings.schema';
@@ -586,27 +586,28 @@ async function main(): Promise<void> {
         },
       });
 
+    // ON CONFLICT (id) cannot repair a foreign row holding the dev token under a
+    // different id, so clear it before upserting the canonical invite.
+    await db
+      .delete(invites)
+      .where(and(eq(invites.token, DEV_INVITE_TOKEN), ne(invites.id, DEV_INVITE_ID)));
+
+    const devInvite = {
+      workspaceId: DEFAULT_WORKSPACE_ID,
+      email: DEV_INVITE_EMAIL,
+      token: DEV_INVITE_TOKEN,
+      invitedBy: adminUserId,
+      role: 'member' as const,
+      status: 'pending' as const,
+      expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+    };
+
     await db
       .insert(invites)
-      .values({
-        id: DEV_INVITE_ID,
-        workspaceId: DEFAULT_WORKSPACE_ID,
-        email: DEV_INVITE_EMAIL,
-        token: DEV_INVITE_TOKEN,
-        invitedBy: adminUserId,
-        role: 'member',
-        status: 'pending',
-        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
-      })
+      .values({ id: DEV_INVITE_ID, ...devInvite })
       .onConflictDoUpdate({
-        target: invites.token,
-        set: {
-          email: DEV_INVITE_EMAIL,
-          invitedBy: adminUserId,
-          role: 'member',
-          status: 'pending',
-          expiresAt: new Date('2099-01-01T00:00:00.000Z'),
-        },
+        target: invites.id,
+        set: devInvite,
       });
 
     console.log(
