@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceGitHubOrganizationResponse } from '@gitiempo/shared';
 import { ApiError } from '@gitiempo/web-shared/http';
 import type { AdminSettingsClient } from '@/services/admin-settings-client';
-import { createTestQueryPlugin } from '@/test/query-client';
+import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
 
 import { useAdminWorkspaceGitHubInstallations } from './useAdminWorkspaceGitHubInstallations';
 
@@ -54,6 +54,7 @@ function createSubject({
   client = createClient(),
   navigate = vi.fn(),
   organizations: initialOrganizations = [] as readonly WorkspaceGitHubOrganizationResponse[],
+  queryClient = createTestQueryClient(),
 } = {}) {
   const errors = vi.fn();
   const canConfigure = ref(initialCanConfigure);
@@ -61,7 +62,7 @@ function createSubject({
   const scope = shallowRef({ role: 'admin' as const, userId: 'user-1', workspaceId: 'workspace-1' });
   let result!: ReturnType<typeof useAdminWorkspaceGitHubInstallations>;
 
-  mount(
+  const wrapper = mount(
     defineComponent({
       setup() {
         result = useAdminWorkspaceGitHubInstallations({
@@ -76,10 +77,10 @@ function createSubject({
         return () => null;
       },
     }),
-    { global: { plugins: [createTestQueryPlugin()] } },
+    { global: { plugins: [createTestQueryPlugin(queryClient)] } },
   );
 
-  return { canConfigure, client, errors, navigate, organizations, result, scope };
+  return { canConfigure, client, errors, navigate, organizations, result, scope, wrapper };
 }
 
 describe('useAdminWorkspaceGitHubInstallations', () => {
@@ -235,6 +236,24 @@ describe('useAdminWorkspaceGitHubInstallations', () => {
       organizationLogin: 'Octo-Org',
     });
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('still verifies the installation on a fresh route return without invalidating unrelated data', async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(['unrelated'], 'fresh');
+    const client = createClient();
+    const options = { client, organizations: [organization], queryClient };
+    let subject = createSubject(options);
+    await flushPromises();
+    expect(client.reverifyWorkspaceGitHubInstallation).toHaveBeenCalledTimes(1);
+    subject.wrapper.unmount();
+    subject = createSubject(options);
+    await flushPromises();
+    expect(client.reverifyWorkspaceGitHubInstallation).toHaveBeenCalledTimes(2);
+    expect(queryClient.getQueryData(['unrelated'])).toBe('fresh');
+    expect(queryClient.getQueryState(['unrelated'])?.isInvalidated).toBe(false);
+    subject.wrapper.unmount();
+    queryClient.clear();
   });
 
   it('automatically rechecks a verified installation when Settings opens', async () => {

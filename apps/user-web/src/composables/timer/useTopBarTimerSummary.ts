@@ -5,29 +5,32 @@ import {
   type ToastLike,
 } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
-import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import { focusManager, useQuery, useQueryClient } from "@tanstack/vue-query";
 import {
   computed,
   nextTick,
+  onScopeDispose,
   ref,
   shallowRef,
   watch,
   type ComputedRef,
+  type Ref,
 } from "vue";
 
-import { useCurrentTimerQuery } from "@/composables/query";
+import { createEligibleLastEntryRefreshWave, useCurrentTimerQuery } from "@/composables/query";
 import {
   toSelectedTaskContext,
   type SelectedTaskContext,
   isGitHubProjectIssueSelectedTaskContext,
 } from "@/lib/top-bar-timer-helpers";
-import { loadEligibleLastTrackedContext } from "@/lib/top-bar-timer-last-context";
-import { timerKeys, type UserServerStateScope } from "@/lib/query-keys";
+import { loadIdleTimerContexts } from "@/lib/top-bar-timer-last-context";
+import { getScopeKey, timeEntriesKeys, timerKeys, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
 
 interface UseTopBarTimerSummaryOptions {
   client: TimeEntriesClient;
   enabled: ComputedRef<boolean>;
+  isPickerOpen?: Readonly<Ref<boolean>>;
   scope: ComputedRef<UserServerStateScope>;
   toast: ToastLike;
 }
@@ -35,6 +38,7 @@ interface UseTopBarTimerSummaryOptions {
 export function useTopBarTimerSummary({
   client,
   enabled,
+  isPickerOpen,
   scope,
   toast,
 }: UseTopBarTimerSummaryOptions) {
@@ -118,15 +122,74 @@ export function useTopBarTimerSummary({
       timerKeys.eligibleLastEntry(scope.value, { limit: 1 }),
     ),
     enabled: isCurrentTimerIdle,
-    queryFn: ({ signal }) =>
-      loadEligibleLastTrackedContext({
+    queryFn: async ({ signal }) => {
+      const requestScope = scope.value;
+      const explicitSelection = hasExplicitIdleSelection.value ? selectedContext.value : null;
+      const result = await loadIdleTimerContexts({
         client,
+        explicitSelection,
         queryClient,
         signal,
-        scope: scope.value,
-      }),
-    refetchOnWindowFocus: true,
+        scope: requestScope,
+      });
+      if (
+        result.explicitSelectionEligible === false &&
+        !signal.aborted &&
+        enabled.value &&
+        getScopeKey(scope.value) === getScopeKey(requestScope) &&
+        currentTimerQuery.data.value?.timeEntry === null &&
+        hasExplicitIdleSelection.value &&
+        selectedContext.value === explicitSelection
+      ) {
+        hasExplicitIdleSelection.value = false;
+        selectedContext.value = result.lastTrackedContext;
+        selectedDescription.value = null;
+      }
+      return result.lastTrackedContext;
+    },
+    refetchOnWindowFocus: "always",
+    staleTime: 0,
   });
+  const unsubscribeFocus = focusManager.subscribe((focused) => {
+    if (!focused || !enabled.value) return;
+
+    const requestScope = scope.value;
+    const wave = createEligibleLastEntryRefreshWave(queryClient, requestScope, [
+      timeEntriesKeys.all(requestScope),
+      userProjectsKeys.all(requestScope),
+    ], { captureAllDependencies: true, excludePending: true });
+    if (!wave) return;
+
+    // Snapshot before QueryClient's focus listener resumes paused mutations
+    // and starts its refetches, independent of query cache insertion order.
+    const projectsKey = userProjectsKeys.visibleProjects(requestScope);
+    const projectsQuery = queryClient.getQueryCache().find({ queryKey: projectsKey, exact: true });
+    const hasProjectsObserver = projectsQuery?.isActive() === true;
+    const refreshPickerProjects = isPickerOpen?.value && !isCrossWorkspaceTimer.value;
+
+    for (const queryKey of [
+      timerKeys.currentRaw(requestScope),
+      timerKeys.eligibleLastEntry(requestScope, { limit: 1 }),
+      ...(refreshPickerProjects || hasProjectsObserver || isCurrentTimerIdle.value ? [projectsKey] : []),
+    ]) {
+      if (queryClient.getQueryState(queryKey)?.fetchStatus !== "idle") {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+      }
+    }
+    queryClient.setQueryData(timerKeys.eligibleLastEntryWave(requestScope), wave);
+
+    // Profile and similar routes have no visible-project observer. Give an
+    // open picker the same focus check, using the shared eligibility wave.
+    // On routes with an active observer, its always-focus read owns this key.
+    if (refreshPickerProjects && !hasProjectsObserver) {
+      void queryClient.fetchQuery({
+        queryKey: projectsKey,
+        queryFn: () => client.listVisibleProjects(),
+        staleTime: 0,
+      }).catch(() => undefined);
+    }
+  });
+  onScopeDispose(unsubscribeFocus);
   const isLoadingSummary = computed(
     () =>
       currentTimerQuery.isFetching.value ||
@@ -141,18 +204,44 @@ export function useTopBarTimerSummary({
   );
 
   async function refreshSummary(): Promise<void> {
+    const requestScope = scope.value;
+    const scopeKey = getScopeKey(requestScope);
+    const isCurrentScope = () => enabled.value && getScopeKey(scope.value) === scopeKey;
+    const eligibleKey = timerKeys.eligibleLastEntry(requestScope, { limit: 1 });
     const eligibleQuery = queryClient.getQueryCache().find({
       exact: true,
-      queryKey: timerKeys.eligibleLastEntry(scope.value, { limit: 1 }),
+      queryKey: eligibleKey,
     });
     const eligibleDataUpdateCount = eligibleQuery?.state.dataUpdateCount ?? 0;
+
+    // A post-action read must supersede a focus request that started before
+    // the server action, even when that request already has a cached result.
+    await Promise.all([
+      queryClient.cancelQueries({ queryKey: timerKeys.currentRaw(requestScope), exact: true }),
+      queryClient.cancelQueries({ queryKey: eligibleKey, exact: true }),
+    ]);
+    if (!isCurrentScope()) {
+      return;
+    }
+
+    const wave = createEligibleLastEntryRefreshWave(queryClient, requestScope, [
+      timeEntriesKeys.all(requestScope),
+      userProjectsKeys.all(requestScope),
+    ], { captureAllDependencies: true, excludePending: true });
+    if (wave) {
+      queryClient.setQueryData(timerKeys.eligibleLastEntryWave(requestScope), wave);
+    }
+
     const result = await currentTimerQuery.refetch();
 
-    if (result.data?.timeEntry === null) {
+    if (isCurrentScope() && result.data?.timeEntry === null) {
       await nextTick();
+      if (!isCurrentScope()) {
+        return;
+      }
       const latestEligibleQuery = queryClient.getQueryCache().find({
         exact: true,
-        queryKey: timerKeys.eligibleLastEntry(scope.value, { limit: 1 }),
+        queryKey: eligibleKey,
       });
 
       if (
@@ -224,8 +313,7 @@ export function useTopBarTimerSummary({
       if (
         !isEnabled ||
         !wasEnabled ||
-        previousScope.userId !== nextScope.userId ||
-        previousScope.workspaceId !== nextScope.workspaceId
+        getScopeKey(previousScope) !== getScopeKey(nextScope)
       ) {
         clearSummaryState();
         queryClient.removeQueries({

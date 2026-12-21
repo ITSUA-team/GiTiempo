@@ -11,6 +11,7 @@ import type { TopBarTimerSummary } from './useTopBarTimerSummary';
 interface UseTopBarTimerViewModelOptions {
   clearIntervalFn: typeof clearInterval;
   isSelectionUpdatePending: Readonly<Ref<boolean>> | ComputedRef<boolean>;
+  isLoadingTasks: Readonly<Ref<boolean>>;
   isTimerRunning: ComputedRef<boolean>;
   now: () => number;
   picker: TopBarTaskPicker;
@@ -23,6 +24,7 @@ interface UseTopBarTimerViewModelOptions {
 export function useTopBarTimerViewModel({
   clearIntervalFn,
   isSelectionUpdatePending,
+  isLoadingTasks,
   isTimerRunning,
   now,
   picker,
@@ -136,6 +138,7 @@ export function useTopBarTimerViewModel({
   const isCreateTaskDisabled = computed(() => {
     return (
       !picker.canCreateTask.value ||
+      isLoadingTasks.value ||
       taskCreation.isCreatingTask.value ||
       picker.isCreateTaskTitleEmpty.value
     );
@@ -151,6 +154,7 @@ export function useTopBarTimerViewModel({
 
     return (
       picker.isConfirmSelectionDisabled.value ||
+      isLoadingTasks.value ||
       taskCreation.isCreatingTask.value ||
       isSelectionUpdatePending.value
     );
@@ -176,6 +180,7 @@ export function useTopBarTimerViewModel({
     }
 
     return (
+      isLoadingTasks.value ||
       picker.getSelectedTaskContext() === null ||
       summary.summaryErrorMessage.value !== null
     );

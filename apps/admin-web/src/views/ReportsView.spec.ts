@@ -22,7 +22,7 @@ import type {
 } from '@/lib/report-view-model';
 import type * as ReportsDataModule from '@/composables/reports/useReportsData';
 import { useAuthStore } from '@/stores/auth';
-import { createTestQueryPlugin } from '@/test/query-client';
+import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 import { adminMembersClient } from '@/services/admin-members-client';
 import { adminOrganizationsClient } from '@/services/admin-organizations-client';
@@ -283,7 +283,7 @@ function pmReportToken(workspaceId: string): string {
 
 function mountReportsView(
   accessToken = reportToken('workspace-a'),
-  { realTable = false } = {},
+  { realTable = false, queryClient = createTestQueryClient() } = {},
 ) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -296,7 +296,7 @@ function mountReportsView(
       plugins: [
         pinia,
         [PrimeVue, giTiempoPrimeVueOptions],
-        createTestQueryPlugin(),
+        createTestQueryPlugin(queryClient),
       ],
       stubs: {
         ManagementPageSkeleton: ManagementPageSkeletonStub,
@@ -327,6 +327,25 @@ describe('ReportsView', () => {
       .mockReset()
       .mockImplementation(async (id, input) => ({ ...input, id }));
     reportMocks.deleteSavedReport.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('reconciles saved presets on a fresh route return without invalidating unrelated data', async () => {
+    const client = createTestQueryClient();
+    client.setQueryData(['unrelated'], 'fresh');
+    reportMocks.listSavedReports.mockResolvedValueOnce([{ id: 'old', name: 'Original' }])
+      .mockResolvedValueOnce([{ id: 'new', name: 'Saved elsewhere' }]);
+    let wrapper = mountReportsView(undefined, { queryClient: client });
+    await flushPromises();
+    expect(wrapper.getComponent({ name: 'SavedReportsBar' }).props('presets')).toEqual([{ id: 'old', name: 'Original' }]);
+    wrapper.unmount();
+    wrapper = mountReportsView(undefined, { queryClient: client });
+    await flushPromises();
+    expect(wrapper.getComponent({ name: 'SavedReportsBar' }).props('presets')).toEqual([{ id: 'new', name: 'Saved elsewhere' }]);
+    expect(reportMocks.listSavedReports).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(['unrelated'])).toBe('fresh');
+    expect(client.getQueryState(['unrelated'])?.isInvalidated).toBe(false);
+    wrapper.unmount();
+    client.clear();
   });
 
   it('reloads presets and clears active actions when switching workspaces', async () => {

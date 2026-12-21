@@ -1,11 +1,13 @@
 import type { TimeEntryListQuery } from "@gitiempo/shared";
 
 export interface UserServerStateScope {
+  role?: string | null;
   userId?: string | null;
   workspaceId?: string | null;
 }
 
 type QueryKey = readonly unknown[];
+type ProjectTaskAccessScope = "project" | "own-time" | null | undefined;
 
 export interface EligibleLastEntryRefreshWave {
   /**
@@ -14,7 +16,11 @@ export interface EligibleLastEntryRefreshWave {
    * reuse so the eligibility resolver performs its own reads.
    */
   currentRawDataUpdateCount: number;
+  authoritativeReadRevision: number;
+  waveId: number;
   queryVersions: Record<string, number>;
+  preexistingFetches?: Record<string, Promise<unknown>>;
+  capturesAllDependencies?: boolean;
 }
 
 function normalizeString(value: string | null | undefined): string | null {
@@ -23,7 +29,9 @@ function normalizeString(value: string | null | undefined): string | null {
 }
 
 function normalizeScope(scope: UserServerStateScope = {}) {
+  const role = normalizeString(scope.role);
   return {
+    ...(role ? { role } : {}),
     userId: normalizeString(scope.userId),
     workspaceId: normalizeString(scope.workspaceId),
   };
@@ -55,6 +63,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+export function readVisibleProjectsQueryKey(queryKey: QueryKey): UserServerStateScope | null {
+  const [app, scope, feature, resource] = queryKey;
+  if (
+    queryKey.length !== 4 ||
+    app !== "user-web" || feature !== "projects" || resource !== "visible-projects" ||
+    !isRecord(scope)
+  ) return null;
+
+  return scope as UserServerStateScope;
+}
+
+export function readProjectTasksQueryKey(queryKey: QueryKey): {
+  scope: UserServerStateScope;
+  projectId: string;
+  accessScope: ProjectTaskAccessScope;
+} | null {
+  const [app, scope, feature, resource, projectId, accessScope] = queryKey;
+  if (
+    queryKey.length !== 6 ||
+    app !== "user-web" || feature !== "projects" || resource !== "project-tasks" ||
+    !isRecord(scope) || typeof projectId !== "string" ||
+    (accessScope !== "project" && accessScope !== "own-time" && accessScope !== null && accessScope !== undefined)
+  ) return null;
+
+  return { scope: scope as UserServerStateScope, projectId, accessScope };
+}
+
+export function readProjectTaskDetailQueryKey(queryKey: QueryKey) {
+  const [app, scope, feature, resource, taskId] = queryKey;
+  if (
+    queryKey.length !== 5 ||
+    app !== "user-web" || feature !== "projects" || resource !== "task" ||
+    !isRecord(scope) || typeof taskId !== "string"
+  ) return null;
+
+  return { scope: scope as UserServerStateScope, taskId };
+}
+
 export function readTimeEntryListQueryKey(
   queryKey: QueryKey,
 ): NormalizedTimeEntryListQuery | null {
@@ -70,6 +116,11 @@ export function readTimeEntryListQueryKey(
 
   return normalizeTimeEntryListQuery(maybeQuery as Partial<TimeEntryListQuery>);
 }
+
+export const profileGithubKeys = {
+  connection: (scope: UserServerStateScope) =>
+    ["user-web", normalizeScope(scope), "profile-github", "connection"] as const,
+};
 
 export const timeEntriesKeys = {
   all: (scope?: UserServerStateScope) =>
@@ -117,7 +168,7 @@ export const timerKeys = {
   projectTaskOptions: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,
-    accessScope: "project" | "own-time" | null | undefined = null,
+    accessScope: ProjectTaskAccessScope = null,
   ) =>
     [
       ...timerKeys.all(scope),
@@ -152,26 +203,41 @@ export const timerGithubKeys = {
     [...timerGithubKeys.all(scope), "boards"] as const,
   owners: (scope: UserServerStateScope) =>
     [...timerGithubKeys.all(scope), "owners"] as const,
+  repositoryIssuePagesAll: (
+    scope: UserServerStateScope,
+    projectId: string | null | undefined,
+  ) =>
+    [
+      ...timerGithubKeys.all(scope),
+      "repository-issue-page",
+      normalizeString(projectId),
+    ] as const,
   repositoryIssuePage: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,
     pageToken: string | null | undefined,
   ) =>
     [
-      ...timerGithubKeys.all(scope),
-      "repository-issue-page",
-      normalizeString(projectId),
+      ...timerGithubKeys.repositoryIssuePagesAll(scope, projectId),
       normalizeString(pageToken),
     ] as const,
 };
 
 export const userProjectsKeys = {
+  // Visibility transitions belong to the session, independently of project
+  // collection invalidation and the normal route cache lifetime.
+  visibilityHistory: (scope: UserServerStateScope) =>
+    ["user-web", normalizeScope(scope), "project-visibility-history"] as const,
   all: (scope?: UserServerStateScope) =>
     ["user-web", normalizeScope(scope), "projects"] as const,
+  taskLookupAccess: (scope: UserServerStateScope) =>
+    ["user-web", normalizeScope(scope), "task-lookup-access"] as const,
+  taskDetail: (scope: UserServerStateScope, taskId: string | null) =>
+    [...userProjectsKeys.all(scope), "task", taskId] as const,
   projectTasks: (
     scope: UserServerStateScope,
     projectId: string | null | undefined,
-    accessScope: "project" | "own-time" | null | undefined,
+    accessScope: ProjectTaskAccessScope,
   ) =>
     [
       ...userProjectsKeys.all(scope),

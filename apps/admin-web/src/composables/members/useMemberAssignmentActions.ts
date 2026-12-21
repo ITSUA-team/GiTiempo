@@ -1,3 +1,4 @@
+import type { TrackMemberMutation } from './useMemberMutationCache';
 import { effectScope, watch, type ComputedRef, type Ref } from 'vue';
 import type {
   ProjectListResponse,
@@ -15,6 +16,7 @@ import { getAdminServerStateScope } from '@/lib/server-state-scope';
 
 interface UseMemberAssignmentActionsOptions {
   getVisit?: () => number;
+  trackMutation?: TrackMemberMutation;
   accessToken: Ref<string | null> | ComputedRef<string | null>;
   client?: Pick<AdminProjectsClient, 'assignMember' | 'removeAssignment'>;
   onSaved: (member: WorkspaceMemberResponse, changes: MemberProjectAssignmentDiff) => void;
@@ -30,6 +32,7 @@ function getErrorMessage(error: unknown): string {
 export function useMemberAssignmentActions({
   accessToken,
   getVisit = () => 0,
+  trackMutation,
   client = adminProjectsClient,
   onSaved,
   onError,
@@ -65,13 +68,17 @@ export function useMemberAssignmentActions({
       { flush: 'sync' },
     ));
     const visit = getVisit();
+    const cacheMutation = trackMutation?.();
+    let committed = false;
     try {
       for (const projectId of changes.projectIdsToAdd) {
         await client.assignMember(projectId, member.userId);
+        committed = true;
         if (!mutationEligible) return;
       }
       for (const projectId of changes.projectIdsToRemove) {
         await client.removeAssignment(projectId, member.userId);
+        committed = true;
         if (!mutationEligible) return;
       }
 
@@ -82,6 +89,8 @@ export function useMemberAssignmentActions({
       onError(getErrorMessage(error), error, 'save-project-assignments');
       await refreshMembers();
     } finally {
+      if (committed) cacheMutation?.committed();
+      cacheMutation?.stop();
       mutationScope.stop();
     }
   }

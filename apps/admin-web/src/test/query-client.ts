@@ -1,22 +1,13 @@
 import {
-  QueryClient,
+  type QueryClient,
   VueQueryPlugin,
   type VueQueryPluginOptions,
 } from "@tanstack/vue-query";
 
+import { createAppQueryClient } from "../query-client";
+
 export function createTestQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      mutations: {
-        retry: false,
-      },
-      queries: {
-        refetchOnWindowFocus: false,
-        retry: false,
-        staleTime: 0,
-      },
-    },
-  });
+  return createAppQueryClient();
 }
 
 export function createTestQueryPlugin(

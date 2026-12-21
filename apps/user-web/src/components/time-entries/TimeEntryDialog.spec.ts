@@ -240,6 +240,14 @@ describe("TimeEntryDialog", () => {
     vi.unstubAllEnvs();
   });
 
+  it("offers a project refresh when the successful list is empty", async () => {
+    const wrapper = mountDialog({ projects: [], projectId: null });
+    const button = findButtonByLabel(wrapper, "Refresh projects");
+    expect(button).toBeDefined();
+    await button!.trigger("click");
+    expect(wrapper.emitted("refreshProjects")).toEqual([[]]);
+  });
+
   it("renders the approved field order and edit prefill values", () => {
     const wrapper = mountDialog();
 
@@ -407,6 +415,21 @@ describe("TimeEntryDialog", () => {
     expect(projectAutoComplete.text()).toContain("Admin Web");
     expect(projectAutoComplete.text()).toContain("Project Orion");
     expect(wrapper.emitted("update:projectId")?.at(-1)).toEqual([null]);
+  });
+
+  it("keeps a populated project input enabled through a background refresh", async () => {
+    const wrapper = mountDialog();
+    const input = wrapper.get('[data-testid="time-entry-project-input"]');
+    const node = input.element;
+    await wrapper.setProps({ isLoadingProjects: true });
+    expect(input.attributes("disabled")).toBeUndefined();
+    expect(input.element).toBe(node);
+    expect((input.element as HTMLInputElement).value).toBe("Project Orion");
+    await wrapper.setProps({ isLoadingProjects: false });
+    expect(input.attributes("disabled")).toBeUndefined();
+    expect(input.element).toBe(node);
+    await wrapper.setProps({ projects: [], isLoadingProjects: true });
+    expect(input.attributes("disabled")).toBeDefined();
   });
 
   it("keeps typed project text when opening the create-mode dropdown", async () => {
