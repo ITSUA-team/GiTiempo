@@ -86,22 +86,31 @@ After an authorized non-production deployment, verify a non-personal test URL in
 
 ### SPA Security Headers
 
-Both authenticated apps ship static security response headers with every served asset response, including the SPA fallback document for unknown routes. Each app owns a committed `public/_headers` file (`apps/user-web/public/_headers`, `apps/admin-web/public/_headers`): Vite copies it into `dist/`, and Cloudflare Workers Static Assets applies it at the edge. The file itself is not served, the landing and the API are unaffected, and both apps ship the same policy — a fail-closed union of the staging and production origins, so each environment's policy also lists the other environment's first-party origins. This is acceptable because every listed origin is GiTiempo-controlled.
+Both authenticated apps ship security response headers with every served asset response, including the SPA fallback document for unknown routes. There is no committed `public/_headers` file: each SPA build generates `dist/_headers` through the `cloudflareStaticAssetsHeadersPlugin` Vite plugin from `@gitiempo/web-config/csp-headers` (`packages/web-config/src/csp-headers.ts`, wired into each app's `vite.config.ts`). Cloudflare Workers Static Assets applies the generated file at the edge; the file itself is not served, the landing and the API are unaffected, and every origin in the generated policy is GiTiempo-controlled. The generated file opens with provenance comments and is rebuild-only: change the policy through the plugin, never by editing the artifact.
 
-The origins are derived from committed configuration and deployed artifacts:
+Two build-time environment variables, supplied by the deploying GitHub Environment (`.github/workflows/deploy-frontend-staging-reusable.yml` and `deploy-frontend-production-reusable.yml`), determine the per-environment origins:
+
+- `VITE_API_BASE_URL` supplies the API origin listed in `connect-src`
+- `VITE_FIREBASE_AUTH_DOMAIN` supplies the Firebase auth origin listed in `connect-src` and `frame-src`
+
+If either variable is missing or malformed at build time the plugin warns and omits that origin (fail-closed); both deploy workflows require both variables.
+
+The origins follow the deployment environments:
 
 - App origins (where `'self'` resolves): the Wrangler routes of each app — `gitiempo.itsua.dev` (staging) and `app.gitiempo.com` (production) for `user-web`; `gitiempo-admin.itsua.dev` (staging) and `admin.gitiempo.com` (production) for `admin-web`
-- API origins: `gitiempo-api.itsua.dev` (staging) and `api.gitiempo.com` (production), from `deploy/github-environment.staging.example.env` and `deploy/github-environment.production.example.env`
-- Firebase auth domains: `gitiempo.firebaseapp.com` (staging project) and `gitiempo-main.firebaseapp.com` (production project), confirmed from the deployed app bundles because the actual `VITE_FIREBASE_AUTH_DOMAIN` values live in GitHub Environment configuration, not in the repository
+- API origin (from `VITE_API_BASE_URL`): `gitiempo-api.itsua.dev` (staging) and `api.gitiempo.com` (production), matching `deploy/github-environment.staging.example.env` and `deploy/github-environment.production.example.env`
+- Firebase auth domain (from `VITE_FIREBASE_AUTH_DOMAIN`): `gitiempo.firebaseapp.com` (staging project) and `gitiempo-main.firebaseapp.com` (production project); the real values live in GitHub Environment configuration, not in the repository
 
-The settled policy, identical in both `_headers` files:
+The generated policy is therefore per-environment. A production `user-web` build generates:
 
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://gitiempo-api.itsua.dev https://api.gitiempo.com https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com https://*.googleapis.com https://apis.google.com; frame-src 'self' https://gitiempo.firebaseapp.com https://gitiempo-main.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://api.gitiempo.com https://gitiempo-main.firebaseapp.com https://*.googleapis.com https://apis.google.com; frame-src 'self' https://gitiempo-main.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Notable deliberate openings: `style-src 'unsafe-inline'` is required by the PrimeVue styled mode and Tailwind runtime style injection and cannot execute script; `img-src data: https:` keeps base64 invoice logos and provider- or user-set HTTPS avatar URLs (Google and GitHub avatar hosts included) working; the Google and Firebase endpoints (`apis.google.com`, `www.gstatic.com`, `*.googleapis.com`, and both Firebase auth domains) cover Firebase Auth script loading, REST calls, and the auth iframe. `frame-ancestors 'none'` together with `X-Frame-Options: DENY` forbids embedding either SPA in third-party frames.
+A staging build of the same app substitutes `https://gitiempo-api.itsua.dev` and `https://gitiempo.firebaseapp.com`, and `admin-web` builds list the same API and Firebase origins with the admin app routes resolving through `'self'`. Each environment's policy lists only the origins of the environment the bundle was built for, so production never carries staging origins and staging never carries production origins.
+
+Notable deliberate openings: `style-src 'unsafe-inline'` is required by the PrimeVue styled mode and Tailwind runtime style injection and cannot execute script; `img-src data: https:` keeps base64 invoice logos and provider- or user-set HTTPS avatar URLs (Google and GitHub avatar hosts included) working; the Google and Firebase endpoints (`apis.google.com`, `www.gstatic.com`, `*.googleapis.com`, and the deployed environment's Firebase auth domain) cover Firebase Auth script loading, REST calls, and the auth iframe. `frame-ancestors 'none'` together with `X-Frame-Options: DENY` forbids embedding either SPA in third-party frames.
 
 After any SPA deploy, verify the headers with `curl -sI` on all four hostnames:
 
@@ -112,7 +121,16 @@ curl -sI https://app.gitiempo.com | grep -iE 'content-security-policy|x-frame-op
 curl -sI https://admin.gitiempo.com | grep -iE 'content-security-policy|x-frame-options'
 ```
 
-Each response must show `Content-Security-Policy` containing `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Repeat each check against an unknown route path (for example `/nonexistent`): the SPA fallback document must carry the same headers as the entry document.
+Each response must show `Content-Security-Policy` containing `frame-ancestors 'none'` and `X-Frame-Options: DENY`, plus the deploying environment's origins — on production, `https://api.gitiempo.com` in `connect-src` and `https://gitiempo-main.firebaseapp.com` in `connect-src` and `frame-src`; on staging, their staging counterparts.
+
+Then explicitly confirm the per-environment exclusion. A production deployment must not list the staging API origin (`gitiempo-api.itsua.dev`) or the staging Firebase origin (`gitiempo.firebaseapp.com`) anywhere in its policy — each of these checks must print nothing:
+
+```bash
+curl -sI https://app.gitiempo.com | grep -iE 'gitiempo-api\.itsua\.dev|gitiempo\.firebaseapp\.com'
+curl -sI https://admin.gitiempo.com | grep -iE 'gitiempo-api\.itsua\.dev|gitiempo\.firebaseapp\.com'
+```
+
+The mirrored staging check (`gitiempo.itsua.dev` and `gitiempo-admin.itsua.dev` against `api\.gitiempo\.com|gitiempo-main\.firebaseapp\.com`) must also print nothing. Repeat each check against an unknown route path (for example `/nonexistent`): the SPA fallback document must carry the same headers as the entry document.
 
 The headers ship inside each app's static asset deployment, so there is no separate header rollback: roll back by redeploying the previously published Cloudflare Worker version for the affected app only, as described in [Rollback](#rollback). Headers and application revert together, and one SPA's rollback never touches the other SPA, the landing, or the API.
 
@@ -128,7 +146,7 @@ The production Compose stack must include:
 |---|---|
 | `api` | Runs the compiled NestJS application |
 | `postgres` | PostgreSQL 16 database with persistent named volume |
-| `migrate` | One-shot migration step before API rollout |
+| `migrate` | One-shot schema migration step before API rollout (data-only migration 0039 is applied after rollout by the invite token hashing backfill) |
 
 Ingress and TLS stay outside the portable API Compose stack. Staging currently uses external nginx to proxy `gitiempo-api.itsua.dev` to the configured localhost API bind, but production can use a different ingress implementation without changing the API image or Compose contract.
 
@@ -232,11 +250,14 @@ The API deploy workflow must follow this order:
 8. Connect to the VPS over SSH.
 9. Update environment and Compose files if needed.
 10. Perform temporary GHCR login on the VPS and pull the selected image.
-11. Run migrations explicitly and unconditionally before API rollout.
+11. Run schema migrations explicitly and unconditionally before API rollout.
    The deploy workflow always invokes the one-shot `migrate` Compose service; there is no opt-out input. If a committed migration intentionally invalidates persisted sessions because legacy rows cannot be upgraded safely, treat that forced logout as planned release behavior and communicate it before rollout. For an emergency image rollback against a database schema that the target image cannot migrate, deploy the previous image manually out-of-band rather than disabling migrations through the workflow.
+   The one exception is a data-only migration that must run after rollout: the invite token hashing conversion (0039) is deliberately not journaled, so `db:migrate` never applies it, and step 15 applies it only once the new dual-format image is already serving.
 12. Run the idempotent seed script only when `run_seed=true`.
 13. Recreate the API service with Docker Compose.
 14. Check `GET /commons/health/ready` through the public API URL.
+15. Run the invite token hashing backfill only after the readiness check passes.
+   The backfill replays the actual 0039 statements (`node dist/src/invites/scripts/backfill-invite-token-hashes.js` through the one-shot `api` service), which re-hash every stored invite token that is not already a SHA-256 digest. The statements are idempotent, so this step is the conversion pass on the first deploy and the catch-up pass on later deploys, including any plaintext row the replaced image wrote during the rollout overlap window. The previous image never serves against converted rows: if the rollout fails before this step, the still-serving image reads every row; if this step fails, the new image is already serving and reads both formats, so the next deploy retries the pass.
 
 Production deploys must not run destructive e2e tests against the production database. Only health and smoke checks are allowed after production rollout.
 
@@ -298,6 +319,8 @@ Rollback deploys should redeploy a previously published Docker image or Cloudfla
 
 Database migrations are not automatically reversible. Any schema rollback requires an explicit migration plan before production rollout.
 
-Migration 0039 re-hashes stored invite tokens in place as SHA-256 digests and is not reversible: plaintext tokens cannot be recovered after it runs. The API shipped with this migration reads both hashed and plaintext tokens, so invites that the previous API instance creates during the deployment window stay resolvable. Rolling back the image keeps the digests, and the previous API cannot resolve hashed rows, so invite links created after the migration ran must be resent. Invite links sent before the migration keep working once the API is rolled forward again, because the new API matches their raw tokens against the stored digests.
+Every hand-written SQL migration must ship a matching snapshot in the drizzle chain — `apps/api/drizzle/meta/<NNNN>_snapshot.json` named after the migration's `NNNN` prefix, with its `prevId` chaining to the id of the snapshot that preceded it (see `0040_snapshot.json`, which chains to `0038_snapshot.json`) — otherwise the next `drizzle-kit generate` diffs the schema against a stale snapshot and re-emits the hand-written changes as a duplicate migration that breaks `db:migrate` on every database that already applied them. When hand-writing the SQL, produce the snapshot through a controlled `drizzle-kit generate` run against a scratch copy of `apps/api/drizzle` and the schema, and discard the emitted SQL file.
+
+Migration 0039 re-hashes stored invite tokens in place as SHA-256 digests. Hashing is one-way, so there is no data rollback. The deploy order keeps rollouts safe: schema migrations run before the image swap, and the 0039 conversion runs only after the new dual-format API image (reads digests and legacy plaintext tokens) passes its readiness check. Before the backfill runs, every stored token is still in its original shape and both the previous image and the new image read all rows, so rolling back to any previously published image is safe. After the backfill runs, converted rows hold digests only and the previous plaintext-only image cannot resolve them, so the supported rollback target becomes the previously published dual-format image (this release or newer). Invite links never need to be resent: an already-delivered raw token keeps resolving through the digest reader of the dual-format image. If a deploy used the pre-dual-reader ordering, run the backfill once (`node dist/src/invites/scripts/backfill-invite-token-hashes.js` through the one-shot `api` service) to convert any rows the overlap window left behind, because a plaintext-only image cannot read hashed rows.
 
 Frontend rollback is independent per app. Roll back `landing-web` by redeploying a previously published landing Cloudflare Worker version only; do not redeploy `user-web`, `admin-web`, or the API. Rolling back `user-web` must not roll back `admin-web` unless both were part of the same incident.

@@ -278,13 +278,6 @@
     {
       "idx": 39,
       "version": "7",
-      "when": 1797509785047,
-      "tag": "0039_hash_invite_tokens",
-      "breakpoints": true
-    },
-    {
-      "idx": 40,
-      "version": "7",
       "when": 1797530511154,
       "tag": "0040_create-email-verification-tables",
       "breakpoints": true

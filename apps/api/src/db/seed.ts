@@ -602,9 +602,16 @@ async function main(): Promise<void> {
         status: 'pending',
         expiresAt: new Date('2099-01-01T00:00:00.000Z'),
       })
+      // A dev database seeded before the token hashing rollout still holds the
+      // pre-conversion plaintext token, so conflict on the token column never
+      // fires, the upsert degrades to a plain insert and dies on the
+      // invites_pkey conflict for this id. Conflict on the primary key
+      // instead and normalize the token to its digest in the update set, so
+      // legacy-plaintext and already-digest rows converge to the same state.
       .onConflictDoUpdate({
-        target: invites.token,
+        target: invites.id,
         set: {
+          token: DEV_INVITE_TOKEN_DIGEST,
           email: DEV_INVITE_EMAIL,
           invitedBy: adminUserId,
           role: 'member',

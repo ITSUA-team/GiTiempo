@@ -205,7 +205,7 @@ jobs:
 
           remote_quote() {
             local value="$1"
-            value="${value//\'/\'\\\'\'}"
+            value="${value//"'"/"'\''"}"
             printf "'%s'" "$value"
           }
 
@@ -292,6 +292,8 @@ jobs:
           ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
             "cd $remote_api_deploy_path && API_IMAGE=$remote_deploy_image docker compose up -d postgres"
 
+          # Schema migrations only: they must complete before the new image starts;
+          # see the invite token hashing backfill step below and docs/deployment.md.
           ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
             "cd $remote_api_deploy_path && API_IMAGE=$remote_deploy_image docker compose run --rm migrate"
 
@@ -315,3 +317,32 @@ jobs:
           done
 
           exit 1
+
+      - name: Run invite token hashing backfill after rollout
+        shell: bash
+        env:
+          DEPLOY_IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+
+          # Rollback-safe ordering for migration 0039 (invite token -> sha256
+          # digest conversion): it is a data-only migration deliberately kept
+          # out of the drizzle journal, so the `migrate` step above applies
+          # schema migrations only while the previous plaintext-writing image
+          # is still serving. This backfill replays the actual 0039 statements
+          # (idempotent: digest-shaped rows are skipped) only after the
+          # dual-format reader image passed its readiness check and the old
+          # image is gone, so a failed rollout never leaves the old image
+          # serving rows it cannot read, and plaintext rows written by the
+          # old image during the rollout overlap window are converted here.
+          remote_quote() {
+            local value="$1"
+            value="${value//"'"/"'\''"}"
+            printf "'%s'" "$value"
+          }
+
+          api_deploy_path="$(remote_quote "$API_DEPLOY_PATH")"
+          api_image="$(remote_quote "$DEPLOY_IMAGE")"
+
+          ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
+            "cd $api_deploy_path && API_IMAGE=$api_image docker compose run --rm api node dist/src/invites/scripts/backfill-invite-token-hashes.js"
