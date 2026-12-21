@@ -71,6 +71,7 @@ const props = defineProps<{
   /** Organization id per available project; reconciles the project selection. */
   projectOrganizationById: ReadonlyMap<string, string | null>;
   projectOptions: ReportFilterOption[];
+  resultsUnavailable?: boolean;
   rows: ReportTableRow[];
 }>();
 
@@ -877,7 +878,7 @@ function handleMemberFilterUpdate(
         </template>
 
         <EmptyStateBlock
-          v-else
+          v-else-if="!resultsUnavailable"
           title="No report rows found"
           description="No matching report rows are available for the current filters."
         />
@@ -1153,7 +1154,7 @@ function handleMemberFilterUpdate(
           </template>
 
           <EmptyStateBlock
-            v-else
+            v-else-if="!resultsUnavailable"
             title="No report rows found"
             description="No matching report rows are available for the current filters."
           />

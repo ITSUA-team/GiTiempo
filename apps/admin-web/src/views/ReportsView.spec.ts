@@ -2,7 +2,9 @@ import { computed, defineComponent, ref, shallowRef } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import PrimeVue from 'primevue/config';
+import AutoComplete from 'primevue/autocomplete';
 import Menu from 'primevue/menu';
+import MultiSelect from 'primevue/multiselect';
 import Select from 'primevue/select';
 import {
   storedSavedReportConfigSchema,
@@ -10,7 +12,7 @@ import {
   type TimeReportResponse,
 } from '@gitiempo/shared';
 import { StatCard } from '@gitiempo/web-shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
 
 import { createDefaultReportTableFilters, deriveReportSummaryView } from '@/lib/report-view-model';
@@ -22,7 +24,7 @@ import type {
 } from '@/lib/report-view-model';
 import type * as ReportsDataModule from '@/composables/reports/useReportsData';
 import { useAuthStore } from '@/stores/auth';
-import { createTestQueryPlugin } from '@/test/query-client';
+import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 import { adminMembersClient } from '@/services/admin-members-client';
 import { adminOrganizationsClient } from '@/services/admin-organizations-client';
@@ -77,6 +79,7 @@ vi.mock('@/composables/reports/useReportsData', async (importOriginal) => {
 });
 
 import ReportsView from './ReportsView.vue';
+import ReportsTable from '@/components/reports/ReportsTable.vue';
 
 const ReportsTableStub = defineComponent({
   name: 'ReportsTable',
@@ -172,6 +175,7 @@ function createReportState({
     exportReportPdf: reportMocks.exportReportPdf,
     grouping: ref<ReportGrouping>(['project']),
     initialLoaded: ref(!isInitialLoading),
+    hasRetainedResultsAfterReportError: ref(false),
     hasRetainedRows: ref(hasRetainedRows),
     isEmpty: computed(() => reportRows.value.length === 0),
     isInitialLoading: ref(isInitialLoading),
@@ -264,6 +268,25 @@ function createEmptyTimeReportResponse(): TimeReportResponse {
   };
 }
 
+function createPopulatedTimeReportResponse(projectId: string, name: string): TimeReportResponse {
+  const empty = createEmptyTimeReportResponse();
+  const totals = { billableSeconds: 3600, billableShare: 0.5, entryCount: 1, nonBillableSeconds: 3600, totalSeconds: 7200 };
+  return {
+    ...empty,
+    items: [{
+      ...totals,
+      billable: null,
+      firstStartedAt: '2026-05-01T10:00:00.000Z',
+      lastStartedAt: '2026-05-01T12:00:00.000Z',
+      project: { id: projectId, name },
+      task: null,
+      user: null,
+    }],
+    meta: { ...empty.meta, total: 1 },
+    summary: totals,
+  };
+}
+
 async function triggerExport(
   wrapper: ReturnType<typeof mountReportsView>,
   format: 'csv' | 'pdf' = 'csv',
@@ -292,7 +315,7 @@ function pmReportToken(workspaceId: string): string {
 
 function mountReportsView(
   accessToken = reportToken('workspace-a'),
-  { realTable = false } = {},
+  { realTable = false, queryClient = createTestQueryClient() } = {},
 ) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -305,7 +328,7 @@ function mountReportsView(
       plugins: [
         pinia,
         [PrimeVue, giTiempoPrimeVueOptions],
-        createTestQueryPlugin(),
+        createTestQueryPlugin(queryClient),
       ],
       stubs: {
         ManagementPageSkeleton: ManagementPageSkeletonStub,
@@ -1559,31 +1582,381 @@ describe('ReportsView', () => {
     expect(reportMocks.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps reset and retry available after a filtered report request fails', async () => {
-    const state = createReportState({ rows: [], hasRetainedRows: false });
-    reportMocks.state = state;
-    const wrapper = mountReportsView();
-    await flushPromises();
-    const table = wrapper.getComponent(ReportsTableStub);
-    table.vm.$emit('update:filters', {
-      ...createDefaultReportTableFilters(),
-      projectIds: ['project-1'],
-    });
-    state.loadError.value = 'Scope unavailable';
-    await flushPromises();
+  it.each([false, true])(
+    'keeps recovery controls and distinguishes failed results from empty results (mobile: %s)',
+    async (mobile) => {
+      vi.stubGlobal('matchMedia', () => ({
+        matches: mobile,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      const state = createReportState();
+      reportMocks.state = state;
+      const wrapper = mountReportsView(undefined, { realTable: true });
+      onTestFinished(() => wrapper.unmount());
+      await flushPromises();
+      const table = wrapper.getComponent(ReportsTable);
+      expect(table.find('table').exists()).toBe(!mobile);
+      expect(wrapper.findAllComponents(StatCard)).toHaveLength(4);
 
-    expect(wrapper.getComponent(ReportsTableStub).element).toBe(table.element);
-    expect(wrapper.text()).toContain('Scope unavailable');
+      table.vm.$emit('update:filters', {
+        ...createDefaultReportTableFilters(),
+        projectIds: ['project-1'],
+      });
+      state.loadError.value = 'Scope unavailable';
+      await flushPromises();
+      expect(table.text()).toContain('Project Orion');
+      expect(wrapper.findAllComponents(StatCard)).toHaveLength(4);
+
+      state.rows.value = [];
+      state.hasRetainedRows.value = false;
+      await flushPromises();
+      expect(wrapper.getComponent(ReportsTable).element).toBe(table.element);
+      expect(wrapper.text()).toContain('Scope unavailable');
+      expect(wrapper.text()).not.toContain('No report rows found');
+      expect(wrapper.findAllComponents(StatCard)).toHaveLength(0);
+      expect(wrapper.get('[data-testid="export-reports"]').attributes()).toHaveProperty('disabled');
+      const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry');
+      await retry!.trigger('click');
+      expect(reportMocks.refresh).toHaveBeenCalledOnce();
+      const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear filters');
+      await clear!.trigger('click');
+      expect(table.props('filters')).toEqual(createDefaultReportTableFilters());
+
+      state.loadError.value = null;
+      state.hasRetainedRows.value = true;
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('Scope unavailable');
+      expect(wrapper.text()).toContain('No report rows found');
+      expect(wrapper.findAllComponents(StatCard)).toHaveLength(4);
+    },
+    15_000,
+  );
+
+  it.each([false, true])('distinguishes retained empty and populated responses from failures (mobile: %s)', async (mobile) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    reportMocks.useRealReportsData = true;
+    const projectsRead = vi.spyOn(adminProjectsClient, 'listProjects')
+      .mockResolvedValue([createPmProject(projectId, 'Project Orion')]);
+    const rowsRead = vi.spyOn(adminReportsClient, 'getTimeReport')
+      .mockResolvedValueOnce(createEmptyTimeReportResponse())
+      .mockRejectedValueOnce(new Error('Empty refresh failed'))
+      .mockResolvedValueOnce(createPopulatedTimeReportResponse(projectId, 'Project Orion'))
+      .mockRejectedValueOnce(new Error('Populated refresh failed'))
+      .mockResolvedValueOnce(createEmptyTimeReportResponse())
+      .mockRejectedValueOnce(new Error('Current empty report refresh failed'));
+    const queryClient = createTestQueryClient();
+    const wrapper = mountReportsView(pmReportToken('workspace-a'), { realTable: true, queryClient });
+    onTestFinished(() => {
+      wrapper.unmount();
+      queryClient.clear();
+      projectsRead.mockRestore();
+      rowsRead.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    await flushPromises();
+    const table = wrapper.getComponent(ReportsTable);
+    expect(table.find('table').exists()).toBe(!mobile);
+    expect(table.text()).toContain('No report rows found');
+    expect(wrapper.findAllComponents(StatCard)).toHaveLength(4);
+    await table.get('[aria-label="Search report rows"]').setValue('Orion');
+    const changeDate = async (day: number) => {
+      table.vm.$emit('update:dateRange', [new Date(2026, 4, day), new Date(2026, 4, day + 1)]);
+      await flushPromises();
+    };
+    await changeDate(1);
+    expect(wrapper.text()).toContain('Empty refresh failed');
+    expect(table.text()).not.toContain('No report rows found');
+    expect(wrapper.findAllComponents(StatCard)).toHaveLength(0);
+    expect(wrapper.text()).not.toContain('Showing previous report results');
+    expect(wrapper.findAll('button').map(button => button.text())).toEqual(
+      expect.arrayContaining(['Retry', 'Clear filters']),
+    );
     expect(wrapper.get('[data-testid="export-reports"]').attributes()).toHaveProperty('disabled');
-    const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry');
-    expect(retry).toBeDefined();
-    await retry!.trigger('click');
-    expect(reportMocks.refresh).toHaveBeenCalledOnce();
-    table.vm.$emit('clearFilters');
+
+    await changeDate(3);
+    expect(table.text()).toContain('Project Orion');
+    await changeDate(5);
+    expect(wrapper.text()).toContain('Populated refresh failed');
+    expect(wrapper.text()).toContain('Showing previous report results');
+    expect(table.text()).toContain('Project Orion');
+    expect(wrapper.findAllComponents(StatCard).map(card => card.props('value'))).toContain('2h 00m');
+    expect(wrapper.get('[data-testid="export-reports"]').attributes()).toHaveProperty('disabled');
+
+    await changeDate(7);
+    expect(table.text()).toContain('No report rows found');
+    expect(wrapper.findAllComponents(StatCard)).toHaveLength(4);
+    expect(wrapper.text()).not.toContain('Showing previous report results');
+
+    await queryClient.refetchQueries({ type: 'active' });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Current empty report refresh failed');
+    expect(table.text()).not.toContain('No report rows found');
+    expect(wrapper.findAllComponents(StatCard)).toHaveLength(0);
+    expect(rowsRead).toHaveBeenCalledTimes(6);
+  }, 30_000);
+
+  it('keeps freshly loaded report rows current when only the member options refresh fails', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const firstProjectId = '11111111-1111-4111-8111-111111111111';
+    const currentProjectId = '11111111-1111-4111-8111-111111111112';
+    reportMocks.useRealReportsData = true;
+    const projectsRead = vi.spyOn(adminProjectsClient, 'listProjects').mockResolvedValue([
+      createPmProject(firstProjectId, 'Project Orion'),
+      createPmProject(currentProjectId, 'Current project'),
+    ]);
+    const organizationsRead = vi.spyOn(adminOrganizationsClient, 'listOrganizations').mockResolvedValue({ data: [] });
+    const membersRead = vi.spyOn(adminMembersClient, 'listMembers')
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('Members unavailable'))
+      .mockResolvedValue([]);
+    const currentReport = createPopulatedTimeReportResponse(currentProjectId, 'Current project');
+    const rowsRead = vi.spyOn(adminReportsClient, 'getTimeReport')
+      .mockResolvedValueOnce(createPopulatedTimeReportResponse(firstProjectId, 'Project Orion'))
+      .mockResolvedValue(currentReport);
+    const queryClient = createTestQueryClient();
+    const wrapper = mountReportsView(undefined, { realTable: true, queryClient });
+    onTestFinished(() => {
+      wrapper.unmount();
+      queryClient.clear();
+      projectsRead.mockRestore();
+      organizationsRead.mockRestore();
+      membersRead.mockRestore();
+      rowsRead.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    await flushPromises();
+    const table = wrapper.getComponent(ReportsTable);
+    expect(table.text()).toContain('Project Orion');
+    expect(rowsRead).toHaveBeenCalledOnce();
+
+    await queryClient.refetchQueries({ type: 'active' });
+    await flushPromises();
+    expect(wrapper.text()).toContain('Members unavailable');
+    expect(table.text()).toContain('Current project');
+    expect(table.text()).not.toContain('Project Orion');
+    expect(rowsRead).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain('Showing previous report results');
+    expect(wrapper.get('[data-testid="export-reports"]').attributes()).not.toHaveProperty('disabled');
+
+    await wrapper.findAll('button').find(button => button.text() === 'Retry')!.trigger('click');
+    await flushPromises();
+    expect(membersRead).toHaveBeenCalledTimes(3);
+    expect(rowsRead).toHaveBeenCalledTimes(3);
+    expect(wrapper.text()).not.toContain('Members unavailable');
+    expect(table.text()).toContain('Current project');
+  }, 30_000);
+
+  it.each(['scope', 'date'] as const)('does not re-request the current report when Retry is superseded by a %s change', async (change) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const projects = [createPmProject(projectId, 'Project Orion'), createPmProject('11111111-1111-4111-8111-111111111112', 'Another project')];
+    reportMocks.useRealReportsData = true;
+    const projectsRead = vi.spyOn(adminProjectsClient, 'listProjects').mockResolvedValue(projects);
+    const rowsRead = vi.spyOn(adminReportsClient, 'getTimeReport')
+      .mockResolvedValue(createPopulatedTimeReportResponse(projectId, 'Project Orion'));
+    const wrapper = mountReportsView(pmReportToken('workspace-a'), { realTable: true });
+    onTestFinished(() => {
+      wrapper.unmount();
+      projectsRead.mockRestore();
+      rowsRead.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledOnce();
+    const table = wrapper.getComponent(ReportsTable);
+    const originalDate = table.props('dateRange');
+    const cachedDate: ReportDateRange = [new Date(2026, 4, 14), new Date(2026, 4, 15)];
+    const scopedFilters = { ...createDefaultReportTableFilters(), projectIds: [projectId] };
+    if (change === 'date') {
+      table.vm.$emit('update:dateRange', cachedDate);
+      table.vm.$emit('update:filters', scopedFilters);
+      await flushPromises();
+      expect(rowsRead).toHaveBeenCalledTimes(2);
+    }
+    rowsRead.mockRejectedValueOnce(new Error('Scope unavailable'));
+    if (change === 'scope') {
+      table.vm.$emit('update:filters', scopedFilters);
+    } else {
+      table.vm.$emit('update:dateRange', originalDate);
+    }
+    await flushPromises();
+    const expectedReads = change === 'scope' ? 2 : 3;
+    expect(rowsRead).toHaveBeenCalledTimes(expectedReads);
+    expect(wrapper.text()).toContain('Scope unavailable');
+
+    let resolveProjects!: (value: typeof projects) => void;
+    projectsRead.mockReturnValueOnce(new Promise(resolve => {
+      resolveProjects = resolve;
+    }));
+    const action = (label: string) => wrapper.findAll('button').find(button => button.text() === label)!;
+    await action('Retry').trigger('click');
+    await flushPromises();
+    expect(projectsRead).toHaveBeenCalledTimes(2);
+    expect(rowsRead).toHaveBeenCalledTimes(expectedReads);
+    if (change === 'scope') {
+      await action('Clear filters').trigger('click');
+    } else {
+      table.vm.$emit('update:dateRange', cachedDate);
+    }
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledTimes(expectedReads);
+    resolveProjects(projects);
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledTimes(expectedReads);
+    expect(wrapper.text()).not.toContain('Scope unavailable');
+    expect(table.text()).toContain('Project Orion');
+  }, 30_000);
+
+  it('resets to the restored report scope using the query cache and keeps local criteria request-free', async ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const organizationId = '44444444-4444-4444-8444-444444444444';
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const otherProjectId = '11111111-1111-4111-8111-111111111112';
+    const memberId = '22222222-2222-4222-8222-222222222222';
+    const organization = { classification: 'manual', displayName: 'Orion Group', id: organizationId } as const;
+    reportMocks.useRealReportsData = true;
+    const projectsRead = vi.spyOn(adminProjectsClient, 'listProjects').mockResolvedValue([
+      {
+        ...createPmProject(projectId, 'Project Orion', organization),
+        members: [{
+          userId: memberId,
+          displayName: 'Nina PM',
+          email: 'nina@example.test',
+          avatarUrl: null,
+          role: 'pm',
+        }],
+      },
+      createPmProject(otherProjectId, 'Another project'),
+    ]);
+    const wideResponse = createPopulatedTimeReportResponse(projectId, 'Project Orion');
+    const rowsRead = vi.spyOn(adminReportsClient, 'getTimeReport')
+      .mockImplementation(async query =>
+        query?.organizationIds?.length || query?.projectIds?.length
+          ? createEmptyTimeReportResponse()
+          : wideResponse,
+      );
+    const queryClient = createTestQueryClient();
+    const wrapper = mountReportsView(pmReportToken('workspace-a'), { realTable: true, queryClient });
+    onTestFinished(() => {
+      wrapper.unmount();
+      queryClient.clear();
+      projectsRead.mockRestore();
+      rowsRead.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    await vi.waitFor(() => expect(rowsRead).toHaveBeenCalledOnce());
+    await flushPromises();
+    const table = wrapper.getComponent(ReportsTable);
+    const selectScope = async (placeholder: string, id: string) => {
+      const select = table.findAllComponents(MultiSelect)
+        .find((control) => control.props('placeholder') === placeholder);
+      select!.vm.$emit('update:modelValue', [id]);
+      await flushPromises();
+    };
+    await selectScope('All organizations', organizationId);
+    await selectScope('All projects', projectId);
+    expect(rowsRead).toHaveBeenLastCalledWith(expect.objectContaining({
+      organizationIds: [organizationId],
+      projectIds: [projectId],
+    }));
+    // Remove the inactive unfiltered result to exercise a real cold reset.
+    queryClient.removeQueries({ type: 'inactive' });
+    rowsRead.mockClear();
+
+    const clickClear = () => wrapper.findAll('button')
+      .find((button) => button.text() === 'Clear filters')!.trigger('click');
+    await clickClear();
+    await vi.waitFor(() => expect(rowsRead).toHaveBeenCalledOnce());
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      organizationIds: undefined,
+      page: 1,
+      projectIds: undefined,
+    }));
+
+    rowsRead.mockClear();
+    await table.get('[aria-label="Search report rows"]').setValue('Orion');
+    table.getComponent(AutoComplete).vm.$emit('update:modelValue', { label: 'Nina PM', value: memberId });
+    table.findAllComponents(Select)
+      .find((control) => control.props('ariaLabel') === 'Filter report rows by hours')!
+      .vm.$emit('update:modelValue', 'gte8');
+    await flushPromises();
+    expect(table.props('filters')).toMatchObject({
+      global: 'Orion',
+      hours: 'gte8',
+      memberId,
+    });
+    await clickClear();
     await flushPromises();
     expect(table.props('filters')).toEqual(createDefaultReportTableFilters());
-    wrapper.unmount();
-  });
+    expect(rowsRead).not.toHaveBeenCalled();
+
+    let resolvePending!: (response: TimeReportResponse) => void;
+    rowsRead.mockReturnValueOnce(new Promise((resolve) => {
+      resolvePending = resolve;
+    }));
+    await selectScope('All projects', otherProjectId);
+    expect(rowsRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      projectIds: [otherProjectId],
+    }));
+    expect(table.find('[data-testid="reports-desktop-loading-row"]').exists()).toBe(true);
+    expect(wrapper.findAllComponents(StatCard)).toHaveLength(0);
+
+    await clickClear();
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledOnce();
+    expect(wrapper.findAllComponents(StatCard)).toHaveLength(4);
+    expect(table.text()).toContain('Project Orion');
+    const total = table.get('[data-testid="report-total-row"]');
+    expect(total.text()).toContain('2h 00m');
+    expect(total.text()).toContain('50%');
+    expect(wrapper.findAllComponents(StatCard).map(card => card.props('value'))).toEqual(
+      expect.arrayContaining(['2h 00m', '50%']),
+    );
+    expect(wrapper.get('[data-testid="export-reports"]').attributes()).not.toHaveProperty('disabled');
+
+    const response = createEmptyTimeReportResponse();
+    resolvePending({
+      ...response,
+      items: [{
+        billable: null,
+        billableSeconds: 0,
+        billableShare: 0,
+        entryCount: 1,
+        firstStartedAt: '2026-05-01T10:00:00.000Z',
+        lastStartedAt: '2026-05-01T12:00:00.000Z',
+        nonBillableSeconds: 7200,
+        project: { id: otherProjectId, name: 'Another project' },
+        task: null,
+        totalSeconds: 7200,
+        user: { avatarUrl: null, displayName: 'Nina PM', email: 'nina@example.test', id: memberId },
+      }],
+      meta: { ...response.meta, total: 1 },
+      summary: { ...response.summary, billableShare: 0, entryCount: 1, nonBillableSeconds: 7200, totalSeconds: 7200 },
+    });
+    await flushPromises();
+    expect(table.text()).toContain('Project Orion');
+    expect(wrapper.findAllComponents(StatCard).map(card => card.props('value'))).toContain('2h 00m');
+    expect(table.text()).not.toContain('Another project');
+    expect(rowsRead).toHaveBeenCalledOnce();
+  }, 15_000);
 
   it('exports a CSV built from the on-screen tree without hitting the backend', async () => {
     const wrapper = mountReportsView();

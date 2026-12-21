@@ -24,7 +24,7 @@ Evidence names without absolute paths refer to the local `~/task-artifacts/634/`
 | Admin on six pages and PM on four permitted pages at 1440, 640 and 375px | Reset hidden at defaults and for whitespace, one for no matches, Enter clears and restores search focus | PASS, 30 observations in `634-admin-browser` and `634-pm-browser`. Desktop action height 38px and mobile 44px. Desktop and mobile screenshots use `gi634-*` names. |
 | Dashboard sort and combined search/date | Newest first restored with no extra fetch | PASS in `634-deep-results`. The preview toggle was verified in the follow-up below. |
 | Members role/search and Projects Hours/search | Clear locally without extra requests, keep open eligible member editor and retain Projects Tracked | PASS in `634-deep-results`. In-flight member save guard covered by integration tests. |
-| Reports design parity | One reset, aligned Billable % and approved label | PASS for browser geometry and local design preview. Native Pencil render remains BLOCKED by unavailable editor connection. Approximate layout evidence is `g634preview.png`. |
+| Reports structure and browser geometry | One reset, aligned Billable % and approved label | PASS for structural checks, browser geometry and local design preview. Native Pencil visual parity remains BLOCKED by unavailable editor connection. Approximate layout evidence is `g634preview.png`. |
 | Time Entries and Invoices date-only clear, combined clear, failure, Retry and delayed response | Keep the selected project or Ungrouped view, retain one reset through an error and discard stale results | PASS in `634-deep-results` and the `gi634-*-error.png` screenshots. The invoice grid stacked at 772px and showed equal columns at 832px. |
 | Pending picker draft and reload | Clear a partial date, verify Cancel does not restore it, and start a fresh list after reload | PASS in `634-pending-results` for both lists. |
 | Reports Hours and Billable % | Any, 8h+ and 40h+ only. Below 50% fits open and selected. | PASS in `634-report-results` and `634-mobilefit-results`. Desktop 150px column and selected value 100px wide with no overflow. Mobile option 124px and control 132px with no overflow. |
@@ -90,3 +90,63 @@ Fixture cleanup removed one saved preset, two time entries, two tasks, 22 projec
 - The candidate retained Pencil format 2.28, all 30 top-level frame IDs in their original order, 9,954 unique node IDs, 26 variables, and all 26 component references and overrides. The archived originals match their three pre-resolution Git blobs. The repository file matches the approved candidate byte for byte at blob `30ff21354654103297541222463bd327b2b9d1d9`. [Archived revisions and candidate](/home/oleh/task-artifacts/634/design-merge), [Structural validation](/home/oleh/task-artifacts/634/design-merge/validation.txt).
 - Native Pencil visual verification remains blocked. The editor opened the candidate as an empty Page 1 and could not find the target frame IDs. The user approved the structurally validated candidate with that limitation. Desktop and mobile parity still need visual review in a compatible Pencil editor.
 - The mobile Reports pointer Retry issue remains open. At 375 px, the error toast overlays inline Retry until dismissed. Keyboard Retry and pointer Retry after dismissal passed in local browser acceptance.
+
+## PR #675 review follow-up
+
+Base revision `6c92ab60` with the review fixes in the working tree. The pointer failure above is the historical result from the merge acceptance.
+
+| Automated scenario | Result |
+| --- | --- |
+| Projects rejected save and Members delayed autocomplete, before the fix | Reproduced in both layouts. Projects returned to page one during a save and dropped the editor. The Members autocomplete opened after the reset debounce expired. The existing Projects autocomplete reset passed in both layouts. |
+| Reports failed scope, before the fix | Reproduced in both layouts with the real ReportsTable. The request error and “No report rows found” appeared together. |
+| App mobile Reports toast, before the fix | The App regression failed because the root toast had no mobile Reports placement. Pointer acceptance is tracked separately below. |
+| Projects and Members, after the fixes | PASS. 171 tests across the views, tables and state composables. |
+| Reports follow-up, after the fixes | PASS. Both real-table error cases and the real query integration passed, covering a single cold scope request, a local reset without a request, warm cache reuse and a late response. |
+| App and Invoices, after the fixes | PASS. 36 tests. The actual invoice paginator selected the distinct record on page two before reset cleared selection and closed the move dialog. |
+| Admin typecheck and lint | PASS. The ReportsTable test lint warning was resolved. |
+| Full admin suite | PASS. 1,653 tests across 121 files on the rerun with 30-second test and hook timeouts. The first attempt reported 11 timeout failures and 1,642 passes using the default runner timeouts. Assertions and test scope were identical on the rerun. [Rerun log](/tmp/gi634-admin-full-retry.log). |
+| OpenSpec strict validation and `git diff --check` | PASS. |
+
+### Browser acceptance
+
+| Scenario | Result |
+| --- | --- |
+| Initial Reports 375px attempt | BLOCKED at the time. Authenticated Chrome reached `/reports`, but the local Vite server returned `504 Outdated Optimize Dep` for six PrimeVue modules. The route stayed blank across reloads. [Diagnostic screenshot](/tmp/gi634-pointer-8J0uhX/diagnostic.png). |
+
+### Browser retest after the Vite restart
+
+Base `6c92ab60` with the review fixes in the working tree. Restarted the local admin server on port 5174 with `--force`. Vite confirmed forced re-optimization and the application loaded. The primary touch check used the local API and Firebase emulator Admin session, with a single report failure intercepted in Chrome. Broader desktop and mobile cases used isolated Chrome sessions with Admin API fixtures and made no local database writes. [Vite startup](/tmp/gi675-vite-force.log).
+
+| Scenario | Result |
+| --- | --- |
+| Reports touch Retry at 375px, authenticated local environment | PASS. Injected a scoped 503 after the first report loaded. The visible toast stayed at the bottom for more than six seconds. Chrome hit-tested the Retry label and dispatched touchscreen input while the toast remained visible and undismissed. One request retried the same scope and restored the report. The failed state showed neither empty copy nor default statistics, and Export was disabled. [Before tap](/tmp/gi634-pointer-nZlea0/375-retry-toast-before-touch.png), [after tap](/tmp/gi634-pointer-nZlea0/375-retry-after-touch.png), [result](/tmp/gi634-pointer-nZlea0/results.json). |
+| Reports recovery at 375px and 1440px | PASS. Pointer Retry restored the original scope at 1440px with the top-right toast still visible. Clear filters recovered a separately failed scope from the warm authorized cache at both widths, with zero extra reads. Mobile used touch and desktop used keyboard for Clear from the failure state. [Browser record](/tmp/gi675-browser-final/results.ndjson). |
+| Reports save sheet and desktop name dialog | PASS for mobile input and Cancel with the toast still visible, and desktop input and Cancel after dismissing the desktop toast. At 1440px the existing top-right error toast temporarily intercepted the Save as new button beneath it. Retry was outside that obstruction. [Browser record](/tmp/gi675-browser-final/results.ndjson). |
+| Projects page-two rejected save at 375px and 1440px | PASS. In the selected organization, the tester attempted Clear filters while the save was pending. The disabled action kept the page-two editor mounted. A delayed 503 left the edited name, page two, and organization selected. Once idle, reset returned to page one. [Pending desktop editor](/tmp/gi675-browser-final/projects-save-pending-1440.png), [mobile after rejection](/tmp/gi675-browser-final/projects-save-rejected-375.png). |
+| Members and Projects debounce at 375px and 1440px | PASS. Keyboard activation cleared a typed filter within the 300ms completion window. Both fields stayed blank and their popups stayed closed after the delay. A fresh query reopened each popup. [Browser record](/tmp/gi675-browser-final/results.ndjson). |
+| Invoices page-two selection and dialog at 375px and 1440px | PASS. Selected invoice 21 in Ungrouped, opened and closed the move dialog, then used Clear filters. Exactly one page-one request followed, Ungrouped stayed selected, and no invoice remained selected. The automated integration also verifies move state invalidation. [Browser record](/tmp/gi675-browser-final/results.ndjson). |
+| Invoice responsive layouts | PASS. Chrome showed cards at 639px and the table at 640px. At a 799px list container the filters used one column. At 800px they used three columns. [Browser measurements](/tmp/gi675-browser-final/results.ndjson). |
+
+### Native Pencil retest
+
+Opening `GITiempo.pen` in VS Code restored the Pencil connection. Native screenshots rendered the approved Reports, Members, Projects, Invoices, Dashboard, and Time Entries frames. The comparison confirmed the reset placement and hierarchy for the reviewed surfaces, including placement below the mobile filters and separate Reports export and saved-report actions. Whole-screen visual differences remain. The live Reports grouping builder uses a taller layout than the drawings, the live desktop range text can truncate, and the live header and navigation differ from older frames. No additional PrimeVue-specific exception was needed for this review follow-up. [Native Reports desktop](/tmp/gi675-pencil-reports/Y2cJH.png), [native Reports mobile](/tmp/gi675-pencil-reports/RTWsH.png), [live Reports desktop](/tmp/gi675-browser-final/reports-after-retry-1440.png).
+
+## Independent review follow-up
+
+The earlier entries describe their recorded revisions. In particular, the first mobile toast pass established access to Retry and the save sheet. It did not establish that the message body intercepted input. The earlier desktop Save as new result required dismissal, and the first Reports error check covered a request with no retained response. The checks below cover the updated behavior in the working tree based on `6c92ab60`.
+
+| Scenario | Result |
+| --- | --- |
+| Test-first retained empty and Retry race | The real Reports view and composable reproduced the simultaneous error and empty copy in both layouts. Deferred project reads reproduced one extra report call after a Retry was superseded by Clear filters or a date change into warm cache. The App test also failed against the previous mobile pointer pass-through. [Initial run](/tmp/gi675-p2-red.log), [race reproduction](/tmp/gi675-p2-race-red.log). |
+| Focused regression, typecheck and lint | PASS. 175 tests across five suites. Verified successful empty results, failures after an empty result, labelled previous populated results, populated warm-cache rows and totals with no extra request, both deferred Retry races, and invoice page-two reset with query-aware test data. Admin typecheck and lint passed. [Focused run](/tmp/gi675-p2-focused-final.log), [typecheck](/tmp/gi675-p2-types-final.log), [lint](/tmp/gi675-p2-lint-final.log). |
+| Authenticated local Reports at 375px | PASS. After a scoped 503, the bottom notification remained visible for more than six seconds. An unforced Chrome touchscreen event hit Retry and issued exactly one request for the same scope. [Before tap](/tmp/gi634-pointer-5Y6teT/375-retry-toast-before-touch.png), [result](/tmp/gi634-pointer-5Y6teT/results.json). |
+| Isolated Chrome at 375px and 1440px | PASS. Real touchscreen and pointer input reached Retry, Clear filters, Add level, Save as new, and the toast close button with the notification visible. The mobile save sheet and desktop name dialog accepted text and Cancel while the toast was visible. Mobile bottom navigation remained tappable. The mobile toast body intercepted a tap directly over the underlying search field and the underlying control did not receive the click. Desktop hit testing also targeted the notification card. The fixture used local browser interception without database writes. [Browser record](/tmp/gi675-p2-browser/accepted.ndjson). |
+| Desktop date field | Existing clipping reproduced with the same date value at both 1024px and 1440px. At each viewport, showing Clear filters left the input width (210.14px), available text width (104px), and measured text width (171.22px) unchanged. The date picker is outside this fix. [Measurements](/tmp/gi675-p2-browser/accepted.ndjson). |
+| Full admin suite on the final code | PASS. All 1,657 tests across 121 files passed using the 30-second test and hook timeouts. The process exited with status 0. The earlier partial run was stopped before completion when the standalone loading notice was removed to preserve the existing refresh layout. [Final full-suite log](/tmp/gi675-p2-admin-full-final.log). |
+| Final OpenSpec and whitespace validation | PASS. Strict validation of `unify-admin-clear-filters` and `git diff --check` passed. |
+
+## Reports options-only error follow-up
+
+The test-first regression used the real Reports view, table, and data composable. Before the fix, a Members options failure displayed “Showing previous report results” alongside a newly returned report. The label now requires a report rows error and retained populated rows. [Pre-fix reproduction](/tmp/gi675-p3-red.log).
+
+PASS. All 140 tests across the Reports view, table, and data composable suites passed. The regression confirmed that fresh rows and the options error remain visible, Retry recovers the options, and Export stays available for current rows. Earlier regressions still cover retained-row labeling, export restrictions, and cache restoration. Admin typecheck, admin lint, strict OpenSpec validation, and `git diff --check` passed. The full admin suite was not rerun for this Reports-only change. [Focused run](/tmp/gi675-p3-tests.log).

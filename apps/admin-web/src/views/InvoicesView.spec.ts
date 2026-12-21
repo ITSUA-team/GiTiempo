@@ -461,7 +461,7 @@ const InvoiceCreateDialogStub = defineComponent({
 });
 
 function mountInvoicesView(
-  options: { role?: WorkspaceRoleFixture; realTable?: boolean } = {},
+  options: { role?: WorkspaceRoleFixture; realTable?: boolean; realPagination?: boolean } = {},
 ) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -479,7 +479,7 @@ function mountInvoicesView(
         InvoicesTable: options.realTable ? false : InvoicesTableStub,
         RouterLink: true,
         Teleport: true,
-        ListPagination: ListPaginationStub,
+        ListPagination: options.realPagination ? false : ListPaginationStub,
       },
     },
   });
@@ -826,9 +826,55 @@ describe('InvoicesView', () => {
       '@/composables/invoices/useInvoicesData',
     );
     testMocks.useInvoicesData.mockImplementationOnce(useInvoicesData);
-    testMocks.listInvoices.mockResolvedValue(createListResponse([createInvoiceItem()]));
+    const matchingInvoices = Array.from({ length: 21 }, (_, index) =>
+      createInvoiceItem({
+        id: `22222222-2222-4222-8222-${String(index + 1).padStart(12, '0')}`,
+        groupId: null,
+        status: 'paid',
+        title: `Orion invoice ${index + 1}`,
+      }),
+    );
+    const pageTwoInvoice = matchingInvoices[20]!;
+    const groupId = '55555555-5555-4555-8555-555555555555';
+    const invoices = [
+      ...matchingInvoices,
+      ...([
+        { groupId, title: 'Orion grouped' },
+        { status: 'draft', title: 'Orion draft' },
+        { dateFrom: '2026-03-31', title: 'Orion early' },
+        { dateTo: '2026-05-01', title: 'Orion late' },
+        { projectId: '66666666-6666-4666-8666-666666666666', title: 'Orion other project' },
+        { title: 'Different title' },
+      ] satisfies Partial<InvoiceListItem>[]).map((overrides, index) =>
+        createInvoiceItem({
+          ...matchingInvoices[0],
+          id: `22222222-2222-4222-8222-${String(index + 22).padStart(12, '0')}`,
+          ...overrides,
+        }),
+      ),
+    ];
+    testMocks.listInvoices.mockImplementation(async (query: InvoiceListQuery) => {
+      const { page = 1, limit = 20, search, status, projectId, dateFrom, dateTo, groupId } = query;
+      const matches = invoices.filter(invoice =>
+        (!groupId || (groupId === 'ungrouped' ? !invoice.groupId : invoice.groupId === groupId)) &&
+        (!projectId || invoice.projectId === projectId) &&
+        (!status || invoice.status === status) &&
+        (!dateFrom || invoice.dateFrom >= dateFrom) &&
+        (!dateTo || invoice.dateTo <= dateTo) &&
+        (!search || invoice.title.toLowerCase().includes(search.toLowerCase())),
+      );
+      return {
+        items: matches.slice((page - 1) * limit, page * limit),
+        meta: { page, limit, total: matches.length, totalPages: Math.ceil(matches.length / limit) },
+      };
+    });
+    testMocks.listGroups.mockResolvedValue({
+      groups: [{ id: groupId, name: 'Saved group', count: 1 }],
+      allCount: invoices.length,
+      ungroupedCount: invoices.length - 1,
+    });
     testMocks.getInvoiceStats.mockResolvedValue(createStatsResponse());
-    const wrapper = mountInvoicesView({ realTable: true });
+    const wrapper = mountInvoicesView({ realTable: true, realPagination: true });
     try {
       await flushPromises();
       await wrapper.findAll('button').find(b => b.text().includes('Ungrouped'))!.trigger('click');
@@ -836,12 +882,19 @@ describe('InvoicesView', () => {
       const table = wrapper.getComponent(InvoicesTable);
       await wrapper.get('input[data-filter-search]').setValue('   ');
       expect(table.props('hasActiveFilters')).toBe(false);
-      table.vm.$emit('update:filters', { search: 'orion', status: 'paid', projectId: 'project-1', dateFrom: '2026-04-01', dateTo: '2026-04-30' });
+      table.vm.$emit('update:filters', { search: 'orion', status: 'paid', projectId, dateFrom: '2026-04-01', dateTo: '2026-04-30' });
       await flushPromises();
-      await wrapper.get('[data-testid="invoices-page-2-intent"]').trigger('click');
+      const paginator = () => wrapper.get('[data-testid="list-pagination"]');
+      await paginator().get('[aria-label="Next page"]').trigger('click');
       await flushPromises();
-      expect(testMocks.listInvoices).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, groupId: 'ungrouped' }));
-      await wrapper.get('input[type="checkbox"]').setValue(true);
+      expect(testMocks.listInvoices).toHaveBeenLastCalledWith({
+        page: 2, limit: 20, groupId: 'ungrouped', search: 'orion', status: 'paid', projectId,
+        dateFrom: '2026-04-01', dateTo: '2026-04-30',
+      });
+      expect(paginator().get('[aria-current="page"]').text()).toBe('2');
+      expect(table.props('rows').map(row => row.id)).toEqual([pageTwoInvoice.id]);
+      await wrapper.get(`input[aria-label="Select invoice ${pageTwoInvoice.title}"]`).setValue(true);
+      expect(table.props('selection')).toEqual([pageTwoInvoice.id]);
       await wrapper.get('[aria-label="Move to group"]').trigger('click');
       const dialog = wrapper.getComponent(InvoiceMoveToolbar).getComponent(Dialog);
       expect(dialog.props('visible')).toBe(true);
@@ -853,12 +906,14 @@ describe('InvoicesView', () => {
         dateFrom: undefined, dateTo: undefined, search: undefined,
       });
       expect(dialog.props('visible')).toBe(false);
+      expect(paginator().get('[aria-current="page"]').text()).toBe('1');
+      expect(table.props('rows').map(row => row.id)).not.toContain(pageTwoInvoice.id);
       expect(table.props('selection')).toEqual([]);
       expect(table.props('filters')).toEqual({ search: '', projectId: null, status: null, dateFrom: null, dateTo: null });
     } finally {
       wrapper.unmount();
     }
-  });
+  }, 30000);
 
   it('clears the period independently and discards a pending range on reset', async () => {
     const wrapper = mountInvoicesView({ realTable: true });

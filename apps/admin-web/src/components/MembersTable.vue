@@ -65,6 +65,7 @@ const props = defineProps<{
 }>();
 
 const memberQuerySuggestions = ref<string[]>([]);
+const memberQueryReset = ref(0);
 
 const memberQueryOptions = computed(() => {
   const options = props.rows.flatMap((row) => [
@@ -89,6 +90,14 @@ const emit = defineEmits<{
   'clear-filters': [];
   'update:filters': [filters: MembersTableFilterUpdate];
 }>();
+
+function clearFilters(): void {
+  if (props.memberEditingDisabled) return;
+
+  memberQueryReset.value++;
+  memberQuerySuggestions.value = [];
+  emit('clear-filters');
+}
 
 function updateFilters(filters: MembersTableFilterUpdate): void {
   if (!props.memberEditingDisabled) emit('update:filters', filters);
@@ -150,7 +159,7 @@ function getRoleClass(role: WorkspaceRole): string {
           <ClearFiltersButton
             v-if="hasActiveFilters && !isMobileViewport"
             :disabled="memberEditingDisabled"
-            @clear="emit('clear-filters')"
+            @clear="clearFilters"
           />
           <EntryActionButton
             data-testid="members-table-invite"
@@ -173,6 +182,7 @@ function getRoleClass(role: WorkspaceRole): string {
         class="text-text-muted text-[12px] font-medium"
       >Member</label>
       <FilterAutoComplete
+        :key="memberQueryReset"
         :disabled="memberEditingDisabled"
         append-to="self"
         input-id="mobile-member-name-filter"
@@ -246,7 +256,7 @@ function getRoleClass(role: WorkspaceRole): string {
       v-if="hasActiveFilters"
       class="justify-self-end"
       :disabled="memberEditingDisabled"
-      @clear="emit('clear-filters')"
+      @clear="clearFilters"
     />
   </div>
 
@@ -400,6 +410,7 @@ function getRoleClass(role: WorkspaceRole): string {
       >
         <div class="min-w-0 flex-1 px-3">
           <FilterAutoComplete
+            :key="memberQueryReset"
             :disabled="memberEditingDisabled"
             :model-value="filters.memberQuery"
             aria-label="Filter members by name or email"

@@ -139,10 +139,15 @@ const MANUAL_ORG_ID = '33333333-3333-4333-8333-333333333333';
 const ARCHIVED_ORG_ID = '44444444-4444-4444-8444-444444444444';
 
 function createDeferred<T>() {
-  const deferred = {} as { promise: Promise<T>; resolve: (..._args: [T]) => void };
+  const deferred = {} as {
+    promise: Promise<T>;
+    resolve: (..._args: [T]) => void;
+    reject: (reason: Error) => void;
+  };
 
-  deferred.promise = new Promise<T>((res) => {
+  deferred.promise = new Promise<T>((res, reject) => {
     deferred.resolve = res;
+    deferred.reject = reject;
   });
 
   return deferred;
@@ -580,7 +585,7 @@ function workspaceToken(workspaceId: string, nonce = 0): string {
 
 function mountProjectsView(
   token = workspaceToken('A'),
-  options: { mobile?: boolean } = {},
+  options: { mobile?: boolean; realProjectEditor?: boolean } = {},
 ) {
   mockMatchMedia(options.mobile ?? false);
 
@@ -591,6 +596,7 @@ function mountProjectsView(
   authStore.accessToken = token;
 
   return mount(ProjectsView, {
+    attachTo: options.realProjectEditor ? document.body : undefined,
     global: {
       directives: {
         tooltip: tooltipDirective,
@@ -610,8 +616,8 @@ function mountProjectsView(
         OrganizationInstallStatus: OrganizationInstallStatusStub,
         OrganizationRenameDialog: OrganizationRenameDialogStub,
         OrganizationUnlinkConfirm: OrganizationUnlinkConfirmStub,
-        ProjectEditForm: ProjectEditFormStub,
-        ProjectsTable: ProjectsTableStub,
+        ProjectEditForm: options.realProjectEditor ? false : ProjectEditFormStub,
+        ProjectsTable: options.realProjectEditor ? false : ProjectsTableStub,
         Skeleton: SkeletonStub,
       },
     },
@@ -2691,6 +2697,59 @@ describe('ProjectsView', () => {
     expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     wrapper.unmount();
+  });
+
+  it.each([false, true])('keeps the page-two project draft when reset is attempted during a failed save (mobile %s)', async (mobile) => {
+    const saveRequest = createDeferred<unknown>();
+    testMocks.updateProject.mockReturnValueOnce(saveRequest.promise);
+    testMocks.listProjects.mockResolvedValue(Array.from({ length: 21 }, (_, index) => {
+      const number = String(index + 1).padStart(2, '0');
+      return { ...createProject({ name: `Project ${number}` }), id: `project-${number}` };
+    }));
+    const wrapper = mountProjectsView(undefined, { mobile, realProjectEditor: true });
+
+    try {
+      await flushPromises();
+      const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
+      await search.setValue('Project');
+      await wrapper.get('button[aria-label="Next page"]').trigger('click');
+      await wrapper.get('button[aria-label="Edit project Project 21"]').trigger('click');
+      const getForm = () => wrapper.get('form:has([data-testid="project-edit-form-layout"])');
+      const form = getForm();
+      const draft = () => getForm().get<HTMLInputElement>('[data-testid="edit-project-name"]');
+      const reset = () => wrapper.getComponent({ name: 'ClearFiltersButton' }).get<HTMLButtonElement>('button');
+      const table = wrapper.getComponent({ name: 'ProjectsTable' });
+      const reads = testMocks.listProjects.mock.calls.length;
+
+      await draft().setValue('Unsaved project name');
+      await form.trigger('submit');
+      await flushPromises();
+      expect(testMocks.updateProject).toHaveBeenCalledWith('project-21', expect.objectContaining({
+        name: 'Unsaved project name',
+      }));
+
+      const resetWasDisabled = reset().element.disabled;
+      await reset().trigger('click');
+      table.vm.$emit('clear-filters');
+      await wrapper.vm.$nextTick();
+      saveRequest.reject(new Error('Project save failed'));
+      await flushPromises();
+      expect(testMocks.errorToast).toHaveBeenCalledWith('Project save failed', expect.anything());
+      expect(table.props('page')).toBe(2);
+      expect(resetWasDisabled).toBe(true);
+      expect(search.element.value).toBe('Project');
+      expect(getForm().element).toBe(form.element);
+      expect(draft().element.value).toBe('Unsaved project name');
+      expect(draft().element.disabled).toBe(false);
+      expect(reset().element.disabled).toBe(false);
+
+      await reset().trigger('click');
+      expect(table.props('page')).toBe(1);
+      expect(search.element.value).toBe('');
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it('keeps project rows loaded when unarchive fails', async () => {

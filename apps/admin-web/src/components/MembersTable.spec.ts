@@ -184,6 +184,41 @@ describe('MembersTable', () => {
     expect(wrapper.emitted('clear-filters')).toEqual([[]]);
   });
 
+  it.each([false, true])('discards pending member suggestions on clear (mobile %s)', async (isMobileViewport) => {
+    vi.useFakeTimers();
+    const wrapper = mountMembersTable({ isMobileViewport });
+    const query = () => wrapper.get<HTMLInputElement>(isMobileViewport
+      ? '#mobile-member-name-filter'
+      : 'input[aria-label="Filter members by name or email"]');
+    const initialInput = query().element;
+
+    try {
+      await query().setValue('Pat');
+      expect(wrapper.emitted('update:filters')).toEqual([[{ memberQuery: 'Pat' }]]);
+      await wrapper.setProps({
+        filters: { ...defaultFilters, memberQuery: 'Pat' },
+        hasActiveFilters: true,
+      });
+      await wrapper.getComponent({ name: 'ClearFiltersButton' }).get('button').trigger('click');
+      expect(wrapper.emitted('clear-filters')).toEqual([[]]);
+      await wrapper.setProps({ filters: defaultFilters, hasActiveFilters: false });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(query().element.value).toBe('');
+      expect(query().attributes('aria-expanded')).toBe('false');
+      expect(wrapper.getComponent(AutoComplete).props('suggestions')).toEqual([]);
+      expect(query().element).not.toBe(initialInput);
+
+      await query().setValue('Alex');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(query().attributes('aria-expanded')).toBe('true');
+      expect(wrapper.getComponent(AutoComplete).props('suggestions')).toEqual(['Alex Admin', 'alex@example.com']);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('uses member name as the edit entry point without an actions column', async () => {
     const row = createRows()[0]!;
     const wrapper = mountMembersTable({ rows: createRows() });

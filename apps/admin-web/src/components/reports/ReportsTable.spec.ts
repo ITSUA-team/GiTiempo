@@ -23,6 +23,7 @@ import {
   type ReportTableRow,
 } from '@/lib/report-view-model';
 import ReportsTable from './ReportsTable.vue';
+import { SelectStub } from './ReportsTable.test-fixtures';
 
 const toastMocks = vi.hoisted(() => ({ infoToast: vi.fn() }));
 
@@ -36,45 +37,6 @@ type AutoCompletePt = {
     style?: unknown;
   };
 };
-
-const SelectStub = defineComponent({
-  props: {
-    modelValue: {
-      default: undefined,
-      type: [String, Number, Boolean, null],
-    },
-    optionLabel: {
-      default: 'label',
-      type: String,
-    },
-    optionValue: {
-      default: 'value',
-      type: String,
-    },
-    options: {
-      default: () => [],
-      type: Array,
-    },
-    placeholder: {
-      default: undefined,
-      type: String,
-    },
-  },
-  emits: ['update:modelValue'],
-  computed: {
-    resolvedLabel(): string | undefined {
-      const options = this.options as Record<string, unknown>[];
-      const match = options.find(
-        (option) => option?.[this.optionValue] === this.modelValue,
-      );
-
-      return (
-        (match?.[this.optionLabel] as string | undefined) ?? this.placeholder
-      );
-    },
-  },
-  template: '<div data-testid="select-stub">{{ resolvedLabel }}</div>',
-});
 
 function findFilterMultiSelect(
   wrapper: ReturnType<typeof mount>,

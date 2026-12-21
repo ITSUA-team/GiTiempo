@@ -40,3 +40,21 @@
 - [x] 6.3 Check Dashboard preview and sort, Members editing locks, Projects scope, and Time Entries and Invoices pagination, pending dates, slow responses, refresh, errors, Retry and navigation retention. Inspect requests and reload to check for unintended URL or persistence changes.
 - [x] 6.4 Open a Reports preset, filter, collapse, reset and reopen it. Compare header alignment, summary cards, totals and downloaded CSV/PDF data before and after reset. Verify the saved configuration remains intact.
 - [x] 6.5 Run focused tests first, then pnpm typecheck, pnpm lint and pnpm test. Run pnpm test:e2e for the saved-report integration regression. Record outcomes, run git diff --check and openspec validate unify-admin-clear-filters --strict, and confirm the diff excludes unrelated changes.
+
+## 7. PR #675 review follow-up
+
+- [x] 7.1 Verify the reset guard preserves the page-two Projects draft during a save and after a rejection in both layouts. Verify idle reset returns to page one without a read. Follow-up to 4.3.
+- [x] 7.2 Verify delayed Members and Projects autocomplete cannot reopen after reset on desktop or mobile. Keep member edit guards in place. Follow-up to 4.2 and 4.3.
+- [x] 7.3 Verify Reports distinguishes unavailable results from a successful empty response in both table layouts. Exercise the real report query for a scope reset, a local reset, cache reuse and a late response. Follow-up to 5.1 and 5.2.
+- [x] 7.4 Verify selection and move state reset on the actual second page of a 21-invoice Ungrouped result. Follow-up to 3.4.
+- [x] 7.5 Verify pointer and touch Retry with the Reports error toast present. Repeat the reviewed Reports, Projects, Members and Invoices scenarios at desktop and mobile sizes and record results, including any interaction limitations. Follow-up to 6.1–6.4.
+- [x] 7.6 Record focused tests, the full admin suite, admin typecheck and lint, strict validation, and the whitespace check for the follow-up. Follow-up to 6.5.
+- [x] 7.7 Review the approved desktop and mobile frames in native Pencil against the reset surfaces and record visual differences in verification.md. Follow-up to 1.3, 1.4 and 6.2.
+
+## 8. Independent review follow-up
+
+- [x] 8.1 Distinguish failed refreshes with retained empty or populated results and verify populated cache restoration with the real Reports view and data composable.
+- [x] 8.2 Guard Retry dependency reconciliation against a newer date or scope and verify both races using deferred reads.
+- [x] 8.3 Verify Reports toast hit targets, recovery, saved-report controls and mobile navigation at 375px and 1440px. Compare the desktop date field with the reset visible and hidden.
+- [x] 8.4 Verify invoice reset with a fixture that applies grouping, filters and pagination before returning results.
+- [x] 8.5 Record focused checks, full admin verification and latest acceptance separately from historical results.

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { WorkspaceRoles } from "@gitiempo/shared";
+import { useIsMobileViewport } from "@gitiempo/web-shared";
 import { hasAllowedRole } from "@gitiempo/web-shared/router";
 import ConfirmDialog from "primevue/confirmdialog";
 import Toast from "primevue/toast";
-import { onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { routeNames } from "@/constants/routes";
@@ -14,6 +15,14 @@ const authStore = useAuthStore();
 const route = useRoute();
 const router = useRouter();
 const { errorToast } = useToasts();
+const isMobileViewport = useIsMobileViewport();
+const isReports = computed(() => route.name === routeNames.reports);
+const isMobileReports = computed(
+  () => isReports.value && isMobileViewport.value,
+);
+const toastPosition = computed(() =>
+  isReports.value ? (isMobileReports.value ? "bottom-center" : "bottom-right") : "top-right",
+);
 
 async function refreshAuthorizationOnFocus(): Promise<void> {
   const authorizationChanged = await authStore.refreshAuthorizationContext();
@@ -60,10 +69,15 @@ onBeforeUnmount(() => {
 
 <template>
   <Toast
-    position="top-right"
-    :pt="{
-      root: 'w-80',
-    }"
+    :position="toastPosition"
+    :pt="isReports
+      ? {
+        root: {
+          class: 'reports-toast w-80 max-w-[calc(100%-2rem)] max-h-48 overflow-y-auto',
+          style: isMobileReports ? { bottom: '5rem' } : undefined,
+        },
+      }
+      : { root: 'w-80' }"
   />
   <ConfirmDialog
     :pt="{

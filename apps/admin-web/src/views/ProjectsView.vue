@@ -484,6 +484,10 @@ const { handleProjectEditSubmitted, savingProjectEditId } =
     refreshProjects,
   });
 
+function handleClearFilters(): void {
+  if (savingProjectEditId.value === null) clearFilters();
+}
+
 // A save in flight must not lose its open form: expansion updates that
 // would drop the saving row are ignored until the mutation settles.
 function setProjectTableExpandedRowsGuarded(
@@ -869,7 +873,7 @@ onScopeDispose(() => {
             :title="selectedPanelTitle"
             :visibility-filter-options="visibilityFilterOptions"
             @archive-project="handleArchive"
-            @clear-filters="clearFilters"
+            @clear-filters="handleClearFilters"
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
             @unarchive-project="handleUnarchive"

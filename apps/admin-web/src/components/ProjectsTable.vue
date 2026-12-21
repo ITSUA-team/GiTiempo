@@ -97,6 +97,8 @@ const projectQuerySuggestions = ref<string[]>([]);
 const projectQueryReset = ref(0);
 
 function clearFilters(): void {
+  if (props.busyProjectId !== null) return;
+
   projectQueryReset.value++;
   projectQuerySuggestions.value = [];
   emit('clear-filters');
@@ -210,6 +212,7 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
           </IconField>
           <ClearFiltersButton
             v-if="hasActiveFilters && !isMobileViewport"
+            :disabled="busyProjectId !== null"
             @clear="clearFilters"
           />
           <EntryActionButton
@@ -324,6 +327,7 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
     <ClearFiltersButton
       v-if="hasActiveFilters"
       class="justify-self-end"
+      :disabled="busyProjectId !== null"
       @clear="clearFilters"
     />
   </div>
