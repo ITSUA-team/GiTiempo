@@ -473,7 +473,9 @@ describe('Invite negative paths (e2e)', () => {
           .set('Authorization', bearer(resendApp.adminToken));
 
         expect(res.status).toBe(503);
-        expect(res.body.message).toBe('SMTP failed');
+        // The raw SMTP error text stays in the server-side log payload; the
+        // client only ever sees the fixed delivery-failure message.
+        expect(res.body.message).toBe('Invite delivery failed');
 
         const [persistedInvite] = await resendApp.db
           .select()

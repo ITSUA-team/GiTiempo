@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq, inArray, or, sql } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { eq, inArray, or } from 'drizzle-orm';
+import { Pool, type PoolClient } from 'pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DRIZZLE } from '../src/db/db.constants';
@@ -17,187 +20,330 @@ import {
 } from '../src/db/schema';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
 import { sha256Hex } from './helpers/invite-token';
+import { SHA256_HEX_DIGEST_PATTERN } from '../src/invites/services/invite-token-format';
+import { readInviteTokenHashMigrationStatements } from '../src/invites/scripts/backfill-invite-token-hashes';
 
 /**
- * Upgrade test for 0039: plaintext tokens must be rewritable in place as
- * sha-256 hex digests while the raw tokens stay resolvable through the digest
- * lookup, so links distributed before the migration keep working. The digest
- * transform is applied only to the rows this suite seeds so the shared E2E
- * database is not re-hashed behind other suites.
+ * E2E coverage for the invite token hashing rollout (0039 + dual reader):
+ *
+ * 1. A schema sandbox runs the ACTUAL 0039 SQL file end to end, proving its
+ *    predicate: only legacy plaintext rows convert, digest-shaped rows are
+ *    untouched, and repeating the statements cannot double-hash. The sandbox
+ *    keeps unrelated fixtures in the shared E2E database out of reach.
+ * 2. The running API is exercised against rows in both shapes: an original
+ *    link still resolves after conversion, a converted row is never matched
+ *    as plaintext via its stored digest, and an unconverted legacy row keeps
+ *    resolving until the post-deploy backfill converts it.
  */
+
+const MIGRATION_0039 = readFileSync(
+  resolve(process.cwd(), 'drizzle/0039_hash_invite_tokens.sql'),
+  'utf8',
+);
 
 const SHA256_HEX_DIGEST = /^[0-9a-f]{64}$/;
 
-describe('Invite token hashing migration 0039 (e2e)', () => {
-  let app: INestApplication;
-  let db: DrizzleDB;
-  let workspaceId: string;
-  let adminUserId: string;
+describe('Invite token hashing rollout 0039 (e2e)', () => {
+  describe('0039 SQL file against a schema sandbox', () => {
+    let pool: Pool;
+    let client: PoolClient;
+    let schema: string;
 
-  let pendingInviteId: string;
-  let pendingRawToken: string;
-  let pendingEmail: string;
-  const inviteIds: string[] = [];
-  let acceptedUserId: string | null = null;
-  let acceptedUserFirebaseUid: string | null = null;
+    interface SandboxRow {
+      id: string;
+      kind: 'legacy-pending' | 'legacy-accepted' | 'already-digest';
+      rawToken: string;
+    }
 
-  function seedInvite(input: {
-    status: 'pending' | 'accepted';
-  }): Promise<{ inviteId: string; rawToken: string; email: string }> {
-    const email = `migration-${input.status}-${randomUUID()}@example.com`;
-    const rawToken = `plaintext-${randomUUID()}`;
-    return db
-      .insert(invites)
-      .values({
-        workspaceId,
-        email,
-        token: rawToken,
-        invitedBy: adminUserId,
-        role: 'member',
-        status: input.status,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      })
-      .returning({ id: invites.id })
-      .then((rows) => {
-        const row = rows[0];
-        if (!row) throw new Error('Expected seeded invite');
-        inviteIds.push(row.id);
-        return { inviteId: row.id, rawToken, email };
-      });
-  }
+    const rows: SandboxRow[] = [
+      {
+        id: randomUUID(),
+        kind: 'legacy-pending',
+        rawToken: `plaintext-${randomUUID()}`,
+      },
+      {
+        id: randomUUID(),
+        kind: 'legacy-accepted',
+        rawToken: `plaintext-${randomUUID()}`,
+      },
+      {
+        id: randomUUID(),
+        kind: 'already-digest',
+        rawToken: `token-${randomUUID()}`,
+      },
+    ];
 
-  beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-    app = moduleFixture.createNestApplication();
-    await app.init();
-    db = app.get<DrizzleDB>(DRIZZLE);
-
-    const { admin, workspace } = await getSeededAdminWorkspace(db);
-    workspaceId = workspace.id;
-    adminUserId = admin.id;
-
-    // The running service stores digests, so the pre-0039 plaintext shape can
-    // only exist through direct seeding: one pending invite whose raw link is
-    // later accepted, and one non-pending row to prove the statement is
-    // status-agnostic.
-    const pending = await seedInvite({ status: 'pending' });
-    pendingInviteId = pending.inviteId;
-    pendingRawToken = pending.rawToken;
-    pendingEmail = pending.email;
-    await seedInvite({ status: 'accepted' });
-
-    // Replay the idempotent extension setup as the migrator would, but apply
-    // the migration's digest transform only to the rows seeded by this suite:
-    // running the raw UPDATE would re-hash every invite in the shared E2E
-    // database, including fixtures owned by other suites.
-    await db.execute(sql.raw('CREATE EXTENSION IF NOT EXISTS pgcrypto'));
-    await db
-      .update(invites)
-      .set({ token: sql`encode(digest(${invites.token}, 'sha256'), 'hex')` })
-      .where(inArray(invites.id, inviteIds));
-  }, 60_000);
-
-  afterAll(async () => {
-    if (db) {
-      if (acceptedUserId) {
-        await db
-          .delete(workspaceMembers)
-          .where(eq(workspaceMembers.userId, acceptedUserId));
-        await db
-          .delete(refreshTokens)
-          .where(eq(refreshTokens.userId, acceptedUserId));
-        await db
-          .delete(firebaseSubjectBindings)
-          .where(eq(firebaseSubjectBindings.userId, acceptedUserId));
-        await db
-          .delete(firebaseIdentityReservations)
-          .where(
-            or(
-              eq(
-                firebaseIdentityReservations.firebaseUid,
-                acceptedUserFirebaseUid ?? '',
-              ),
-              eq(firebaseIdentityReservations.normalizedEmail, pendingEmail),
-            ),
-          );
-        await db.delete(users).where(eq(users.id, acceptedUserId));
+    async function run0039Statements(): Promise<void> {
+      // The sandbox executes exactly what the production backfill executes:
+      // the runner's own splitter (comment stripping included), not a local
+      // re-implementation that can drift from it.
+      const statements = readInviteTokenHashMigrationStatements();
+      await client.query('BEGIN');
+      try {
+        for (const statement of statements) {
+          await client.query(statement);
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
       }
-      if (inviteIds.length) {
+    }
+
+    async function sandboxTokens(): Promise<Map<string, string>> {
+      const result = await client.query<{ id: string; token: string }>(
+        'SELECT id::text AS id, token FROM "invites" WHERE id = ANY($1::uuid[])',
+        [rows.map((row) => row.id)],
+      );
+      const tokens = new Map<string, string>();
+      for (const row of result.rows) tokens.set(row.id, row.token);
+      return tokens;
+    }
+
+    beforeAll(async () => {
+      pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      client = await pool.connect();
+      schema = `invite_token_hash_migration_${randomUUID().replaceAll('-', '')}`;
+      await client.query(`CREATE SCHEMA "${schema}"`);
+      await client.query(`SET search_path TO "${schema}", public`);
+      await client.query(`
+        CREATE TABLE "invites" (
+          "id" uuid PRIMARY KEY,
+          "token" varchar(255) NOT NULL,
+          CONSTRAINT "invites_token_unique" UNIQUE ("token")
+        )
+      `);
+      for (const row of rows) {
+        const token =
+          row.kind === 'already-digest'
+            ? sha256Hex(row.rawToken)
+            : row.rawToken;
+        await client.query(
+          'INSERT INTO "invites" ("id", "token") VALUES ($1, $2)',
+          [row.id, token],
+        );
+      }
+    }, 30_000);
+
+    afterAll(async () => {
+      if (client) {
+        await client.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+        client.release();
+      }
+      await pool?.end();
+    });
+
+    it('binds the migration predicate to the reader legacy pattern', () => {
+      const match = MIGRATION_0039.match(/"token"\s*!~\s*'([^']+)'/);
+      expect(match).toBeTruthy();
+      expect(match![1]).toBe(SHA256_HEX_DIGEST_PATTERN);
+    });
+
+    it('converts only legacy rows and leaves digest-shaped rows untouched', async () => {
+      await run0039Statements();
+
+      const tokens = await sandboxTokens();
+      expect(tokens.size).toBe(rows.length);
+      for (const row of rows) {
+        const token = tokens.get(row.id);
+        expect(token).toBe(sha256Hex(row.rawToken));
+        if (row.kind !== 'already-digest') {
+          // The legacy plaintext token was replaced by its digest.
+          expect(token).not.toBe(row.rawToken);
+        }
+      }
+      expect(new Set(tokens.values()).size).toBe(rows.length);
+    });
+
+    it('cannot double-hash on a second pass so replayed backfills stay idempotent', async () => {
+      await run0039Statements();
+      const afterFirstPass = await sandboxTokens();
+
+      await run0039Statements();
+      const afterSecondPass = await sandboxTokens();
+
+      expect([...afterSecondPass.entries()]).toEqual([
+        ...afterFirstPass.entries(),
+      ]);
+      for (const row of rows) {
+        expect(afterSecondPass.get(row.id)).toBe(sha256Hex(row.rawToken));
+      }
+    });
+  });
+
+  describe('dual reader against the running API', () => {
+    let app: INestApplication;
+    let db: DrizzleDB;
+    let workspaceId: string;
+    let adminUserId: string;
+
+    let convertedInviteId: string;
+    let convertedRawToken: string;
+    let convertedEmail: string;
+    let legacyRawToken: string;
+    let legacyEmail: string;
+    let digestOnlyInviteId: string;
+    let digestOnlyStoredDigest: string;
+    const inviteIds: string[] = [];
+    const acceptedUsers: Array<{ id: string; firebaseUid: string }> = [];
+
+    async function seedInvite(
+      storedToken: string,
+      email: string,
+    ): Promise<string> {
+      const [row] = await db
+        .insert(invites)
+        .values({
+          workspaceId,
+          email,
+          token: storedToken,
+          invitedBy: adminUserId,
+          role: 'member',
+          status: 'pending',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        })
+        .returning();
+      const inviteId = row!.id;
+      inviteIds.push(inviteId);
+      return inviteId;
+    }
+
+    async function acceptInvite(
+      rawToken: string,
+      email: string,
+    ): Promise<string> {
+      const inviteeUid = `invitee-${randomUUID()}`;
+      const accept = await request(app.getHttpServer())
+        .post('/invites/accept')
+        .send({
+          token: rawToken,
+          firebaseIdToken: `test:${inviteeUid}:${email}:Invitee`,
+        });
+      expect(accept.status).toBe(204);
+
+      const [user] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+      expect(user).toBeDefined();
+      acceptedUsers.push({ id: user!.id, firebaseUid: inviteeUid });
+
+      const membership = await db
+        .select({ workspaceId: workspaceMembers.workspaceId })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, user!.id));
+      expect(membership).toEqual([{ workspaceId }]);
+
+      return user!.id;
+    }
+
+    beforeAll(async () => {
+      const moduleFixture: TestingModule = await Test.createTestingModule({
+        imports: [AppModule],
+      }).compile();
+      app = moduleFixture.createNestApplication();
+      await app.init();
+      db = app.get<DrizzleDB>(DRIZZLE);
+
+      const { admin, workspace } = await getSeededAdminWorkspace(db);
+      workspaceId = workspace.id;
+      adminUserId = admin.id;
+
+      // A converted row is what the post-deploy backfill leaves behind: the
+      // digest is stored and only the raw token was ever delivered. A legacy
+      // row is what the replaced image could still write during the rollout
+      // overlap window.
+      convertedRawToken = `plaintext-${randomUUID()}`;
+      convertedEmail = `migration-converted-${randomUUID()}@example.com`;
+      convertedInviteId = await seedInvite(
+        sha256Hex(convertedRawToken),
+        convertedEmail,
+      );
+
+      legacyRawToken = `plaintext-${randomUUID()}`;
+      legacyEmail = `migration-legacy-${randomUUID()}@example.com`;
+      await seedInvite(legacyRawToken, legacyEmail);
+
+      digestOnlyStoredDigest = sha256Hex(`plaintext-${randomUUID()}`);
+      digestOnlyInviteId = await seedInvite(
+        digestOnlyStoredDigest,
+        `migration-digest-only-${randomUUID()}@example.com`,
+      );
+    }, 60_000);
+
+    afterEach(async () => {
+      if (!db || acceptedUsers.length === 0) return;
+      const userIds = acceptedUsers.map((user) => user.id);
+      const firebaseUids = acceptedUsers.map((user) => user.firebaseUid);
+      await db
+        .delete(workspaceMembers)
+        .where(inArray(workspaceMembers.userId, userIds));
+      await db
+        .delete(refreshTokens)
+        .where(inArray(refreshTokens.userId, userIds));
+      await db
+        .delete(firebaseSubjectBindings)
+        .where(inArray(firebaseSubjectBindings.userId, userIds));
+      await db
+        .delete(firebaseIdentityReservations)
+        .where(
+          or(
+            inArray(firebaseIdentityReservations.firebaseUid, firebaseUids),
+            inArray(firebaseIdentityReservations.normalizedEmail, [
+              convertedEmail,
+              legacyEmail,
+            ]),
+          ),
+        );
+      await db.delete(users).where(inArray(users.id, userIds));
+      acceptedUsers.length = 0;
+      await db
+        .update(invites)
+        .set({ status: 'pending' })
+        .where(inArray(invites.id, inviteIds));
+    });
+
+    afterAll(async () => {
+      if (db) {
         await db.delete(invites).where(inArray(invites.id, inviteIds));
       }
-    }
-    await app?.close();
-  });
+      await app?.close();
+    });
 
-  it('re-hashes every seeded plaintext token in place as a sha-256 hex digest', async () => {
-    const rows = await db
-      .select({ id: invites.id, token: invites.token, status: invites.status })
-      .from(invites)
-      .where(inArray(invites.id, inviteIds));
+    it('resolves the original raw link of a converted row through the digest reader', async () => {
+      await acceptInvite(convertedRawToken, convertedEmail);
 
-    expect(rows).toHaveLength(inviteIds.length);
-    for (const row of rows) {
-      expect(row.token).toMatch(SHA256_HEX_DIGEST);
-      expect(row.token).not.toMatch(/^plaintext-/);
-    }
-    expect(new Set(rows.map((row) => row.token)).size).toBe(inviteIds.length);
-  });
+      const [row] = await db
+        .select({ status: invites.status })
+        .from(invites)
+        .where(eq(invites.id, convertedInviteId));
+      expect(row?.status).toBe('accepted');
+    });
 
-  it('keeps the migrated digest deterministic so the raw token resolves through the digest lookup', async () => {
-    const [row] = await db
-      .select({ token: invites.token })
-      .from(invites)
-      .where(eq(invites.id, pendingInviteId));
-    expect(row?.token).toBe(sha256Hex(pendingRawToken));
+    it('never resolves a converted row when its stored digest is presented as the token', async () => {
+      const acceptWithDigest = await request(app.getHttpServer())
+        .post('/invites/accept')
+        .send({
+          // The stored digest itself must not act as a credential: the legacy
+          // fallback is bound to 0039's predicate and cannot match a row that
+          // already holds a sha-256 digest.
+          token: digestOnlyStoredDigest,
+          firebaseIdToken: 'test:x:ignored@example.com',
+        });
+      expect(acceptWithDigest.status).toBe(404);
 
-    const lookup = await db
-      .select({ id: invites.id })
-      .from(invites)
-      .where(eq(invites.token, sha256Hex(pendingRawToken)));
-    expect(lookup.map((candidate) => candidate.id)).toContain(pendingInviteId);
-  });
+      const [row] = await db
+        .select({ token: invites.token, status: invites.status })
+        .from(invites)
+        .where(eq(invites.id, digestOnlyInviteId));
+      expect(row?.token).toBe(digestOnlyStoredDigest);
+      expect(row?.token).toMatch(SHA256_HEX_DIGEST);
+      expect(row?.status).toBe('pending');
+    });
 
-  it('accepts the invitation with its original raw token after the migration', async () => {
-    const inviteeUid = `invitee-${randomUUID()}`;
-    const accept = await request(app.getHttpServer())
-      .post('/invites/accept')
-      .send({
-        token: pendingRawToken,
-        firebaseIdToken: `test:${inviteeUid}:${pendingEmail}:Invitee`,
-      });
-    expect(accept.status).toBe(204);
-
-    const [user] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.email, pendingEmail))
-      .limit(1);
-    if (!user) throw new Error('Expected accepted invitee user');
-    acceptedUserId = user.id;
-    acceptedUserFirebaseUid = inviteeUid;
-
-    const membership = await db
-      .select({ workspaceId: workspaceMembers.workspaceId })
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.userId, user.id));
-    expect(membership).toEqual([{ workspaceId }]);
-
-    const acceptedInvite = await db
-      .select({ status: invites.status })
-      .from(invites)
-      .where(eq(invites.id, pendingInviteId));
-    expect(acceptedInvite).toEqual([{ status: 'accepted' }]);
-  });
-
-  it('rejects a stale raw token that never existed', async () => {
-    const accept = await request(app.getHttpServer())
-      .post('/invites/accept')
-      .send({
-        token: 'plaintext-stale',
-        firebaseIdToken: 'test:x:x@example.com',
-      });
-    expect(accept.status).toBe(404);
+    it('resolves an unconverted legacy row through the legacy plaintext fallback', async () => {
+      await acceptInvite(legacyRawToken, legacyEmail);
+    });
   });
 });

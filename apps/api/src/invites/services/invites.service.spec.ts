@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import {
   ForbiddenException,
   GoneException,
@@ -6,9 +7,43 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { describe, expect, it, vi } from 'vitest';
+import { Pool } from 'pg';
+import * as dbSchema from '../../db/schema';
+import type { DrizzleDB } from '../../db/db.types';
 import { workspaceMembers } from '../../members/schemas/workspace-members.schema';
+import { users } from '../../users/schemas/users.schema';
+import { workspaces } from '../../workspaces/schemas/workspaces.schema';
+import { invites as invitesTable } from '../schemas/invites.schema';
+import { SHA256_HEX_DIGEST_PATTERN } from './invite-token-format';
 import { InvitesService } from './invites.service';
+
+// Test scripts run with cwd apps/api, where drizzle-kit keeps the SQL
+// migrations that seed the throwaway test database.
+const DRIZZLE_MIGRATIONS_FOLDER = resolve(process.cwd(), 'drizzle');
+
+/**
+ * Only isolated gitiempo_e2e* databases (the same allowlist as the e2e
+ * suite's database guard) may host the real-database resend-serialization
+ * test.
+ */
+const RESEND_RACE_DATABASE_NAME_PATTERN = /^gitiempo_e2e(?:_[a-z0-9]+)*$/;
+
+function resendRaceDatabaseUrl(): string | undefined {
+  const url = process.env.DATABASE_URL;
+  if (!url) return undefined;
+  try {
+    const databaseName = decodeURIComponent(new URL(url).pathname.slice(1));
+    return RESEND_RACE_DATABASE_NAME_PATTERN.test(databaseName)
+      ? url
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -32,6 +67,9 @@ function collectSqlText(node: unknown): string {
     typeof candidates.value === 'boolean'
   ) {
     return String(candidates.value);
+  }
+  if (Array.isArray(candidates.value)) {
+    return candidates.value.map(collectSqlText).join('');
   }
   if (typeof (node as { name?: unknown }).name === 'string') {
     return (node as { name: string }).name;
@@ -179,6 +217,15 @@ function deliveredRawToken(delivery: { deliver: ReturnType<typeof vi.fn> }) {
   return token;
 }
 
+function deliveredRawTokens(delivery: { deliver: ReturnType<typeof vi.fn> }) {
+  return delivery.deliver.mock.calls.map((call) => {
+    const { inviteUrl } = call[0] as { inviteUrl: string };
+    const token = new URL(inviteUrl).searchParams.get('token');
+    if (!token) throw new Error('Expected raw token in delivered invite URL');
+    return token;
+  });
+}
+
 describe('InvitesService', () => {
   it('rejects invite acceptance when Firebase email does not match', async () => {
     const { service, db } = makeService({
@@ -295,7 +342,7 @@ describe('InvitesService', () => {
     expect(lookupSql).not.toContain('invite-token');
   });
 
-  it('resolves a plaintext token through the legacy fallback when the digest lookup misses', async () => {
+  it('resolves a plaintext token through the legacy fallback bound to the 0039 legacy predicate', async () => {
     const { service, dbSelectWhereArgs, fallbackWhereArgs } = makeService({
       identityEmail: 'new.user@example.com',
       digestLookupMisses: true,
@@ -315,6 +362,11 @@ describe('InvitesService', () => {
       .map((arg) => collectSqlText(arg))
       .join('');
     expect(fallbackSql).toContain('invite-token');
+    // 0039's conversion predicate restricts the legacy read: a row already
+    // holding a sha-256 digest is excluded, so presenting a converted row's
+    // stored digest can never resolve through the fallback.
+    expect(fallbackSql).toContain('!~');
+    expect(fallbackSql).toContain(SHA256_HEX_DIGEST_PATTERN);
   });
 });
 
@@ -540,17 +592,24 @@ describe('InvitesService createInvite', () => {
 });
 
 describe('InvitesService resendInvite', () => {
-  // The resend flow locks the invite row in a transaction before delivery:
+  // The resend flow runs one transaction per attempt that holds the row lock
+  // through delivery:
   // 1. db.select -> workspace lookup
-  // 2. db.transaction -> tx select (FOR UPDATE) + tx update (digest rotation)
-  // 3. delivery; on failure a top-level db.update restores the old digest
+  // 2. db.transaction -> tx select (FOR UPDATE) + tx rotate + delivery
+  // 3. commit on success, rollback on any failure; there is no separate
+  //    restore write, the rollback is the recovery.
+  // The mock replays real commit semantics: a rotation lands in the stored
+  // digest only when its transaction succeeds.
   function makeResendEnv(options?: {
+    commitError?: Error;
     deliveryError?: boolean;
     inviteOverrides?: Partial<typeof pendingInvite>;
-    linkError?: boolean;
-    provisioningError?: boolean;
     reuseExistingUser?: boolean;
   }) {
+    const storedDigest = { value: pendingInvite.token };
+    const pendingDigest = { token: null as string | null };
+    const cycle: string[] = [];
+
     const lockedInviteRow = {
       ...pendingInvite,
       ...options?.inviteOverrides,
@@ -568,16 +627,40 @@ describe('InvitesService resendInvite', () => {
     const txUpdateWhere = vi
       .fn()
       .mockReturnValue({ returning: txUpdateReturning });
-    const txUpdateSet = vi.fn().mockReturnValue({ where: txUpdateWhere });
+    const txUpdateSet = vi.fn((values: { token: string }) => {
+      pendingDigest.token = values.token;
+      cycle.push(`rotate:${values.token}`);
+      return { where: txUpdateWhere };
+    });
     const txUpdate = vi.fn().mockReturnValue({ set: txUpdateSet });
     const tx = {
       select: lockedSelect,
       update: txUpdate,
     };
 
-    const transaction = vi.fn((callback: (tx: unknown) => Promise<unknown>) =>
-      callback(tx),
-    );
+    const transaction = vi.fn((callback: (tx: unknown) => Promise<unknown>) => {
+      cycle.push('begin');
+      return callback(tx).then(
+        (result) => {
+          if (options?.commitError) {
+            pendingDigest.token = null;
+            cycle.push('rollback');
+            throw options.commitError;
+          }
+          if (pendingDigest.token) {
+            storedDigest.value = pendingDigest.token;
+            pendingDigest.token = null;
+          }
+          cycle.push('commit');
+          return result;
+        },
+        (error) => {
+          pendingDigest.token = null;
+          cycle.push('rollback');
+          throw error;
+        },
+      );
+    });
 
     const workspaceLimit = vi
       .fn()
@@ -585,9 +668,12 @@ describe('InvitesService resendInvite', () => {
     const workspaceWhere = vi.fn().mockReturnValue({ limit: workspaceLimit });
     const workspaceFrom = vi.fn().mockReturnValue({ where: workspaceWhere });
 
-    const restoreWhere = vi.fn().mockResolvedValue(undefined);
-    const restoreSet = vi.fn().mockReturnValue({ where: restoreWhere });
-    const restoreUpdate = vi.fn().mockReturnValue({ set: restoreSet });
+    // The recovery path is the transaction rollback itself; a restore UPDATE
+    // outside the transaction would defeat the invariant, so the mock fails
+    // loudly if one is ever attempted.
+    const restoreUpdate = vi.fn(() => {
+      throw new Error('Resend recovery must not write outside the transaction');
+    });
 
     const db = {
       select: vi.fn().mockReturnValue({ from: workspaceFrom }),
@@ -596,29 +682,33 @@ describe('InvitesService resendInvite', () => {
     };
 
     const delivery = {
-      deliver: options?.deliveryError
-        ? vi.fn().mockRejectedValue(new Error('SMTP failed'))
-        : vi.fn().mockResolvedValue(undefined),
+      deliver: vi.fn(() => {
+        const attempt = options?.deliveryError
+          ? Promise.reject(new Error('SMTP failed'))
+          : Promise.resolve(undefined);
+        return attempt.then(
+          () => {
+            cycle.push('deliver-ok');
+            return undefined;
+          },
+          (error) => {
+            cycle.push('deliver-fail');
+            throw error;
+          },
+        );
+      }),
     };
     const firebase = {
-      generatePasswordSetupLink: options?.linkError
-        ? vi
-            .fn()
-            .mockRejectedValue(
-              new Error('Failed to generate Firebase password setup link'),
-            )
-        : vi.fn().mockResolvedValue('https://firebase.test/reset'),
-      getOrCreateInvitedUserByEmail: options?.provisioningError
-        ? vi
-            .fn()
-            .mockRejectedValue(
-              new Error('Failed to provision invited Firebase user'),
-            )
-        : vi.fn().mockResolvedValue({
-            uid: 'firebase-invitee',
-            email: lockedInviteRow.email,
-            isExistingUser: options?.reuseExistingUser ?? false,
-          }),
+      generatePasswordSetupLink: vi
+        .fn()
+        .mockResolvedValue('https://firebase.test/reset'),
+      getOrCreateInvitedUserByEmail: vi
+        .fn()
+        .mockImplementation(async (email: string) => ({
+          uid: 'firebase-invitee',
+          email,
+          isExistingUser: options?.reuseExistingUser ?? false,
+        })),
       verifyIdToken: vi.fn(),
     };
     const config = makeConfig();
@@ -639,25 +729,32 @@ describe('InvitesService resendInvite', () => {
         delivery as never,
         auth as never,
       ),
-      auth,
       lockedFor,
       transaction,
       txUpdateSet,
-      restoreSet,
-      restoreWhere,
+      storedDigest,
+      cycle,
+      restoreUpdate,
     };
   }
 
-  // Unlike makeResendEnv, each resend call gets its own locked transaction,
-  // and every rotation reads/writes one shared digest holder so the FOR
-  // UPDATE serialization is observable: a rotation always applies on top of
-  // the previous writer's digest, never on the original one.
-  function makeConcurrentResendEnv(options?: { firstDeliveryFails?: boolean }) {
+  // Unlike makeResendEnv, each resend call gets its own locked transaction.
+  // The transactions are chained FIFO exactly like the row lock serializes
+  // them across API instances: a resend's locked read only starts once the
+  // previous cycle committed or rolled back, so it never observes another
+  // attempt's in-flight rotation.
+  function makeSerializedResendEnv(options?: {
+    commitError?: Error;
+    deliveryOutcomes?: Array<'ok' | 'fail'>;
+  }) {
     const storedDigest = { value: pendingInvite.token };
-    const appliedDigests: string[] = [];
-    const previousDigests: string[] = [];
+    const cycle: string[] = [];
+    const lockedTokens: string[] = [];
+    const pendingTokens: (string | null)[] = [];
+    let deliveryCallCount = 0;
+    let lastCycle: Promise<unknown> = Promise.resolve();
 
-    function makeLockedTx() {
+    function makeLockedTx(txIndex: number) {
       const lockedLimit = vi
         .fn()
         .mockImplementation(() =>
@@ -670,14 +767,11 @@ describe('InvitesService resendInvite', () => {
       const updateWhere = vi
         .fn()
         .mockReturnValue({ returning: updateReturning });
-      const updateSet = vi
-        .fn()
-        .mockImplementation((values: { token: string }) => {
-          previousDigests.push(storedDigest.value);
-          storedDigest.value = values.token;
-          appliedDigests.push(values.token);
-          return { where: updateWhere };
-        });
+      const updateSet = vi.fn((values: { token: string }) => {
+        pendingTokens[txIndex] = values.token;
+        cycle.push(`rotate:${values.token}`);
+        return { where: updateWhere };
+      });
 
       return {
         select: vi.fn().mockReturnValue({
@@ -687,34 +781,53 @@ describe('InvitesService resendInvite', () => {
       };
     }
 
+    const transaction = vi.fn((callback: (tx: unknown) => Promise<unknown>) => {
+      const txIndex = pendingTokens.length;
+      pendingTokens.push(null);
+      let run: Promise<unknown>;
+      if (txIndex === 0) {
+        run = Promise.resolve().then(() => {
+          cycle.push(`begin#${txIndex}`);
+          lockedTokens.push(storedDigest.value);
+          return callback(makeLockedTx(txIndex));
+        });
+      } else {
+        run = lastCycle.then(() => {
+          cycle.push(`begin#${txIndex}`);
+          lockedTokens.push(storedDigest.value);
+          return callback(makeLockedTx(txIndex));
+        });
+      }
+      const commitStep = run.then(
+        (result) => {
+          if (options?.commitError) {
+            cycle.push(`rollback#${txIndex}`);
+            throw options.commitError;
+          }
+          const rotated = pendingTokens[txIndex];
+          if (rotated) storedDigest.value = rotated;
+          cycle.push(`commit#${txIndex}`);
+          return result;
+        },
+        (error) => {
+          cycle.push(`rollback#${txIndex}`);
+          throw error;
+        },
+      );
+      lastCycle = commitStep.catch(() => undefined);
+      return commitStep;
+    });
+
     const workspaceLimit = vi
       .fn()
       .mockResolvedValue([{ name: 'Test Workspace' }]);
     const workspaceWhere = vi.fn().mockReturnValue({ limit: workspaceLimit });
 
-    const transaction = vi.fn((callback: (tx: unknown) => Promise<unknown>) =>
-      callback(makeLockedTx()),
-    );
-
-    // A failed resend still attempts its restore UPDATE. The mock enforces
-    // the guarded UPDATE's real database semantics: the WHERE only matches
-    // the stored row while its digest still equals the guarded one, so a
-    // restore that runs after a later rotation is a no-op.
-    const restoreAttempts: string[] = [];
-    const restoreApplied: string[] = [];
-    const restoreUpdate = vi.fn(() => ({
-      set: (values: { token: string }) => ({
-        where: (condition: unknown) => {
-          restoreAttempts.push(values.token);
-          if (collectSqlText(condition).includes(storedDigest.value)) {
-            previousDigests.push(storedDigest.value);
-            storedDigest.value = values.token;
-            restoreApplied.push(values.token);
-          }
-          return Promise.resolve(undefined);
-        },
-      }),
-    }));
+    // A restore UPDATE outside the transaction would defeat the rollback
+    // recovery; the mock fails the test if one is ever attempted.
+    const restoreUpdate = vi.fn(() => {
+      throw new Error('Resend recovery must not write outside the transaction');
+    });
 
     const db = {
       select: vi.fn().mockReturnValue({
@@ -725,12 +838,19 @@ describe('InvitesService resendInvite', () => {
     };
 
     const delivery = {
-      deliver: options?.firstDeliveryFails
-        ? vi
-            .fn()
-            .mockRejectedValueOnce(new Error('SMTP failed'))
-            .mockResolvedValue(undefined)
-        : vi.fn().mockResolvedValue(undefined),
+      deliver: vi.fn(() => {
+        const outcome = options?.deliveryOutcomes?.[deliveryCallCount] ?? 'ok';
+        deliveryCallCount++;
+        return new Promise<void>((resolve, reject) => {
+          if (outcome === 'fail') {
+            cycle.push('deliver-fail');
+            reject(new Error('SMTP failed'));
+          } else {
+            cycle.push('deliver-ok');
+            resolve(undefined);
+          }
+        });
+      }),
     };
     const firebase = {
       generatePasswordSetupLink: vi
@@ -762,16 +882,23 @@ describe('InvitesService resendInvite', () => {
       ),
       delivery,
       storedDigest,
-      appliedDigests,
-      previousDigests,
-      restoreAttempts,
-      restoreApplied,
+      cycle,
+      lockedTokens,
+      restoreUpdate,
     };
   }
 
   it('delivers a fresh token and swaps the stored digest on success', async () => {
-    const { service, delivery, firebase, lockedFor, transaction, txUpdateSet } =
-      makeResendEnv();
+    const {
+      service,
+      delivery,
+      firebase,
+      lockedFor,
+      transaction,
+      txUpdateSet,
+      storedDigest,
+      cycle,
+    } = makeResendEnv();
 
     const result = await service.resendInvite('workspace-1', 'invite-1');
 
@@ -804,6 +931,16 @@ describe('InvitesService resendInvite', () => {
       status: 'pending',
       email: 'new.user@example.com',
     });
+
+    // The digest rotation and the email delivery both happen inside the open
+    // transaction, in that order, and only then does the commit land.
+    expect(cycle).toEqual([
+      'begin',
+      `rotate:${sha256Hex(freshToken)}`,
+      'deliver-ok',
+      'commit',
+    ]);
+    expect(storedDigest.value).toBe(sha256Hex(freshToken));
   });
 
   it('reuses an existing Firebase user before resend delivery', async () => {
@@ -849,14 +986,15 @@ describe('InvitesService resendInvite', () => {
     expect(txUpdateSet).not.toHaveBeenCalled();
   });
 
-  it('restores the previous digest when resend delivery fails so the delivered link keeps working', async () => {
+  it('rolls the rotation back when resend delivery fails so the delivered link keeps working', async () => {
     const {
       service,
       firebase,
       delivery,
       transaction,
-      txUpdateSet,
-      restoreSet,
+      restoreUpdate,
+      storedDigest,
+      cycle,
     } = makeResendEnv({ deliveryError: true });
 
     await expect(
@@ -869,33 +1007,41 @@ describe('InvitesService resendInvite', () => {
     expect(deliveredRawToken(delivery)).not.toBe('invite-token');
     expect(delivery.deliver).toHaveBeenCalled();
 
-    // The digest was rotated before delivery, and the failure path puts the
-    // original digest back so the already-delivered link stays valid.
+    // The rotation was rolled back together with the failed delivery, so the
+    // stored digest still matches the previously delivered link and the
+    // resend can be retried. No restore UPDATE may run outside the
+    // transaction.
     expect(transaction).toHaveBeenCalledOnce();
-    expect(txUpdateSet).toHaveBeenCalledWith({
-      token: sha256Hex(deliveredRawToken(delivery)),
-    });
-    expect(restoreSet).toHaveBeenCalledWith({ token: pendingInvite.token });
+    expect(restoreUpdate).not.toHaveBeenCalled();
+    expect(cycle).toEqual([
+      'begin',
+      `rotate:${sha256Hex(deliveredRawToken(delivery))}`,
+      'deliver-fail',
+      'rollback',
+    ]);
+    expect(storedDigest.value).toBe(pendingInvite.token);
   });
 
-  it('guards the failed restore with the rotated token hash so a later rotation makes the restore a no-op', async () => {
-    const { service, delivery, restoreWhere } = makeResendEnv({
-      deliveryError: true,
+  it('keeps the stored digest usable when the rotation commit fails after successful delivery', async () => {
+    const { service, delivery, storedDigest, cycle } = makeResendEnv({
+      commitError: new Error('connection reset during commit'),
     });
 
     await expect(
       service.resendInvite('workspace-1', 'invite-1'),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
 
-    expect(restoreWhere).toHaveBeenCalledTimes(1);
-    const restoreGuard = collectSqlText(restoreWhere.mock.calls[0]?.[0]);
-    const freshTokenHash = sha256Hex(deliveredRawToken(delivery));
-    // The deferred restore only matches the row this resend just rotated to:
-    // the WHERE carries the new digest, so a resend that rotates again turns
-    // the restore into a no-op instead of resurrecting the old link.
-    expect(restoreGuard).toContain('token');
-    expect(restoreGuard).toContain(freshTokenHash);
-    expect(restoreGuard).not.toContain(pendingInvite.token);
+    // The email went out, but the rotation never committed: the transaction
+    // was rolled back, so the previously delivered link still resolves (the
+    // freshly mailed one does not) and a retry rotates again.
+    expect(deliveredRawToken(delivery)).not.toBe('invite-token');
+    expect(cycle).toEqual([
+      'begin',
+      `rotate:${sha256Hex(deliveredRawToken(delivery))}`,
+      'deliver-ok',
+      'rollback',
+    ]);
+    expect(storedDigest.value).toBe(pendingInvite.token);
   });
 
   it('returns not found when the invite is accepted concurrently so no dead link is mailed', async () => {
@@ -924,13 +1070,13 @@ describe('InvitesService resendInvite', () => {
     expect(txUpdateSet).not.toHaveBeenCalled();
   });
 
-  // Two resends race while the invite stays pending. The row lock serializes
-  // the rotations: the second one reads the first writer's digest as the
-  // locked row value, and last-writer-wins leaves exactly one resolvable
-  // link, so the two links were never valid simultaneously.
-  it('keeps both concurrent resends of a pending invite successful so only one delivered link stays valid', async () => {
-    const { service, delivery, storedDigest, appliedDigests, previousDigests } =
-      makeConcurrentResendEnv();
+  // Two resends race while the invite stays pending. The serialized row lock
+  // makes the second cycle start only after the first committed, so the last
+  // delivered-and-committed link wins by design: the older emailed link stops
+  // resolving once the later commit lands, deterministically.
+  it('keeps both concurrent resends successful so only the latest delivered link stays valid', async () => {
+    const { service, delivery, storedDigest, cycle, lockedTokens } =
+      makeSerializedResendEnv({ deliveryOutcomes: ['ok', 'ok'] });
 
     const outcomes = await Promise.allSettled([
       service.resendInvite('workspace-1', 'invite-1'),
@@ -945,49 +1091,86 @@ describe('InvitesService resendInvite', () => {
       });
     }
     expect(delivery.deliver).toHaveBeenCalledTimes(2);
-    expect(appliedDigests).toHaveLength(2);
-
-    // FOR UPDATE serialization: the second rotation applied on top of the
-    // first writer's digest instead of racing from the original one.
-    expect(previousDigests[0]).toBe(pendingInvite.token);
-    expect(previousDigests[1]).toBe(appliedDigests[0]);
-
-    const deliveredTokens = delivery.deliver.mock.calls.map((call) => {
-      const { inviteUrl } = call[0] as { inviteUrl: string };
-      const token = new URL(inviteUrl).searchParams.get('token');
-      if (!token) throw new Error('Expected raw token in delivered invite URL');
-      return token;
-    });
+    const deliveredTokens = deliveredRawTokens(delivery);
     expect(new Set(deliveredTokens).size).toBe(2);
     expect(deliveredTokens).not.toContain('invite-token');
 
-    expect([...appliedDigests].sort()).toEqual(
-      deliveredTokens.map(sha256Hex).sort(),
-    );
-    expect(appliedDigests).not.toContain(pendingInvite.token);
-    // Last-writer-wins digest state: exactly one of the delivered links can
-    // still resolve, so the two links were never valid simultaneously.
-    expect(
-      deliveredTokens.filter(
-        (token) => sha256Hex(token) === storedDigest.value,
-      ),
-    ).toHaveLength(1);
+    // Serialized cycles: the second lock was acquired after the first commit,
+    // so its rotation applied on top of the first resend's digest, never on
+    // top of the original.
+    expect(cycle).toEqual([
+      'begin#0',
+      `rotate:${sha256Hex(deliveredTokens[0]!)}`,
+      'deliver-ok',
+      'commit#0',
+      'begin#1',
+      `rotate:${sha256Hex(deliveredTokens[1]!)}`,
+      'deliver-ok',
+      'commit#1',
+    ]);
+    expect(lockedTokens).toEqual([
+      pendingInvite.token,
+      sha256Hex(deliveredTokens[0]!),
+    ]);
+
+    // Chosen behavior, asserted explicitly: the latest successful resend
+    // wins, so exactly the second delivered link still resolves.
+    expect(storedDigest.value).toBe(sha256Hex(deliveredTokens[1]!));
+    expect(storedDigest.value).not.toBe(sha256Hex(deliveredTokens[0]!));
   });
 
-  // The first resend loses its SMTP race after rotating; the second one still
-  // delivers. The failing resend's deferred restore must be a no-op: its
-  // guarded WHERE no longer matches the digest the later rotation stored, so
-  // the delivered link stays resolvable instead of being resurrected away.
-  it('drops the failed resend restore after a concurrent resend has rotated again', async () => {
-    const {
-      service,
-      delivery,
-      storedDigest,
-      appliedDigests,
-      previousDigests,
-      restoreAttempts,
-      restoreApplied,
-    } = makeConcurrentResendEnv({ firstDeliveryFails: true });
+  // The review's exact ordering: A rotates, fails its delivery first and
+  // skips restoration; B fails next. With the cycle serialized under the row
+  // lock, B's locked read begins only after A rolled back, so B never
+  // observes A's undelivered digest and could not restore it — the invite
+  // keeps its original usable link instead.
+  it('ends with the original usable link when overlapping resends fail in the A-then-B order', async () => {
+    const { service, delivery, storedDigest, cycle, lockedTokens } =
+      makeSerializedResendEnv({ deliveryOutcomes: ['fail', 'fail'] });
+    const errorLogSpy = vi.spyOn(service['logger'], 'error');
+
+    const outcomes = await Promise.allSettled([
+      service.resendInvite('workspace-1', 'invite-1'),
+      service.resendInvite('workspace-1', 'invite-1'),
+    ]);
+
+    for (const outcome of outcomes) {
+      expect(outcome.status).toBe('rejected');
+      if (outcome.status === 'rejected') {
+        expect(outcome.reason).toBeInstanceOf(ServiceUnavailableException);
+        expect(outcome.reason.message).toBe('Invite delivery failed');
+      }
+    }
+    // The underlying SMTP error stays in the server-side log payload and is
+    // never exposed to the client through the fixed message above.
+    expect(errorLogSpy).toHaveBeenCalledTimes(2);
+    expect(errorLogSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'invite.resend_transaction_failed',
+        error: 'SMTP failed',
+      }),
+    );
+    expect(delivery.deliver).toHaveBeenCalledTimes(2);
+    const deliveredTokens = deliveredRawTokens(delivery);
+
+    expect(cycle).toEqual([
+      'begin#0',
+      `rotate:${sha256Hex(deliveredTokens[0]!)}`,
+      'deliver-fail',
+      'rollback#0',
+      'begin#1',
+      `rotate:${sha256Hex(deliveredTokens[1]!)}`,
+      'deliver-fail',
+      'rollback#1',
+    ]);
+    // B's locked read saw the original digest, not A's undelivered rotation.
+    expect(lockedTokens).toEqual([pendingInvite.token, pendingInvite.token]);
+    expect(storedDigest.value).toBe(pendingInvite.token);
+  });
+
+  it('starts the surviving resend from the original link after a failed resend rolled back first', async () => {
+    const { service, delivery, storedDigest, lockedTokens } =
+      makeSerializedResendEnv({ deliveryOutcomes: ['fail', 'ok'] });
 
     const outcomes = await Promise.allSettled([
       service.resendInvite('workspace-1', 'invite-1'),
@@ -1006,24 +1189,225 @@ describe('InvitesService resendInvite', () => {
       id: 'invite-1',
       status: 'pending',
     });
-    expect(delivery.deliver).toHaveBeenCalledTimes(2);
-    expect(appliedDigests).toHaveLength(2);
 
-    // The failing resend tried to restore the digest it observed under the
-    // lock, but the guarded UPDATE matched nothing: the later successful
-    // rotation's digest is still in place.
-    expect(restoreAttempts).toEqual([pendingInvite.token]);
-    expect(restoreApplied).toEqual([]);
-    expect(previousDigests).toEqual([pendingInvite.token, appliedDigests[0]]);
-    expect(storedDigest.value).toBe(appliedDigests[1]);
-    expect(storedDigest.value).not.toBe(pendingInvite.token);
+    const deliveredTokens = deliveredRawTokens(delivery);
+    // The first resend's undelivered digest never persisted: the surviving
+    // resend rotated from the original digest and its link resolves.
+    expect(lockedTokens).toEqual([pendingInvite.token, pendingInvite.token]);
+    expect(storedDigest.value).toBe(sha256Hex(deliveredTokens[1]!));
+    expect(storedDigest.value).not.toBe(sha256Hex(deliveredTokens[0]!));
+  });
 
-    // The delivered link of the surviving resend still resolves against the
-    // stored digest.
-    const deliveredTokens = delivery.deliver.mock.calls.map((call) => {
-      const { inviteUrl } = call[0] as { inviteUrl: string };
-      return new URL(inviteUrl).searchParams.get('token');
+  // The missing fourth ordering: A delivers and fully commits before B rotates
+  // at all; B then fails its delivery. B's rollback must leave A's committed
+  // digest stored, so A's link — the last delivered-and-committed one — stays
+  // alive while the freshly mailed B link resolves to nothing.
+  it('keeps the first resend committed digest when the second delivery fails after it commits', async () => {
+    const { service, delivery, storedDigest, cycle, lockedTokens } =
+      makeSerializedResendEnv({ deliveryOutcomes: ['ok', 'fail'] });
+
+    const outcomes = await Promise.allSettled([
+      service.resendInvite('workspace-1', 'invite-1'),
+      service.resendInvite('workspace-1', 'invite-1'),
+    ]);
+
+    const [delivered, failed] = outcomes;
+    if (delivered.status !== 'fulfilled') {
+      throw new Error('Expected the first resend to deliver and commit');
+    }
+    if (failed.status !== 'rejected') {
+      throw new Error('Expected the second resend to fail its delivery');
+    }
+    expect(delivered.value).toMatchObject({
+      id: 'invite-1',
+      status: 'pending',
     });
-    expect(sha256Hex(deliveredTokens[1]!)).toBe(storedDigest.value);
+    expect(failed.reason).toBeInstanceOf(ServiceUnavailableException);
+    expect(failed.reason.message).toBe('Invite delivery failed');
+
+    expect(delivery.deliver).toHaveBeenCalledTimes(2);
+    const deliveredTokens = deliveredRawTokens(delivery);
+    expect(new Set(deliveredTokens).size).toBe(2);
+
+    expect(cycle).toEqual([
+      'begin#0',
+      `rotate:${sha256Hex(deliveredTokens[0]!)}`,
+      'deliver-ok',
+      'commit#0',
+      'begin#1',
+      `rotate:${sha256Hex(deliveredTokens[1]!)}`,
+      'deliver-fail',
+      'rollback#1',
+    ]);
+    // B's locked read started only after A committed, so it saw A's digest.
+    expect(lockedTokens).toEqual([
+      pendingInvite.token,
+      sha256Hex(deliveredTokens[0]!),
+    ]);
+    expect(storedDigest.value).toBe(sha256Hex(deliveredTokens[0]!));
+    expect(storedDigest.value).not.toBe(sha256Hex(deliveredTokens[1]!));
   });
 });
+
+// The serialized-resend unit harness above bakes the locking premise into a
+// FIFO mock, so it cannot prove the row-lock serialization itself. This block
+// drives two concurrent resends through a real PostgreSQL pool and is
+// skip-guarded like RegistrationEmailWorkerService's recovery-database tests:
+// it runs only when DATABASE_URL points at an isolated gitiempo_e2e*
+// database, because it creates and drops a throwaway database.
+const describeWithResendRaceDatabase = resendRaceDatabaseUrl()
+  ? describe
+  : describe.skip;
+
+describeWithResendRaceDatabase(
+  'InvitesService resendInvite FOR UPDATE serialization against a real database',
+  () => {
+    // The test runs against a throwaway database on the same server as the
+    // provided DATABASE_URL: it is migrated from scratch, so neither the dev
+    // database nor the shared e2e database is touched, then dropped.
+    const raceDatabaseName = `gitiempo_e2e_invite_resend_race_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+    let adminPool: Pool;
+    let pool: Pool;
+    let db: DrizzleDB;
+    let workspaceId: string;
+    let inviteId: string;
+
+    beforeAll(async () => {
+      const databaseUrl = resendRaceDatabaseUrl()!;
+      const adminUrl = new URL(databaseUrl);
+      adminUrl.pathname = '/postgres';
+      adminPool = new Pool({
+        connectionString: adminUrl.toString(),
+        connectionTimeoutMillis: 5_000,
+      });
+      await adminPool.query(`CREATE DATABASE "${raceDatabaseName}"`);
+
+      const raceUrl = new URL(databaseUrl);
+      raceUrl.pathname = `/${raceDatabaseName}`;
+      pool = new Pool({
+        connectionString: raceUrl.toString(),
+        connectionTimeoutMillis: 5_000,
+      });
+      db = drizzle(pool, { schema: dbSchema });
+      await migrate(db, { migrationsFolder: DRIZZLE_MIGRATIONS_FOLDER });
+
+      const [admin] = await db
+        .insert(users)
+        .values({
+          firebaseUid: `resend-race-${randomUUID()}`,
+          email: `resend-race-admin-${randomUUID()}@example.com`,
+        })
+        .returning();
+      const [workspace] = await db
+        .insert(workspaces)
+        .values({ name: 'Resend race workspace' })
+        .returning();
+      const [invite] = await db
+        .insert(invitesTable)
+        .values({
+          workspaceId: workspace!.id,
+          email: `resend-race-invitee-${randomUUID()}@example.com`,
+          token: sha256Hex('resend-race-original-token'),
+          invitedBy: admin!.id,
+          role: 'member',
+          status: 'pending',
+          expiresAt: new Date('2099-01-01T00:00:00Z'),
+        })
+        .returning();
+      workspaceId = workspace!.id;
+      inviteId = invite!.id;
+    }, 120_000);
+
+    afterAll(async () => {
+      await pool.end();
+      await adminPool.query(`DROP DATABASE "${raceDatabaseName}" WITH (FORCE)`);
+      await adminPool.end();
+    });
+
+    it('serializes two concurrent resends through the invite row lock so only the latest delivered link stays valid', async () => {
+      const deliveredRawTokens: string[] = [];
+      let notifyFirstDeliveryStarted!: () => void;
+      const firstDeliveryStarted = new Promise<void>((resolve) => {
+        notifyFirstDeliveryStarted = resolve;
+      });
+      let releaseStalledDelivery!: () => void;
+      const stalledDeliveryReleased = new Promise<void>((resolve) => {
+        releaseStalledDelivery = resolve;
+      });
+
+      const delivery = {
+        deliver: vi.fn(async (input: { inviteUrl: string }) => {
+          const token = new URL(input.inviteUrl).searchParams.get('token');
+          if (!token) {
+            throw new Error('Expected raw token in delivered invite URL');
+          }
+          deliveredRawTokens.push(token);
+          if (deliveredRawTokens.length === 1) {
+            notifyFirstDeliveryStarted();
+            await stalledDeliveryReleased;
+          }
+        }),
+      };
+      const firebase = {
+        generatePasswordSetupLink: vi
+          .fn()
+          .mockResolvedValue('https://firebase.test/reset'),
+      };
+      const config = {
+        get: (key: string) =>
+          key === 'USER_SPA_URL' ? 'http://localhost:5173' : undefined,
+      };
+      const auth = {
+        prepareInvitationIdentity: vi.fn().mockResolvedValue(undefined),
+      };
+      const service = new InvitesService(
+        db as never,
+        firebase as never,
+        config as never,
+        delivery as never,
+        auth as never,
+      );
+
+      const pendingOutcomes = Promise.allSettled([
+        service.resendInvite(workspaceId, inviteId),
+        service.resendInvite(workspaceId, inviteId),
+      ]);
+
+      await firstDeliveryStarted;
+      // The first resend still holds the invite row FOR UPDATE lock through
+      // its stalled delivery. Without that serialization the second resend
+      // would rotate and deliver within milliseconds of being issued; give it
+      // a settle window and expect no second delivery, no matter how slow
+      // this event loop is.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(deliveredRawTokens).toHaveLength(1);
+
+      releaseStalledDelivery();
+      const outcomes = await pendingOutcomes;
+
+      // Both requests settle in well-formed shapes (200 responses here; a
+      // failing delivery would surface as the fixed-message 503).
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') throw outcome.reason;
+        expect(outcome.value).toMatchObject({
+          id: inviteId,
+          status: 'pending',
+        });
+      }
+
+      expect(deliveredRawTokens).toHaveLength(2);
+      expect(new Set(deliveredRawTokens).size).toBe(2);
+      expect(deliveredRawTokens).not.toContain('resend-race-original-token');
+
+      // The second resend rotated only after the first committed, so the last
+      // delivered link is exactly the one that still resolves.
+      const [stored] = await db
+        .select({ token: invitesTable.token })
+        .from(invitesTable)
+        .where(eq(invitesTable.id, inviteId));
+      expect(stored?.token).toBe(sha256Hex(deliveredRawTokens[1]!));
+      expect(stored?.token).not.toBe(sha256Hex(deliveredRawTokens[0]!));
+      expect(stored?.token).not.toBe(sha256Hex('resend-race-original-token'));
+    });
+  },
+);

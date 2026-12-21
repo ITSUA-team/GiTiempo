@@ -11,7 +11,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type {
   AcceptWorkspaceInviteInput,
   CreateWorkspaceInviteInput,
@@ -32,6 +32,7 @@ import { workspaces } from '../../workspaces/schemas/workspaces.schema';
 import { inviteRowSelection, invites } from '../schemas/invites.schema';
 import { InviteDeliveryService } from './invite-delivery.service';
 import { buildInviteAcceptUrl } from './invite-url.helper';
+import { SHA256_HEX_DIGEST_PATTERN } from './invite-token-format';
 
 type InviteRow = typeof invites.$inferSelect;
 
@@ -137,13 +138,15 @@ export class InvitesService {
     if (!workspace) throw new UnauthorizedException('Unauthorized');
 
     const inviteToken = randomBytes(32).toString('base64url');
-    const newTokenHash = sha256Hex(inviteToken);
 
-    // Rotate the digest under the row lock so concurrent resends serialize
-    // and delivery only happens for a committed rotation. The previous digest
-    // is kept so a failed delivery can restore the still-working link.
-    const { previousTokenHash, rotatedRow } = await this.db.transaction(
-      async (tx) => {
+    // One transaction serializes the whole rotate → deliver → commit cycle per
+    // invite: the FOR UPDATE lock is held until commit, so a concurrent resend
+    // on any API instance queues behind the full cycle instead of rotating on
+    // top of an undelivered digest. Delivery failure rolls the rotation back,
+    // leaving the stored digest matching the last delivered link.
+    let rotatedRow: InviteRow;
+    try {
+      rotatedRow = await this.db.transaction(async (tx) => {
         const [locked] = await tx
           .select(inviteRowSelection)
           .from(invites)
@@ -157,46 +160,48 @@ export class InvitesService {
         }
         this.assertInviteCanBeResent(locked);
 
-        const previousTokenHash = locked.token;
-        const [rotatedRow] = await tx
+        const [row] = await tx
           .update(invites)
-          .set({ token: newTokenHash })
+          .set({ token: sha256Hex(inviteToken) })
           .where(eq(invites.id, inviteId))
           .returning();
-        if (!rotatedRow) {
+        if (!row) {
           throw new NotFoundException('Pending invite not found');
         }
-        return { previousTokenHash, rotatedRow };
-      },
-    );
 
-    try {
-      await this.deliverInvite({
-        email: rotatedRow.email,
-        token: inviteToken,
-        workspaceName: workspace.name,
+        try {
+          await this.deliverInvite({
+            email: row.email,
+            token: inviteToken,
+            workspaceName: workspace.name,
+          });
+        } catch (error) {
+          throw new ServiceUnavailableException(
+            error instanceof Error ? error.message : 'Invite delivery failed',
+          );
+        }
+        return row;
       });
     } catch (error) {
-      // Restore only if no later resend has rotated the token again, so the
-      // previous link keeps working and the resend can be retried safely.
-      try {
-        await this.db
-          .update(invites)
-          .set({ token: previousTokenHash })
-          .where(
-            and(eq(invites.id, inviteId), eq(invites.token, newTokenHash)),
-          );
-      } catch (restoreError) {
-        this.logger.error({
-          event: 'invite.resend_restore_failed',
-          error:
-            restoreError instanceof Error
-              ? restoreError.message
-              : String(restoreError),
-        });
+      if (
+        error instanceof NotFoundException ||
+        error instanceof GoneException
+      ) {
+        throw error;
       }
+      // Any transaction failure — a failed delivery or a lost commit — is
+      // logged here with the underlying error, so the invite's stored digest
+      // still matches the link that went out and the resend can be retried.
+      this.logger.error({
+        event: 'invite.resend_transaction_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      // The delivery failure wrapper carries the raw SMTP/Firebase text for
+      // the log payload above; the client only ever sees fixed messages.
       throw new ServiceUnavailableException(
-        error instanceof Error ? error.message : 'Invite delivery failed',
+        error instanceof ServiceUnavailableException
+          ? 'Invite delivery failed'
+          : 'Invite resend failed',
       );
     }
 
@@ -281,16 +286,23 @@ export class InvitesService {
       .limit(1);
     if (row) return row;
 
-    // 0039 rollout window: the API instance running before the image swap can
-    // still create invites whose tokens are not hashed yet, so fall back to
-    // the raw token lookup before reporting the invite as missing.
-    const [plainRow] = await this.db
+    // 0039 rollout: rows the replaced image wrote in plaintext stay readable
+    // until the post-deploy backfill converts them. The fallback is bound to
+    // the migration's exact legacy predicate, so a converted (hashed) row is
+    // never matched through this path — presenting the stored digest of a
+    // converted invite finds nothing instead of acting as a credential.
+    const [legacyRow] = await this.db
       .select(inviteRowSelection)
       .from(invites)
-      .where(eq(invites.token, presentedToken))
+      .where(
+        and(
+          eq(invites.token, presentedToken),
+          sql`${invites.token} !~ ${SHA256_HEX_DIGEST_PATTERN}`,
+        ),
+      )
       .limit(1);
-    if (!plainRow) throw new NotFoundException('Invite not found');
-    return plainRow;
+    if (!legacyRow) throw new NotFoundException('Invite not found');
+    return legacyRow;
   }
 
   private assertInviteCanBeAccepted(invite: InviteRow): void {
