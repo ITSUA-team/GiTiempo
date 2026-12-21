@@ -590,7 +590,9 @@ async function main(): Promise<void> {
     // different id, so clear it before upserting the canonical invite.
     await db
       .delete(invites)
-      .where(and(eq(invites.token, DEV_INVITE_TOKEN), ne(invites.id, DEV_INVITE_ID)));
+      .where(
+        and(eq(invites.token, DEV_INVITE_TOKEN), ne(invites.id, DEV_INVITE_ID)),
+      );
 
     const devInvite = {
       workspaceId: DEFAULT_WORKSPACE_ID,
