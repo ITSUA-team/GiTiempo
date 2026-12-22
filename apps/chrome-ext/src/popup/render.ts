@@ -191,7 +191,7 @@ function renderIssueCard(pageContext: SupportedGitHubIssueContext): string {
   return `
     <div class="bg-app-bg flex flex-col gap-2 rounded-lg p-4">
       <p class="m-0 text-xs font-medium leading-[15px] text-text-muted">Current task context</p>
-      <p class="m-0 text-[18px] font-semibold leading-[22px] text-text-dark">#${pageContext.issueNumber} ${escapeHtml(pageContext.issueTitle)}</p>
+      <p class="m-0 text-[18px] font-semibold leading-[22px] text-text-dark">#${escapeHtml(String(pageContext.issueNumber))} ${escapeHtml(pageContext.issueTitle)}</p>
       <p class="m-0 text-xs leading-[15px] text-text-muted">${escapeHtml(pageContext.githubRepo)}</p>
     </div>
   `;

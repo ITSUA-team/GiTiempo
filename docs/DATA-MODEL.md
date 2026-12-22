@@ -40,9 +40,15 @@ Entity definitions and relationships for GI Tiempo.
 │   invites    │       │workspace_settings  │──1:1── workspaces
 └──────────────┘       └────────────────────┘
 
+┌──────────────────────────────┐   ┌────────────────────────┐
+│pending_email_verifications   │   │ registration_email_jobs │
+└──────────────────────────────┘   └────────────────────────┘
+
   workspaces owns: projects, invoices, invites, workspace_settings, workspace_members
   Denormalized workspace_id on: tasks, time_entries, project_assignments, external refs
   github_connections belongs to users (workspace-independent)
+  Email-verified registration tables (pending_email_verifications, registration_email_jobs)
+  are FK-free: their rows track email addresses that have no account yet
 ```
 
 ---
@@ -430,6 +436,49 @@ Pending workspace invitation.
 
 ---
 
+### Registration email verification (`pending_email_verifications`, `registration_email_jobs`)
+
+Two step-1 tables for the email-verified first-workspace-owner registration flow. Both deliberately carry no foreign keys: their rows track email addresses that do not have accounts yet, so nothing may depend on or cascade from user, workspace, or membership rows.
+
+`pending_email_verifications` holds the outstanding verification, at most one row per normalized email. Issuance overwrites the token columns in place, so a superseding resend kills the previously issued token; the per-address resend cooldown is enforced by comparing `last_issued_at` against the cooldown cutoff. Tokens are stored only as hashes.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | UUID | PK, default `gen_random_uuid()` | |
+| `normalized_email` | VARCHAR(255) | NOT NULL | Normalized registration email |
+| `token_hash` | VARCHAR(64) | NOT NULL | SHA-256 hash of the single-use completion token (never plaintext) |
+| `expires_at` | TIMESTAMPTZ | NOT NULL | Verification expiry, set from `REGISTRATION_VERIFICATION_TOKEN_TTL` (default 24h) |
+| `consumed_at` | TIMESTAMPTZ | | Set when completion claims the token |
+| `last_issued_at` | TIMESTAMPTZ | NOT NULL, default `now()` | Issuance time of the current token; gates the resend cooldown |
+| `created_at` | TIMESTAMPTZ | NOT NULL, default `now()` | |
+| `updated_at` | TIMESTAMPTZ | NOT NULL, default `now()` | |
+
+**Indexes:**
+- `pending_email_verifications_normalized_email_unique` UNIQUE on `normalized_email`
+- `pending_email_verifications_token_hash_unique` UNIQUE on `token_hash`
+
+`registration_email_jobs` is the durable queue behind step 1: every rate-limit-eligible accepted submission enqueues a row, and the delivery worker leases rows with `SELECT ... FOR UPDATE SKIP LOCKED` on `(status, available_at)`.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | UUID | PK, default `gen_random_uuid()` | |
+| `normalized_email` | VARCHAR(255) | NOT NULL | Normalized registration email |
+| `status` | VARCHAR(16) | NOT NULL, default `'pending'` | `'pending'`, `'processing'`, `'processed'`, `'failed'` |
+| `attempts` | INTEGER | NOT NULL, default `0` | Delivery attempts made by the worker |
+| `available_at` | TIMESTAMPTZ | NOT NULL | Earliest time the worker may lease the job |
+| `created_at` | TIMESTAMPTZ | NOT NULL, default `now()` | |
+| `processed_at` | TIMESTAMPTZ | | Set when delivery completes |
+
+**Indexes:**
+- `registration_email_jobs_status_available_at_idx` on `(status, available_at)` (worker lease path)
+- `registration_email_jobs_normalized_email_idx` on `normalized_email`
+
+**Retention:** the worker's retention purge deletes processed and failed job rows and consumed or expired verification records older than `REGISTRATION_VERIFICATION_RETENTION_DAYS` (default 30).
+
+**Relationships:** none — no foreign keys. Completion links a consumed verification to the provisioned account only through the registration identity reservation; the rows themselves stay independent of account state.
+
+---
+
 ## Enums and Status Values
 
 | Table | Field | Values |
@@ -440,10 +489,11 @@ Pending workspace invitation.
 | `time_entries` | `source` | `web`, `extension`, `manual` |
 | `invoices` | `status` | `draft`, `sent`, `paid` |
 | `invites` | `status` | `pending`, `accepted`, `expired` |
+| `registration_email_jobs` | `status` | `pending`, `processing`, `processed`, `failed` |
 | `github_connections` | `connected` | `true`, `false` |
 | `project_external_refs`, `task_external_refs` | `provider` | application-validated integration key, e.g. `github` |
 
-All enums are stored as `VARCHAR` with application-level validation via Zod schemas in `packages/shared`.
+All enums are stored as `VARCHAR` with application-level validation via Zod schemas in `packages/shared`; `registration_email_jobs.status` is instead typed by `REGISTRATION_EMAIL_JOB_STATUSES` in its Drizzle schema.
 
 ---
 

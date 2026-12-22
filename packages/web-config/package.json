@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./csp-headers": {
+      "types": "./src/csp-headers.ts",
+      "default": "./src/csp-headers.ts"
+    },
     "./theme": {
       "types": "./src/theme/index.ts",
       "default": "./src/theme/index.ts"
@@ -26,6 +30,7 @@
   "devDependencies": {
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
+    "vite": "^8.3.5",
     "vitest": "^4.1.12"
   }
 }

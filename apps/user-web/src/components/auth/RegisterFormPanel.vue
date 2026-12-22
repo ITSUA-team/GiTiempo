@@ -2,24 +2,18 @@
 import { Form, type FormSubmitEvent } from "@primevue/forms";
 import { zodResolver } from "@primevue/forms/resolvers/zod";
 import { RouterLink } from "vue-router";
-import { LabeledCheckbox } from "@gitiempo/web-shared";
 import Button from "primevue/button";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
-import Password from "primevue/password";
 
 import { routeNames } from "@/router";
-import type {
-  RegisterFieldErrors,
-} from "@/composables/auth/useRegisterForm";
+import type { RegisterFormValues } from "@/validation/register";
 import {
   registerFormInitialValues,
   registerFormSchema,
-  type RegisterFormValues,
 } from "@/validation/register";
 
 defineProps<{
-  fieldErrors: RegisterFieldErrors;
   inlineErrorMessage: string | null;
   isSubmitting: boolean;
 }>();
@@ -29,13 +23,6 @@ const emit = defineEmits<{
 }>();
 
 const resolver = zodResolver(registerFormSchema);
-
-function getFieldMessage(
-  formMessage: string | undefined,
-  apiMessage: string | null | undefined,
-): string | null {
-  return formMessage ?? apiMessage ?? null;
-}
 
 function handleSubmit(event: FormSubmitEvent): void {
   if (!event.valid) {
@@ -56,7 +43,7 @@ function handleSubmit(event: FormSubmitEvent): void {
         Create workspace
       </h2>
       <p class="text-text-muted text-sm leading-6">
-        Use a work email. This account becomes the initial workspace owner after registration succeeds.
+        Enter your work email. We will send a verification link to finish creating the first workspace owner account.
       </p>
     </div>
 
@@ -81,155 +68,21 @@ function handleSubmit(event: FormSubmitEvent): void {
           autocomplete="email"
           placeholder="you@workspace.com"
           class="h-[42px] w-full"
-          :invalid="$form.email?.invalid || !!fieldErrors.email"
+          :invalid="$form.email?.invalid"
+          :aria-describedby="$form.email?.error?.message ? 'register-email-error' : undefined"
           data-testid="register-email"
           fluid
         />
         <Message
-          v-if="getFieldMessage($form.email?.error?.message, fieldErrors.email)"
+          v-if="$form.email?.error?.message"
+          id="register-email-error"
           severity="error"
           size="small"
           variant="simple"
           class="text-xs"
+          role="alert"
         >
-          {{ getFieldMessage($form.email?.error?.message, fieldErrors.email) }}
-        </Message>
-      </div>
-
-      <div class="flex flex-col gap-1">
-        <label
-          for="register-full-name"
-          class="text-text-dark text-[13px] font-medium"
-        >
-          Full name
-        </label>
-        <InputText
-          id="register-full-name"
-          name="fullName"
-          autocomplete="name"
-          placeholder="Alexey Tsukanov"
-          class="h-[42px] w-full"
-          :invalid="$form.fullName?.invalid || !!fieldErrors.fullName"
-          data-testid="register-full-name"
-          fluid
-        />
-        <Message
-          v-if="getFieldMessage($form.fullName?.error?.message, fieldErrors.fullName)"
-          severity="error"
-          size="small"
-          variant="simple"
-          class="text-xs"
-        >
-          {{ getFieldMessage($form.fullName?.error?.message, fieldErrors.fullName) }}
-        </Message>
-      </div>
-
-      <div class="flex flex-col gap-1">
-        <label
-          for="register-workspace-name"
-          class="text-text-dark text-[13px] font-medium"
-        >
-          Workspace name
-        </label>
-        <InputText
-          id="register-workspace-name"
-          name="workspaceName"
-          autocomplete="organization"
-          placeholder="Workspace Alpha"
-          class="h-[42px] w-full"
-          :invalid="$form.workspaceName?.invalid || !!fieldErrors.workspaceName"
-          data-testid="register-workspace-name"
-          fluid
-        />
-        <Message
-          v-if="getFieldMessage($form.workspaceName?.error?.message, fieldErrors.workspaceName)"
-          severity="error"
-          size="small"
-          variant="simple"
-          class="text-xs"
-        >
-          {{ getFieldMessage($form.workspaceName?.error?.message, fieldErrors.workspaceName) }}
-        </Message>
-      </div>
-
-      <div class="flex flex-col gap-1">
-        <label
-          for="register-password"
-          class="text-text-dark text-[13px] font-medium"
-        >
-          Password
-        </label>
-        <Password
-          name="password"
-          input-id="register-password"
-          autocomplete="new-password"
-          placeholder="••••••••••"
-          :feedback="false"
-          :toggle-mask="false"
-          :invalid="$form.password?.invalid || !!fieldErrors.password"
-          fluid
-          input-class="h-[42px] w-full"
-          :pt="{ pcInputText: { root: { 'data-testid': 'register-password' } } }"
-        />
-        <Message
-          v-if="getFieldMessage($form.password?.error?.message, fieldErrors.password)"
-          severity="error"
-          size="small"
-          variant="simple"
-          class="text-xs"
-        >
-          {{ getFieldMessage($form.password?.error?.message, fieldErrors.password) }}
-        </Message>
-      </div>
-
-      <div class="flex flex-col gap-1">
-        <label
-          for="register-confirm-password"
-          class="text-text-dark text-[13px] font-medium"
-        >
-          Confirm password
-        </label>
-        <Password
-          name="confirmPassword"
-          input-id="register-confirm-password"
-          autocomplete="new-password"
-          placeholder="••••••••••"
-          :feedback="false"
-          :toggle-mask="false"
-          :invalid="$form.confirmPassword?.invalid || !!fieldErrors.confirmPassword"
-          fluid
-          input-class="h-[42px] w-full"
-          :pt="{ pcInputText: { root: { 'data-testid': 'register-confirm-password' } } }"
-        />
-        <Message
-          v-if="getFieldMessage($form.confirmPassword?.error?.message, fieldErrors.confirmPassword)"
-          severity="error"
-          size="small"
-          variant="simple"
-          class="text-xs"
-        >
-          {{ getFieldMessage($form.confirmPassword?.error?.message, fieldErrors.confirmPassword) }}
-        </Message>
-      </div>
-
-      <div class="flex flex-col gap-1.5">
-        <LabeledCheckbox
-          input-id="register-owner-acknowledgement"
-          input-test-id="register-owner-acknowledgement"
-          label="I agree to receive workspace email and accept the workspace owner responsibility."
-          label-class="text-text-muted text-[13px] leading-5"
-          name="ownerAcknowledgement"
-          root-class="border-divider bg-surface-primary flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5"
-          :invalid="$form.ownerAcknowledgement?.invalid || !!fieldErrors.ownerAcknowledgement"
-        />
-        <Message
-          v-if="getFieldMessage($form.ownerAcknowledgement?.error?.message, fieldErrors.ownerAcknowledgement)"
-          severity="error"
-          size="small"
-          variant="simple"
-          class="text-xs"
-        >
-          {{ getFieldMessage($form.ownerAcknowledgement?.error?.message, fieldErrors.ownerAcknowledgement) }}
+          {{ $form.email?.error?.message }}
         </Message>
       </div>
 
@@ -237,6 +90,7 @@ function handleSubmit(event: FormSubmitEvent): void {
         v-if="inlineErrorMessage"
         class="border-destructive/20 bg-destructive/5 text-destructive rounded-sm border px-3 py-2 text-sm"
         data-testid="register-inline-error"
+        role="alert"
       >
         {{ inlineErrorMessage }}
       </p>

@@ -1449,6 +1449,46 @@ describe("popup app", () => {
     ).not.toBeNull();
   });
 
+  it("renders the issue card with the exact issue-number markup", async () => {
+    const runtimeClient = createRuntimeClient({
+      snapshot: { authenticated: true, workspace: { id: "workspace-alpha", name: "Workspace Alpha" }, currentTimer: null, errorMessage: null, user: { displayName: "Alexey", email: "alexey@example.com" } },
+    });
+    const app = createPopupApp({
+      root: document.querySelector<HTMLElement>("#app")!,
+      runtimeClient,
+      pageContextResolver: async () => supportedContext(),
+    });
+
+    await app.load();
+
+    expect(document.body.innerHTML).toContain(
+      '<p class="m-0 text-[18px] font-semibold leading-[22px] text-text-dark">#184 Improve reports filters</p>',
+    );
+  });
+
+  it("escapes hostile issue numbers in the issue card markup", async () => {
+    const runtimeClient = createRuntimeClient({
+      snapshot: { authenticated: true, workspace: { id: "workspace-alpha", name: "Workspace Alpha" }, currentTimer: null, errorMessage: null, user: { displayName: "Alexey", email: "alexey@example.com" } },
+    });
+    const app = createPopupApp({
+      root: document.querySelector<HTMLElement>("#app")!,
+      runtimeClient,
+      pageContextResolver: async () => ({
+        ...supportedContext(),
+        issueNumber: '184"><svg onload=alert(1)>' as unknown as number,
+      }),
+    });
+
+    await app.load();
+
+    const cardHeading = document.body.querySelector<HTMLParagraphElement>(
+      'p[class="m-0 text-[18px] font-semibold leading-[22px] text-text-dark"]',
+    );
+
+    expect(cardHeading?.textContent).toBe('#184"><svg onload=alert(1)> Improve reports filters');
+    expect(cardHeading?.querySelectorAll("svg")).toHaveLength(0);
+  });
+
   it("renders the avatar from the snapshot user when no timer is running", async () => {
     const runtimeClient = createRuntimeClient({
       snapshot: {

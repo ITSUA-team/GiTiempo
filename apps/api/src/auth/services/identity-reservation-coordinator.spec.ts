@@ -13,8 +13,10 @@ import { firebaseSubjectBindings as bindingsTable } from '../schemas/firebase-su
 import { FirebaseAdminAuthError } from './firebase-admin.interface';
 import {
   IdentityReservationCoordinator,
+  IDENTITY_RESERVATION_LOCK_TIMEOUT_MS,
   type IdentityReservationUserLookups,
 } from './identity-reservation-coordinator';
+import { RegistrationIdentityTakenError } from './registration-error-factories';
 
 const pgDialect = new PgDialect();
 
@@ -99,8 +101,11 @@ describe('IdentityReservationCoordinator', () => {
   });
 
   describe('lockIdentityReservationKeys', () => {
-    it('executes deduplicated keys in sorted order under the identity prefix', async () => {
-      const execute = vi.fn().mockResolvedValue(undefined);
+    it('bounds every advisory wait with SET LOCAL lock_timeout and executes deduplicated keys in sorted order', async () => {
+      const commands: unknown[] = [];
+      const execute = vi.fn(async (command: unknown) => {
+        commands.push(command);
+      });
       const tx = { execute } as unknown as Pick<DrizzleDB, 'execute'>;
 
       await coordinator.lockIdentityReservationKeys(tx, [
@@ -109,9 +114,22 @@ describe('IdentityReservationCoordinator', () => {
         'uid:b',
       ]);
 
-      expect(execute).toHaveBeenCalledTimes(2);
-      expect(lockKeyOf(execute.mock.calls[0]![0])).toBe('identity:email:a');
-      expect(lockKeyOf(execute.mock.calls[1]![0])).toBe('identity:uid:b');
+      // Each advisory acquisition is preceded by its own SET LOCAL: the
+      // bounded wait breaks the cross-path lock-order inversion with invite
+      // resend (row lock before advisory), whose accept-then-resend
+      // interleaving would otherwise hang both paths forever.
+      expect(execute).toHaveBeenCalledTimes(4);
+      const firstBound = pgDialect.sqlToQuery(commands[0] as SQL);
+      const secondBound = pgDialect.sqlToQuery(commands[2] as SQL);
+      expect(firstBound.sql).toBe(
+        `SET LOCAL lock_timeout = ${IDENTITY_RESERVATION_LOCK_TIMEOUT_MS}`,
+      );
+      expect(firstBound.params).toEqual([]);
+      expect(secondBound.sql).toBe(
+        `SET LOCAL lock_timeout = ${IDENTITY_RESERVATION_LOCK_TIMEOUT_MS}`,
+      );
+      expect(lockKeyOf(commands[1])).toBe('identity:email:a');
+      expect(lockKeyOf(commands[3])).toBe('identity:uid:b');
     });
   });
 
@@ -148,7 +166,7 @@ describe('IdentityReservationCoordinator', () => {
   });
 
   describe('reserveRegistrationIdentity', () => {
-    it('refuses when the email already has a local user', async () => {
+    it('signals a taken identity when the email already has a local user', async () => {
       lookups.findUserByEmail.mockResolvedValueOnce({ id: 'user-1' });
       db.transaction.mockImplementation(async (callback) =>
         callback({
@@ -163,11 +181,32 @@ describe('IdentityReservationCoordinator', () => {
           workspaceName: 'Acme',
           ownerAcknowledgement: true,
         }),
-      ).rejects.toBeInstanceOf(ConflictException);
+      ).rejects.toBeInstanceOf(RegistrationIdentityTakenError);
       expect(lookups.findUserByEmail).toHaveBeenCalledWith(
         'user@example.com',
         expect.anything(),
       );
+    });
+
+    it('refuses while another purpose already reserves the email', async () => {
+      const tx = {
+        execute: vi.fn().mockResolvedValue(undefined),
+        select: createSelectMock([
+          [{ ...reservationRow, purpose: 'invitation', state: 'reserved' }],
+        ]),
+      };
+      db.transaction.mockImplementation(async (callback) =>
+        callback(tx as never),
+      );
+
+      await expect(
+        coordinator.reserveRegistrationIdentity({
+          email: 'user@example.com',
+          displayName: 'User',
+          workspaceName: 'Acme',
+          ownerAcknowledgement: true,
+        }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
 
     it.each([{ state: 'reserved' }, { state: 'confirmed' }])(
@@ -656,7 +695,11 @@ describe('IdentityReservationCoordinator', () => {
           const auditValues: unknown[] = [];
           await callback({
             execute: vi.fn(async (command: unknown) => {
-              lockKeys.push(lockKeyOf(command));
+              // Only advisory-lock commands carry an identity key; the SET
+              // LOCAL lock_timeout prelude is asserted in the
+              // lockIdentityReservationKeys describe.
+              const key = lockKeyOf(command);
+              if (key !== null) lockKeys.push(key);
             }),
             select: vi.fn(() => ({
               from: vi.fn((table: unknown) => {

@@ -21,6 +21,7 @@ import {
   workspaceSettings,
   workspaces,
 } from '../src/db/schema';
+import { registerThroughVerification } from './helpers/registration';
 import { GithubAccountOauthClientService } from '../src/github/services/github-account-oauth-client.service';
 import { AuthService } from '../src/auth/services/auth.service';
 import type { FakeFirebaseAdminService } from '../src/auth/services/firebase-admin.fake';
@@ -370,17 +371,12 @@ describe('manual HTTP acceptance: GitHub sign-in handoff', () => {
   it('does not let a verified GitHub email adopt an unverified manual-registration account', async () => {
     const email = `github-preclaim-${randomUUID()}@example.test`;
     const githubUserId = String(9_250_000_000_000 + Date.now());
-    await request(app.getHttpServer())
-      .post('/auth/register')
-      .set('X-Forwarded-For', `10.44.${Date.now() % 250}.1`)
-      .send({
-        email,
-        fullName: 'Manual Preclaim Victim',
-        ownerAcknowledgement: true,
-        password: 'password123',
-        workspaceName: `Manual Preclaim ${randomUUID()}`,
-      })
-      .expect(201);
+    const registered = await registerThroughVerification(app, db, {
+      email,
+      fullName: 'Manual Preclaim Victim',
+      workspaceName: `Manual Preclaim ${randomUUID()}`,
+    });
+    expect(registered.status).toBe(200);
     const [manualUser] = await db
       .select()
       .from(users)
