@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent } from 'vue';
 
 import { type TimeEntryResponse } from '@gitiempo/shared';
-import { PANEL_FIT_BUTTONBAR_CLASS } from '@gitiempo/web-shared';
+import { giTiempoDatePickerPt } from '@gitiempo/web-config/theme';
+import { PANEL_FIT_BUTTONBAR_CLASS, PANEL_OVERFLOW_STYLE } from '@gitiempo/web-shared';
 import type * as WebShared from '@gitiempo/web-shared';
 
 const fitDatePickerPanelToViewport = vi.hoisted(() => vi.fn());
@@ -77,6 +78,7 @@ interface PanelFitPt {
   hour?: unknown;
   minute?: unknown;
   panel?: { class?: string; style?: Record<string, string> };
+  pcInputText?: { root?: Record<string, unknown> };
   second?: unknown;
 }
 
@@ -107,14 +109,11 @@ describe('ManagedEntryDialog picker panel fit', () => {
 
     for (const picker of [startPicker, endPicker]) {
       const pt = ptOf(picker!);
-      expect(pt.panel?.style).toEqual({ maxHeight: 'calc(100dvh - 2rem)', overflowY: 'auto' });
-      expect(pt.panel?.class).toContain('border-divider');
-      expect(pt.panel?.class).toContain('bg-surface-primary');
-      expect(pt.panel?.class).toContain('rounded-md');
-      expect(pt.panel?.class).toContain('shadow-popover');
-      expect(pt.buttonbar?.class).toContain('border-divider');
-      expect(pt.buttonbar?.class).toContain('border-t pt-3');
+      expect(pt.panel?.style).toEqual(PANEL_OVERFLOW_STYLE);
+      expect(pt.panel?.class).toContain(giTiempoDatePickerPt.panel.class);
+      expect(pt.buttonbar?.class).toContain(giTiempoDatePickerPt.buttonbar.class);
       expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
+      expect(pt.pcInputText?.root?.['aria-required']).toBe(true);
       expect(typeof pt.hour).toBe('function');
       expect(typeof pt.minute).toBe('function');
       expect(typeof pt.second).toBe('function');

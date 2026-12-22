@@ -48,6 +48,9 @@ function place(element: HTMLElement, rect: DOMRect): void {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  // A resize after cleanup lets any leaked panel-fit listeners self-remove
+  // against the (now disconnected) panels their fixtures hold.
+  window.dispatchEvent(new Event("resize"));
 });
 
 describe("date-picker-panel-fit", () => {
@@ -207,7 +210,7 @@ describe("date-picker-panel-fit", () => {
     expect(panel.style.top).toBe("");
   });
 
-  it("re-applies the fit after the overlay settles (late scroll, layout, or enter animation)", () => {
+  it("re-applies the fit from live viewport geometry after the overlay settles", () => {
     vi.stubGlobal("innerHeight", 800);
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "setTimeout"] });
     try {
@@ -226,18 +229,25 @@ describe("date-picker-panel-fit", () => {
       expect(panel.style.maxHeight).toBe("592px");
       expect(panel.style.top).toBe("8px");
 
-      // The overlay settles after the first fit: the panel now hangs past the
-      // bottom edge (focus scroll-into-view or a late max-height layout).
+      // The overlay settles after the first fit: focus scroll-into-view moves
+      // the page and a portrait-to-landscape-style rotation shrinks the
+      // viewport, so a re-fit must recompute from the changed live geometry
+      // instead of replaying the first pass's strings.
+      vi.advanceTimersByTime(150);
+
       place(
         panel,
         makeRect({ top: 500, bottom: 1100, height: 600, width: 375 }),
       );
+      vi.stubGlobal("innerHeight", 700);
+      vi.stubGlobal("scrollY", 120);
 
-      vi.advanceTimersByTime(350);
+      vi.advanceTimersByTime(200);
       vi.runOnlyPendingTimers();
 
-      expect(panel.style.maxHeight).toBe("592px");
-      expect(panel.style.top).toBe("192px");
+      // below = 700 - 200 - 8 = 492; top clamped to 120 + 700 - 600 - 8 = 212
+      expect(panel.style.maxHeight).toBe("492px");
+      expect(panel.style.top).toBe("212px");
     } finally {
       document.body.innerHTML = "";
       vi.useRealTimers();
@@ -298,6 +308,94 @@ describe("date-picker-panel-fit", () => {
       vi.advanceTimersByTime(350);
       vi.runOnlyPendingTimers();
 
+      expect(panel.style.top).toBe("8px");
+    } finally {
+      document.body.innerHTML = "";
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps re-fitting on window resize while the panel is connected without rebinding listeners", () => {
+    vi.stubGlobal("innerHeight", 800);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "setTimeout"] });
+    try {
+      const { instance, input, panel } = createFixture();
+      document.body.appendChild(panel);
+      place(
+        input,
+        makeRect({ top: 100, bottom: 200, height: 100, width: 375, right: 375 }),
+      );
+      place(
+        panel,
+        makeRect({ top: -40, bottom: 560, height: 600, width: 375 }),
+      );
+      const addSpy = vi.spyOn(window, "addEventListener");
+
+      fitDatePickerPanelToViewport(instance);
+      expect(panel.style.maxHeight).toBe("592px");
+      expect(panel.style.top).toBe("8px");
+      const bindingsAtFirstFit = addSpy.mock.calls.length;
+
+      vi.advanceTimersByTime(350);
+      vi.runOnlyPendingTimers();
+      expect(panel.style.maxHeight).toBe("592px");
+      expect(panel.style.top).toBe("8px");
+
+      // A repeated fit for the same open panel must not rebind listeners.
+      fitDatePickerPanelToViewport(instance);
+      expect(addSpy.mock.calls.length).toBe(bindingsAtFirstFit);
+
+      // Rotation-style viewport change: the live re-fit caps to the new
+      // smaller viewport.
+      vi.stubGlobal("innerHeight", 500);
+      window.dispatchEvent(new Event("resize"));
+
+      // below = 500 - 200 - 8 = 292, top re-clamped to the same gutter
+      expect(panel.style.maxHeight).toBe("292px");
+      expect(panel.style.top).toBe("8px");
+    } finally {
+      document.body.innerHTML = "";
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not write styles on resize after the panel disconnects and unbinds the listeners", () => {
+    vi.stubGlobal("innerHeight", 800);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "setTimeout"] });
+    try {
+      const { instance, input, panel } = createFixture();
+      document.body.appendChild(panel);
+      place(
+        input,
+        makeRect({ top: 100, bottom: 200, height: 100, width: 375, right: 375 }),
+      );
+      place(
+        panel,
+        makeRect({ top: -40, bottom: 560, height: 600, width: 375 }),
+      );
+      const removeSpy = vi.spyOn(window, "removeEventListener");
+
+      fitDatePickerPanelToViewport(instance);
+      vi.advanceTimersByTime(350);
+      vi.runOnlyPendingTimers();
+      // Every deferred pass was an up-to-date no-op, so no teardown has run.
+      expect(removeSpy).not.toHaveBeenCalled();
+      expect(panel.style.maxHeight).toBe("592px");
+      expect(panel.style.top).toBe("8px");
+
+      panel.remove();
+      window.dispatchEvent(new Event("resize"));
+
+      expect(removeSpy).toHaveBeenCalledWith("resize", expect.any(Function));
+      expect(removeSpy).toHaveBeenCalledWith(
+        "orientationchange",
+        expect.any(Function),
+      );
+
+      // A later resize stays inert: the last applied fit is untouched and the
+      // listeners are already gone.
+      window.dispatchEvent(new Event("resize"));
+      expect(panel.style.maxHeight).toBe("592px");
       expect(panel.style.top).toBe("8px");
     } finally {
       document.body.innerHTML = "";
