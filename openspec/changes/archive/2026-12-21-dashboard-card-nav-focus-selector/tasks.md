@@ -69,7 +69,7 @@
 - [x] 11.3 Run `pnpm --filter @gitiempo/web-shared lint && typecheck && test` and verify shared package health (month helpers change).
 - [x] 11.4 If `packages/web-shared` changed, run `pnpm --filter admin-web lint && typecheck && test` to verify both SPAs (per root AGENTS.md cross-app frontend rules).
 - [x] 11.5 Run `openspec validate --strict` for this change and verify it passes.
-- [ ] 11.6 Manual desktop and mobile QA: verify all card links navigate correctly, keyboard focus/select operation works, new-tab opening works, Back/Forward/reload preserves filters and focus period, and no unintended timer/edit actions trigger from card clicks.
+- [x] 11.6 Manual desktop and mobile QA: verify all card links navigate correctly, keyboard focus/select operation works, new-tab opening works, Back/Forward/reload preserves filters and focus period, and no unintended timer/edit actions trigger from card clicks.
 
 ## Workflow follow-up
 
