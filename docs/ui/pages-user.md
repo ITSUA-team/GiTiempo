@@ -225,23 +225,37 @@ The approved `.pen` auth screens (user login, admin login, and both register scr
 
 - `/register` renders as a standalone unauthenticated route-level page outside the authenticated app shell.
 - The register page does not render the sidebar, top-bar timer surface, or in-shell workspace navigation.
-- Use the approved `Register New Workflow` `.pen` screen as the desktop parity source and `Register New Workflow Mobile` as the mobile parity source.
-- The page creates the first workspace owner account for a new workspace only after an approved backend/API registration contract exists. It does not replace invite acceptance for members joining an existing workspace.
+- Use the approved `Register New Workflow` `.pen` screen as the desktop parity source and `Register New Workflow Mobile` as the mobile parity source. The approved frames predate the two-step email-verification flow: keep the frames' panel shell, titles, action row, and visual language while the default field set shrinks to the work email below. The inbox confirmation state and the completion page have no dedicated approved frames and follow the documented states plus the shared auth-page visual language.
+- The page creates the first workspace owner account for a new workspace in two steps: `/register` collects the work email only, and the emailed verification link opens the completion page that collects the remaining fields. It does not replace invite acceptance for members joining an existing workspace.
 - The left desktop brand panel explains the new-workspace flow: create owner account, name the workspace, continue to dashboard.
-- The mobile layout keeps the same content hierarchy while stacking the brand header, fields, owner acknowledgement, and actions in one column.
-- The main panel title is `Create workspace` with helper copy explaining that the account becomes the initial workspace owner after registration succeeds.
-- The default form fields are ordered `Work email`, `Full name`, `Workspace name`, `Password`, then `Confirm password`.
-- Password fields use PrimeVue `<Password>` controls with feedback disabled unless a later approved password-strength requirement adds explicit feedback behavior.
-- The owner acknowledgement checkbox follows the password fields and must be checked before submission. Desktop copy is `I agree to receive workspace email and accept the workspace owner responsibility.`
-- The primary action is `Create workspace`.
+- The mobile layout keeps the same content hierarchy while stacking the brand header, email field, and actions in one column.
+- The main panel title is `Create workspace` with helper copy explaining that a verification link is sent to finish creating the first workspace owner account.
+- Step 1 collects only the `Work email` field. The form does not ask for `Full name`, `Workspace name`, `Password`, password confirmation, or the owner acknowledgement on this page; those fields live on the completion page.
+- The primary action is `Create workspace`. Submitting sends the email-only verification request (`POST /auth/register` with `{ email }`) through the shared typed client.
 - The secondary account action is an inline `Sign in` link for existing users. It navigates to `/login` and does not compete visually with the primary action.
+- A successful step-1 submission switches the register panel to the inbox confirmation state: title `Check your email`, the submitted address highlighted inline, and a `Resend verification email` action that re-submits the same address through the same initial endpoint. The confirmation replaces the form in the same panel, and the resend cooldown is enforced server-side with no extra HTTP feedback.
+- Step 1 never establishes a session: no access token, refresh token, or authenticated state is stored, and the user remains outside the authenticated app shell. Registration establishes the session only on the completion page after email ownership is proven.
 - Do not add Google sign-up, invite acceptance, or password setup actions to this page unless docs, specs, and design are updated together.
-- Registration implementation must use a shared contract-facing validation schema and a typed frontend API client once the backend/API contract exists. Do not create an ad hoc route-local fetch path for this workflow.
+- Registration step 1 implementation must use a shared contract-facing validation schema and a typed frontend API client; do not create an ad hoc route-local fetch path for this workflow.
 - The page must not ship as a disabled placeholder. If the registration backend is unavailable, the route should remain unregistered or intentionally gated until the approved contract exists.
-- While registration is submitting, keep the panel shape stable, show loading on `Create workspace`, and prevent duplicate submissions.
-- Successful registration should establish the normal app session from the approved registration response and redirect to the dashboard.
-- Registration errors stay inline in the panel and should also use toast feedback for failed submission. Required mapped cases once backend support exists: duplicate email, weak password, invalid workspace name, rate limiting, and registration service unavailable. Duplicate workspace labels are valid and do not produce a registration error.
-- Query and form tests should cover default render, required-field validation, owner acknowledgement validation, duplicate-submit prevention, successful dashboard redirect, existing-account navigation, and each mapped backend error once implementation begins.
+- While a step-1 request is submitting, keep the panel shape stable, show loading on `Create workspace`, and prevent duplicate submissions. While a resend is in flight, show loading on `Resend verification email` and prevent duplicate resends.
+- Step-1 errors stay inline in the panel and should also use toast feedback for the failed submission. Required mapped cases: rate limiting and registration service unavailability. Every failure feedback stays identical regardless of the address's account state.
+- Query and form tests should cover default render, email-only field set, required and invalid-email validation, duplicate-submit prevention, successful inbox confirmation with no credential stored, resend success and resend failure feedback, and each mapped backend error.
+
+## Register Completion Page
+
+- `/register/complete/:token` renders as a standalone unauthenticated route-level page outside the authenticated app shell, using the same split layout and register intro panel as `/register`.
+- No dedicated approved `.pen` frame exists for the completion page. Follow the documented states below and the shared auth-page visual language; no new frame or layout redesign is required for these corrections.
+- The page is addressed by the opaque verification token as a path segment from the verification email. Opening the page MUST NOT consume the token: mount calls only the read-only preview (`GET /auth/registration/verification/:token`), and the token stays claimable until the completion submission claims it server-side.
+- Initial state: keep the panel shape stable and show copy `Checking registration link...` while the preview resolves.
+- Invalid-token state: show title `Registration link is not valid`, generic helper copy that the link is invalid or expired, and a primary action `Back to register`. The copy does not distinguish expired, used, or unknown tokens.
+- Ready state: show a soft accent notice `Completing registration for <email>` with the pending verification email read-only (it is not an editable input), then the main panel title `Create workspace`, helper copy, and fields ordered `Full name`, `Workspace name`, `Password`, then `Confirm password`, followed by the owner acknowledgement checkbox with desktop copy `I agree to receive workspace email and accept the workspace owner responsibility.`
+- Password fields use PrimeVue `<Password>` controls with feedback disabled. The password minimum matches the shared completion payload (`8` characters), and the confirmation must match before submission.
+- The primary action is `Create workspace`. Submitting sends `POST /auth/complete-registration` with `{ token, fullName, workspaceName, password, ownerAcknowledgement }` through the shared typed client; the confirmation password never leaves the browser.
+- A successful completion establishes the normal app session from the returned token pair (the same token-storage path as login) and redirects to the dashboard.
+- While a completion submission is in flight, keep the panel shape stable, show loading on `Create workspace`, and prevent duplicate submissions.
+- Completion errors stay inline in the panel without navigating away, and no credential is stored for any failure state. Required mapped cases: generic token failure (`invalid_verification_token`, with a `Request a new link` action back to `/register`), claimed address (`email_registered_elsewhere`, guiding to sign in instead), weak password, invalid workspace name, and throttling. Failure feedback classifies the reason generically and never exposes why the token was unusable beyond that classification.
+- Query and form tests should cover the preview-on-mount without token consumption, the checking, ready, and invalid states, required-field and confirmation validation, duplicate-submit prevention, successful session entry with dashboard redirect, and each mapped completion failure without stored credentials.
 
 ## Invite Accept Page
 
@@ -277,7 +291,7 @@ The approved `.pen` auth screens (user login, admin login, and both register scr
 - No dedicated approved `.pen` frame exists for invite password setup. Follow the documented states below and the shared auth-page visual language; no new frame or layout redesign is required for these corrections.
 - The page handles Firebase password reset/setup action links in app UI while still using Firebase Auth as the password authority.
 - The page MUST NOT send raw passwords to GiTiempo APIs. Password validation and reset confirmation happen only through the Firebase browser SDK with `verifyPasswordResetCode` and `confirmPasswordReset`.
-- Password length policy: the new password must be at least 8 characters, matching the shared `newPasswordSchema` minimum (Reset Password Landing Page) and `registerFormSchema` minimum (Create Workspace form). A shorter password is rejected inline with the message `Password must be at least 8 characters.` and does not call `confirmPasswordReset` or show a toast.
+- Password length policy: the new password must be at least 8 characters, matching the shared `newPasswordSchema` minimum (Reset Password Landing Page) and `registerCompleteFormSchema` minimum (Register Completion Page). A shorter password is rejected inline with the message `Password must be at least 8 characters.` and does not call `confirmPasswordReset` or show a toast.
 - The page reads the Firebase `oobCode` from the action link and validates it before showing the password form.
 - If the action link contains a `continueUrl`, preserve its invite token and use it as the post-success return target. The expected success target is `/invites/accept?token=...`.
 - Initial state: keep the panel shape stable while validating the action code and show copy `Checking password setup link...`.

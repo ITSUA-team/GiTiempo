@@ -1,6 +1,8 @@
 import { computed, defineComponent, ref, toValue, type MaybeRefOrGetter, type Ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import Dialog from 'primevue/dialog';
+import DatePicker from 'primevue/datepicker';
 import PrimeVue from 'primevue/config';
 import ConfirmationService from 'primevue/confirmationservice';
 import type * as VueRouter from 'vue-router';
@@ -26,6 +28,8 @@ import { createTestQueryPlugin } from '@/test/query-client';
 import { useAuthStore } from '@/stores/auth';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 
+import InvoiceMoveToolbar from '@/components/invoices/InvoiceMoveToolbar.vue';
+import InvoicesTable from '@/components/invoices/InvoicesTable.vue';
 import InvoicesView from './InvoicesView.vue';
 
 const mobileViewportMock = vi.hoisted(() => ({
@@ -340,11 +344,13 @@ const ListPaginationStub = {
 const InvoicesTableStub = {
   name: 'InvoicesTable',
   emits: [
+    'clear-filters',
     'create-invoice',
     'row-click',
     'update:filters',
   ],
   props: {
+    hasActiveFilters: Boolean,
     emptyDescription: { type: String, required: true },
     filterOptions: { type: Object, required: true },
     filters: { type: Object, required: true },
@@ -455,7 +461,7 @@ const InvoiceCreateDialogStub = defineComponent({
 });
 
 function mountInvoicesView(
-  options: { role?: WorkspaceRoleFixture } = {},
+  options: { role?: WorkspaceRoleFixture; realTable?: boolean; realPagination?: boolean } = {},
 ) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -466,11 +472,14 @@ function mountInvoicesView(
 
   return mount(InvoicesView, {
     global: {
+      directives: { tooltip: {} },
       plugins: [pinia, ConfirmationService, [PrimeVue, giTiempoPrimeVueOptions], createTestQueryPlugin()],
       stubs: {
         InvoiceCreateDialog: InvoiceCreateDialogStub,
-        InvoicesTable: InvoicesTableStub,
-        ListPagination: ListPaginationStub,
+        InvoicesTable: options.realTable ? false : InvoicesTableStub,
+        RouterLink: true,
+        Teleport: true,
+        ListPagination: options.realPagination ? false : ListPaginationStub,
       },
     },
   });
@@ -778,58 +787,201 @@ describe('InvoicesView', () => {
     expect(wrapper.find('[data-testid="invoices-table"]').exists()).toBe(true);
   });
 
-  it('shows a clear-filters action on the error card when filters are active', async () => {
-    stubInvoicesData(createLoadedInvoicesData());
-    const wrapper = mountInvoicesView();
-    await flushPromises();
-
-    expect(
-      wrapper.find('[data-testid="invoices-clear-filters"]').exists(),
-    ).toBe(false);
-
-    await wrapper
-      .get('[data-testid="invoices-search-intent"]')
-      .trigger('click');
-
-    stubInvoicesData({
-      initialLoaded: false,
-      invoices: undefined,
-      loadError: new ApiError('Search query too long', { status: 400 }),
-      stats: undefined,
-    });
-    await flushPromises();
-
-    const clearButton = wrapper.get('[data-testid="invoices-clear-filters"]');
-    expect(clearButton.text()).toBe('Clear filters');
-
-    await clearButton.trigger('click');
-
-    stubInvoicesData(createLoadedInvoicesData());
-    await flushPromises();
-
-    const table = wrapper.findComponent({ name: 'InvoicesTable' });
-    expect(table.props('filters').search).toBe('');
-    expect(table.props('filters').projectId).toBeNull();
-    expect(table.props('filters').status).toBeNull();
-    expect(table.props('filters').dateFrom).toBeNull();
-    expect(table.props('filters').dateTo).toBeNull();
-    const pagination = wrapper.findComponent({ name: 'ListPagination' });
-    expect(pagination.props('currentPage')).toBe(1);
+  it.each(['list', 'stats', 'projects'])('keeps a single reset and retry during a %s failure', async (failure) => {
+    const { useInvoicesData } = await vi.importActual<typeof InvoicesData>(
+      '@/composables/invoices/useInvoicesData',
+    );
+    testMocks.useInvoicesData.mockImplementationOnce(useInvoicesData);
+    const error = new ApiError('Unavailable', { status: 500 });
+    testMocks.listInvoices.mockResolvedValue(createListResponse([]));
+    testMocks.getInvoiceStats.mockResolvedValue(createStatsResponse());
+    if (failure === 'projects') vi.mocked(adminProjectsClient.listProjects).mockRejectedValueOnce(error);
+    if (failure === 'stats') testMocks.getInvoiceStats.mockRejectedValueOnce(error);
+    const wrapper = mountInvoicesView({ realTable: true });
+    try {
+      await flushPromises();
+      const search = wrapper.get('input[data-filter-search]');
+      if (failure === 'list') testMocks.listInvoices.mockRejectedValueOnce(error);
+      await search.setValue('orion');
+      const card = failure === 'projects' ? '[data-testid="invoices-projects-error"]' : '[data-testid="invoices-load-error"]';
+      await vi.waitFor(() => expect(wrapper.find(card).exists()).toBe(true));
+      expect(wrapper.get('input[data-filter-search]').element).toBe(search.element);
+      for (const field of ['project', 'period', 'status']) {
+        expect(wrapper.find(`[data-testid="invoices-table-${field}-filter"]`).exists()).toBe(true);
+      }
+      expect(wrapper.findAll('[data-testid="invoices-clear-filters"]')).toHaveLength(1);
+      expect(wrapper.get(card).find('button').exists()).toBe(true);
+      await wrapper.get('[data-testid="invoices-clear-filters"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.getComponent(InvoicesTable).emitted('clear-filters')).toEqual([[]]);
+      expect(wrapper.find('[data-testid="invoices-clear-filters"]').exists()).toBe(false);
+      if (failure !== 'list') expect(wrapper.get(card).find('button').exists()).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  it('does not show a clear-filters action on the error card when no filters are active', async () => {
+  it.each([false, true])(
+    'resets a later Ungrouped page once, dropping selection and move targets (stale cache: %s)',
+    async (staleCache) => {
+      const { useInvoicesData } = await vi.importActual<typeof InvoicesData>(
+        '@/composables/invoices/useInvoicesData',
+      );
+      testMocks.useInvoicesData.mockImplementationOnce(useInvoicesData);
+      const matchingInvoices = Array.from({ length: 21 }, (_, index) =>
+        createInvoiceItem({
+          id: `22222222-2222-4222-8222-${String(index + 1).padStart(12, '0')}`,
+          groupId: null,
+          status: 'paid',
+          title: `Orion invoice ${index + 1}`,
+        }),
+      );
+      const pageTwoInvoice = matchingInvoices[20]!;
+      const groupId = '55555555-5555-4555-8555-555555555555';
+      const invoices = [
+        ...matchingInvoices,
+        ...([
+          { groupId, title: 'Orion grouped' },
+          { status: 'draft', title: 'Orion draft' },
+          { dateFrom: '2026-03-31', title: 'Orion early' },
+          { dateTo: '2026-05-01', title: 'Orion late' },
+          { projectId: '66666666-6666-4666-8666-666666666666', title: 'Orion other project' },
+          { title: 'Different title' },
+        ] satisfies Partial<InvoiceListItem>[]).map((overrides, index) =>
+          createInvoiceItem({
+            ...matchingInvoices[0],
+            id: `22222222-2222-4222-8222-${String(index + 22).padStart(12, '0')}`,
+            ...overrides,
+          }),
+        ),
+      ];
+      testMocks.listInvoices.mockImplementation(async (query: InvoiceListQuery) => {
+        const { page = 1, limit = 20, search, status, projectId, dateFrom, dateTo, groupId } = query;
+        const matches = invoices.filter(invoice =>
+          (!groupId || (groupId === 'ungrouped' ? !invoice.groupId : invoice.groupId === groupId)) &&
+          (!projectId || invoice.projectId === projectId) &&
+          (!status || invoice.status === status) &&
+          (!dateFrom || invoice.dateFrom >= dateFrom) &&
+          (!dateTo || invoice.dateTo <= dateTo) &&
+          (!search || invoice.title.toLowerCase().includes(search.toLowerCase())),
+        );
+        return {
+          items: matches.slice((page - 1) * limit, page * limit),
+          meta: { page, limit, total: matches.length, totalPages: Math.ceil(matches.length / limit) },
+        };
+      });
+      testMocks.listGroups.mockResolvedValue({
+        groups: [{ id: groupId, name: 'Saved group', count: 1 }],
+        allCount: invoices.length,
+        ungroupedCount: invoices.length - 1,
+      });
+      testMocks.getInvoiceStats.mockResolvedValue(createStatsResponse());
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+
+      const wrapper = mountInvoicesView({ realTable: true, realPagination: true });
+      try {
+        await flushPromises();
+        await wrapper.findAll('button').find(b => b.text().includes('Ungrouped'))!.trigger('click');
+        await flushPromises();
+        const table = wrapper.getComponent(InvoicesTable);
+        await wrapper.get('input[data-filter-search]').setValue('   ');
+        expect(table.props('hasActiveFilters')).toBe(false);
+        table.vm.$emit('update:filters', { search: 'orion', status: 'paid', projectId, dateFrom: '2026-04-01', dateTo: '2026-04-30' });
+        await flushPromises();
+        const paginator = () => wrapper.get('[data-testid="list-pagination"]');
+        await paginator().get('[aria-label="Next page"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listInvoices).toHaveBeenLastCalledWith({
+          page: 2, limit: 20, groupId: 'ungrouped', search: 'orion', status: 'paid', projectId,
+          dateFrom: '2026-04-01', dateTo: '2026-04-30',
+        });
+        expect(paginator().get('[aria-current="page"]').text()).toBe('2');
+        expect(table.props('rows').map(row => row.id)).toEqual([pageTwoInvoice.id]);
+        await wrapper.get(`input[aria-label="Select invoice ${pageTwoInvoice.title}"]`).setValue(true);
+        expect(table.props('selection')).toEqual([pageTwoInvoice.id]);
+        await wrapper.get('[aria-label="Move to group"]').trigger('click');
+        const dialog = wrapper.getComponent(InvoiceMoveToolbar).getComponent(Dialog);
+        expect(dialog.props('visible')).toBe(true);
+
+        if (staleCache) {
+          vi.setSystemTime(Date.now() + 30_000);
+        }
+
+        testMocks.listInvoices.mockClear();
+        await wrapper.get('[data-testid="invoices-clear-filters"]').trigger('click');
+        await flushPromises();
+
+        if (staleCache) {
+          expect(testMocks.listInvoices).toHaveBeenCalledExactlyOnceWith({
+            groupId: 'ungrouped',
+            page: 1,
+            limit: 20,
+            projectId: undefined,
+            status: undefined,
+            dateFrom: undefined,
+            dateTo: undefined,
+            search: undefined,
+          });
+        } else {
+          expect(testMocks.listInvoices).not.toHaveBeenCalled();
+        }
+
+        expect(dialog.props('visible')).toBe(false);
+        expect(paginator().get('[aria-current="page"]').text()).toBe('1');
+        expect(table.props('rows').map(row => row.id)).toEqual(
+          matchingInvoices.slice(0, 20).map(invoice => invoice.id),
+        );
+        expect(table.props('selection')).toEqual([]);
+        expect(table.props('filters')).toEqual({ search: '', projectId: null, status: null, dateFrom: null, dateTo: null });
+      } finally {
+        wrapper.unmount();
+        vi.useRealTimers();
+      }
+    }, 30000);
+
+  it('clears the period independently and discards a pending range on reset', async () => {
+    const wrapper = mountInvoicesView({ realTable: true });
+    try {
+      await flushPromises();
+      const table = wrapper.getComponent(InvoicesTable);
+      table.vm.$emit('update:filters', { search: 'orion', dateFrom: '2026-04-01', dateTo: '2026-04-30' });
+      await flushPromises();
+      await wrapper.get('[aria-label="Clear date range"]').trigger('click');
+      expect(table.props('filters')).toMatchObject({ search: 'orion', dateFrom: null, dateTo: null });
+      const picker = wrapper.getComponent(DatePicker);
+      picker.vm.$emit('show');
+      picker.vm.$emit('update:modelValue', [new Date(2026, 3, 4), null]);
+      await flushPromises();
+      await wrapper.get('[data-testid="invoices-clear-filters"]').trigger('click');
+      picker.vm.$emit('hide');
+      await flushPromises();
+      await wrapper.get('input[aria-label="Filter invoices by period"]').trigger('focus');
+      wrapper.getComponent(DatePicker).vm.$emit('show');
+      await flushPromises();
+      await wrapper.get('[data-testid="date-range-cancel"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.getComponent(DatePicker).props('modelValue')).toBeNull();
+      expect(table.props('filters')).toMatchObject({ search: '', dateFrom: null, dateTo: null });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps reset hidden during errors when no filters are active', async () => {
     stubInvoicesData({
       initialLoaded: false,
       invoices: undefined,
       loadError: new ApiError('Server error', { status: 500 }),
       stats: undefined,
     });
-    const wrapper = mountInvoicesView();
+    const wrapper = mountInvoicesView({ realTable: true });
     await flushPromises();
 
     expect(
       wrapper.find('[data-testid="invoices-clear-filters"]').exists(),
     ).toBe(false);
+    wrapper.unmount();
   });
 
   it('shows the empty state description when no invoices are returned', async () => {

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { getRegistrationValidationCode } from './registration-errors';
+import {
+  getRegistrationValidationCode,
+  REGISTRATION_ERROR_MESSAGES,
+} from './registration-errors';
+
+describe('REGISTRATION_ERROR_MESSAGES', () => {
+  it('no longer exposes a duplicate_email response message', () => {
+    expect(REGISTRATION_ERROR_MESSAGES).not.toHaveProperty('duplicate_email');
+  });
+});
 
 describe('getRegistrationValidationCode', () => {
   it('maps password-only validation issues to weak_password', () => {

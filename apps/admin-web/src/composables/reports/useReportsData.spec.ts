@@ -1794,6 +1794,45 @@ describe('useReportsData org-scope retention and startup promotion', () => {
     expect(reports.summary.value.totalSeconds).toBe(17);
   });
 
+  it('restores the authorized rows and summary when both report scopes clear together', async () => {
+    const selection = ref<{ organizationIds: string[] | null; projectIds: string[] | null }>({
+      organizationIds: null,
+      projectIds: null,
+    });
+    const reportsClient = createReportsClientMocks();
+    const { reports } = mountReports({
+      enabled: ref(true),
+      membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(organizations),
+      projectsClient: { listProjects: vi.fn().mockResolvedValue(projects) },
+      reportsClient,
+      scope: createScope(),
+      selectedOrganizationIds: () => selection.value.organizationIds,
+      selectedProjectIds: () => selection.value.projectIds,
+    });
+    await flushPromises();
+    const fullSummary = reports.summary.value;
+    selection.value = { organizationIds: [organizationOrionId], projectIds: [projectOrionId] };
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    expect(reportsClient.getTimeReport.mock.calls[1]?.[0]).toMatchObject({
+      organizationIds: [organizationOrionId],
+      projectIds: [projectOrionId],
+    });
+    expect(reports.summary.value.totalSeconds).toBeLessThan(fullSummary.totalSeconds);
+
+    // Expire the wider cached result so the reset has to fetch it again.
+    vi.setSystemTime(new Date('2026-05-13T12:01:00.000Z'));
+    selection.value = { organizationIds: null, projectIds: null };
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
+    const query = reportsClient.getTimeReport.mock.calls[2]?.[0];
+    expect(query?.organizationIds).toBeUndefined();
+    expect(query?.projectIds).toBeUndefined();
+    expect(reports.rows.value).toHaveLength(3);
+    expect(reports.summary.value).toEqual(fullSummary);
+  });
+
   it('promotes filter changes made during the startup loading window', async () => {
     const selection = ref<string[] | null>(null);
     const listProjects = vi.fn().mockResolvedValue(projects);

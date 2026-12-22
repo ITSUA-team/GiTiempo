@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import { RouterLink } from 'vue-router';
 import { entryListColumnPt } from '@/constants/entry-list-table';
 import { routeNames } from '@/constants/routes';
@@ -97,6 +98,14 @@ const desktopTitleRootClass =
 const mobileTitleRootClass =
   'text-brand flex w-full items-center justify-start rounded-none p-0 text-left text-[15px] leading-none font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
 
+const periodReset = ref(0);
+
+function clearFilters() {
+  // Discard any partial range even when both committed bounds are already null.
+  periodReset.value++;
+  emit('clear-filters');
+}
+
 function updateFilters(filters: InvoicesTableFilterUpdate): void {
   emit('update:filters', filters);
 }
@@ -147,6 +156,7 @@ const selectedPeriodLabel = computed(() => {
     <IconField class="min-w-0 flex-1 sm:max-w-[220px]">
       <InputIcon class="pi pi-search text-text-muted" />
       <InputText
+        data-filter-search
         :model-value="filters.search"
         aria-label="Search invoices"
         class="h-[38px] w-full"
@@ -193,6 +203,7 @@ const selectedPeriodLabel = computed(() => {
         class="text-text-dark text-[13px] font-medium @min-[50rem]/invoice-list:sr-only"
       >Period</label>
       <DateRangePicker
+        :key="periodReset"
         :model-value="periodRange"
         input-id="invoice-period-filter"
         aria-label="Filter invoices by period"
@@ -223,6 +234,16 @@ const selectedPeriodLabel = computed(() => {
         @update:model-value="updateStatusFilter"
       />
     </div>
+  </div>
+
+  <div
+    v-if="hasActiveFilters"
+    class="mb-3 flex justify-end sm:mb-4"
+  >
+    <ClearFiltersButton
+      data-testid="invoices-clear-filters"
+      @clear="clearFilters"
+    />
   </div>
 
   <slot name="bulk-actions" />
@@ -277,14 +298,6 @@ const selectedPeriodLabel = computed(() => {
         :title="hasActiveFilters ? 'No matching invoices' : 'No invoices found'"
         :description="emptyDescription"
         padding-class="p-0"
-      />
-      <Button
-        v-if="hasActiveFilters"
-        label="Clear filters"
-        severity="secondary"
-        outlined
-        data-testid="invoices-clear-filters"
-        @click="emit('clear-filters')"
       />
     </div>
   </div>

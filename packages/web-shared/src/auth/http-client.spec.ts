@@ -112,7 +112,49 @@ describe("createAuthHttpClient", () => {
     });
   });
 
-  it("posts workspace registration payloads to the register endpoint", async () => {
+  it("posts email-only step-1 registrations and tolerates the empty accepted body", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 202 }));
+    const client = createAuthHttpClient({
+      apiBaseUrl: "https://api.example.test/",
+      fetchFn,
+    });
+
+    await expect(
+      client.requestRegistrationEmail({ email: "owner@example.com" }),
+    ).resolves.toBeUndefined();
+    expect(fetchFn).toHaveBeenCalledWith("https://api.example.test/auth/register", {
+      body: JSON.stringify({ email: "owner@example.com" }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+  });
+
+  it("reads the registration verification preview without a body", async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        email: "owner@example.com",
+        expiresAt: "2026-12-18T11:30:00.000Z",
+      }),
+    );
+    const client = createAuthHttpClient({ fetchFn });
+
+    await expect(
+      client.getRegistrationVerification("verification-token"),
+    ).resolves.toEqual({
+      email: "owner@example.com",
+      expiresAt: "2026-12-18T11:30:00.000Z",
+    });
+    expect(fetchFn).toHaveBeenCalledWith(
+      "/auth/registration/verification/verification-token",
+      {
+        body: undefined,
+        headers: {},
+        method: "GET",
+      },
+    );
+  });
+
+  it("posts completion payloads and parses token pairs", async () => {
     const fetchFn = vi.fn(async () =>
       jsonResponse({
         accessToken: "registered-access-token",
@@ -120,27 +162,24 @@ describe("createAuthHttpClient", () => {
         refreshToken: "registered-refresh-token",
       }),
     );
-    const client = createAuthHttpClient({
-      apiBaseUrl: "https://api.example.test/",
-      fetchFn,
-    });
+    const client = createAuthHttpClient({ fetchFn });
 
     await expect(
-      client.registerWorkspaceOwner({
-        email: "owner@example.com",
+      client.completeRegistration({
+        token: "verification-token",
         fullName: "Owner Name",
-        ownerAcknowledgement: true,
-        password: "password123",
         workspaceName: "Workspace Alpha",
+        password: "password123",
+        ownerAcknowledgement: true,
       }),
     ).resolves.toEqual({
       accessToken: "registered-access-token",
       accessTokenExpiresIn: 900,
       refreshToken: "registered-refresh-token",
     });
-    expect(fetchFn).toHaveBeenCalledWith("https://api.example.test/auth/register", {
+    expect(fetchFn).toHaveBeenCalledWith("/auth/complete-registration", {
       body: JSON.stringify({
-        email: "owner@example.com",
+        token: "verification-token",
         fullName: "Owner Name",
         workspaceName: "Workspace Alpha",
         password: "password123",
@@ -202,8 +241,8 @@ describe("createAuthHttpClient", () => {
     const client = createAuthHttpClient({ fetchFn });
 
     await expect(
-      client.registerWorkspaceOwner({
-        email: "owner@example.com",
+      client.completeRegistration({
+        token: "verification-token",
         fullName: "Owner Name",
         ownerAcknowledgement: true,
         password: "password123",

@@ -1,26 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DRIZZLE } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
 import { invites, users, workspaceMembers, workspaces } from '../src/db/schema';
+import { InviteDeliveryService } from '../src/invites/services/invite-delivery.service';
 import { bearer, login } from './helpers/auth';
+import { sha256Hex } from './helpers/invite-token';
 
 describe('Workspace, members, and invites (e2e)', () => {
   let app: INestApplication;
   let db: DrizzleDB;
   let adminAccessToken: string;
   let workspaceId: string;
+  let delivery: { deliver: ReturnType<typeof vi.fn> };
   const createdUserEmails: string[] = [];
 
   beforeAll(async () => {
+    delivery = { deliver: vi.fn().mockResolvedValue(undefined) };
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(InviteDeliveryService)
+      .useValue(delivery)
+      .compile();
 
     app = moduleFixture.createNestApplication();
     await app.init();
@@ -144,16 +151,27 @@ describe('Workspace, members, and invites (e2e)', () => {
     expect(createInvite.body.email).toBe(inviteEmail);
     expect(createInvite.body).not.toHaveProperty('token');
 
-    const [inviteRow] = await db
+    const [createInviteRow] = await db
       .select()
       .from(invites)
       .where(eq(invites.id, createInvite.body.id));
-    expect(inviteRow?.token).toBeTruthy();
+
+    const delivered = delivery.deliver.mock.calls[0]?.[0] as
+      | { inviteUrl?: string }
+      | undefined;
+    const rawToken = delivered?.inviteUrl
+      ? new URL(delivered.inviteUrl).searchParams.get('token')
+      : null;
+    if (!rawToken) {
+      throw new Error('Expected raw token in delivered invite URL');
+    }
+    expect(createInviteRow?.token).toBe(sha256Hex(rawToken));
+    expect(createInviteRow?.token).not.toBe(rawToken);
 
     const acceptInvite = await request(app.getHttpServer())
       .post('/invites/accept')
       .send({
-        token: inviteRow!.token,
+        token: rawToken,
         firebaseIdToken: `test:${inviteUid}:${inviteEmail}:Invited User`,
       });
     expect(acceptInvite.status).toBe(204);

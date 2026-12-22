@@ -163,6 +163,7 @@ function mountProjectsTable(options: {
       expandedRows: options.expandedRows ?? {},
       filters: options.filters ?? defaultFilters,
       hoursFilterOptions,
+      hasActiveFilters: false,
       isMobileViewport: options.isMobileViewport ?? false,
       loading: options.loading ?? false,
       memberFilterOptions,
@@ -191,6 +192,53 @@ function mountProjectsTable(options: {
 describe('ProjectsTable', () => {
   beforeEach(() => {
     mockMatchMedia();
+  });
+
+  it.each([false, true])('emits one clear intent for active filters (mobile %s)', async (isMobileViewport) => {
+    const wrapper = mountProjectsTable({ isMobileViewport, rows: [] });
+    const actions = () => wrapper.findAll('button').filter((button) => button.text() === 'Clear filters');
+    expect(actions()).toHaveLength(0);
+    await wrapper.setProps({ hasActiveFilters: true, loading: true });
+    expect(actions()).toHaveLength(1);
+    await wrapper.setProps({ loading: false });
+    expect(actions()).toHaveLength(1);
+    await actions()[0]!.trigger('click');
+    expect(wrapper.emitted('clear-filters')).toEqual([[]]);
+  });
+
+  it.each([false, true])('discards pending project suggestions on clear (mobile %s)', async (isMobileViewport) => {
+    vi.useFakeTimers();
+    const wrapper = mountProjectsTable({ isMobileViewport });
+    const query = () => wrapper.get<HTMLInputElement>(isMobileViewport
+      ? '#mobile-project-name-filter'
+      : 'input[aria-label="Filter projects by name"]');
+    const initialInput = query().element;
+
+    try {
+      await query().setValue('Orion');
+      expect(wrapper.emitted('update:filters')).toEqual([[{ projectQuery: 'Orion' }]]);
+      await wrapper.setProps({
+        filters: { ...defaultFilters, projectQuery: 'Orion' },
+        hasActiveFilters: true,
+      });
+      await wrapper.getComponent({ name: 'ClearFiltersButton' }).get('button').trigger('click');
+      expect(wrapper.emitted('clear-filters')).toEqual([[]]);
+      await wrapper.setProps({ filters: defaultFilters, hasActiveFilters: false });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(query().element.value).toBe('');
+      expect(query().attributes('aria-expanded')).toBe('false');
+      expect(wrapper.getComponent(AutoComplete).props('suggestions')).toEqual([]);
+      expect(query().element).not.toBe(initialInput);
+
+      await query().setValue('Legacy');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(query().attributes('aria-expanded')).toBe('true');
+      expect(wrapper.getComponent(AutoComplete).props('suggestions')).toEqual(['Legacy Project']);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('uses project names as edit entry points without an actions column', async () => {

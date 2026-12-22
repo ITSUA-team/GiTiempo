@@ -13,6 +13,7 @@ import {
   getRegistrationValidationCode,
   REGISTRATION_ERROR_MESSAGES,
 } from '../../auth/registration-errors';
+import { sanitizeLoggedUrl } from '../../config/logger.config';
 import type { Env } from '../../config/env.validation';
 
 /**
@@ -39,6 +40,15 @@ interface ZodIssueLike {
   path: (string | number)[];
   message: string;
   code?: string;
+}
+
+/** The registration endpoints whose stable validation/error identifiers the frontend maps. */
+function isRegistrationValidationPath(request: Request): boolean {
+  return (
+    request.method === 'POST' &&
+    (request.path === '/auth/register' ||
+      request.path === '/auth/complete-registration')
+  );
 }
 
 @Catch()
@@ -69,7 +79,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         {
           err: exception,
           requestId,
-          path: request.url,
+          path: sanitizeLoggedUrl(request.url),
           method: request.method,
         },
         'Unhandled exception',
@@ -79,7 +89,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         {
           requestId,
           statusCode: payload.statusCode,
-          path: request.url,
+          path: sanitizeLoggedUrl(request.url),
           method: request.method,
         },
         payload.error,
@@ -99,10 +109,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof ZodValidationException) {
       const zodError = exception.getZodError() as { issues: ZodIssueLike[] };
       const issues: ZodIssueLike[] = zodError.issues;
-      const registrationValidationCode =
-        request.method === 'POST' && request.path === '/auth/register'
-          ? getRegistrationValidationCode(issues)
-          : null;
+      const registrationValidationCode = isRegistrationValidationPath(request)
+        ? getRegistrationValidationCode(issues)
+        : null;
 
       return {
         statusCode: HttpStatus.BAD_REQUEST,

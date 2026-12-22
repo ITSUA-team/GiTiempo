@@ -32,7 +32,7 @@ Use `<Toast>` and `useToast()`.
 
 - Render exactly one `<Toast>` service host in the root `App.vue` of each SPA.
 - Do not render Toast hosts in shells, routes, pages, or leaf components.
-- Position: top right.
+- Position: top right. On Admin Reports, place the toast at the bottom right on desktop and above the bottom navigation on mobile. The notification card receives pointer input and its close button remains interactive. On mobile, keep enough page scroll available to reach controls above a visible notification.
 - Success/info/warn auto-dismiss after 4000ms.
 - Errors require manual dismiss.
 - Width target: `w-80`.

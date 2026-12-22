@@ -133,6 +133,7 @@ describe('Invite create failure compensation (e2e)', () => {
       'pending',
     ]);
     const pendingRow = retriedRows.find((row) => row.status === 'pending');
+    expect(pendingRow?.token).toMatch(/^[0-9a-f]{64}$/);
     expect(pendingRow?.token).not.toBe(failedToken);
   });
 

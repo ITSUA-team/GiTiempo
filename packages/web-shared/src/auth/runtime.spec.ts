@@ -53,7 +53,12 @@ function createRuntime(overrides?: {
         refreshToken: "github-refresh-token",
       }),
       logoutAuthSession: async () => undefined,
-      registerWorkspaceOwner: async () => ({
+      requestRegistrationEmail: async () => undefined,
+      getRegistrationVerification: async () => ({
+        email: "owner@example.com",
+        expiresAt: "2026-12-18T00:00:00.000Z",
+      }),
+      completeRegistration: async () => ({
         accessToken: "registered-access-token",
         accessTokenExpiresIn: 900,
         refreshToken: "registered-refresh-token",
@@ -153,12 +158,20 @@ describe("createDefaultAuthRuntime", () => {
     });
   });
 
-  it("delegates workspace registration through the shared auth client", async () => {
+  it("requests the registration email through the shared auth client", async () => {
     const runtime = createRuntime();
 
     await expect(
-      runtime.registerWorkspaceOwner({
-        email: "owner@example.com",
+      runtime.requestRegistrationEmail({ email: "owner@example.com" }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("delegates registration completion through the shared auth client", async () => {
+    const runtime = createRuntime();
+
+    await expect(
+      runtime.completeRegistration({
+        token: "verification-token",
         fullName: "Owner Name",
         ownerAcknowledgement: true,
         password: "password123",

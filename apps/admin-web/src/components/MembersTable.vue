@@ -34,6 +34,7 @@ import {
   adminTableMinWidthClass,
 } from '@/lib/admin-table-classes';
 import MemberIdentityButton from '@/components/MemberIdentityButton.vue';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import MobileRecordMetadataList from '@/components/MobileRecordMetadataList.vue';
 import { membersTableColumns } from '@/lib/management-table-columns';
 import type {
@@ -53,6 +54,7 @@ const props = defineProps<{
   emptyDescription: string;
   expandedRows: MembersTableExpandedRows;
   filters: MembersTableFilters;
+  hasActiveFilters: boolean;
   isMobileViewport: boolean;
   lastActiveFilterOptions: MembersTableFilterOption<MemberLastActiveFilter>[];
   loading: boolean;
@@ -63,6 +65,7 @@ const props = defineProps<{
 }>();
 
 const memberQuerySuggestions = ref<string[]>([]);
+const memberQueryReset = ref(0);
 
 const memberQueryOptions = computed(() => {
   const options = props.rows.flatMap((row) => [
@@ -84,8 +87,17 @@ const emit = defineEmits<{
   'edit-member': [member: WorkspaceMemberResponse];
   'invite-member': [];
   'update:expandedRows': [expandedRows: MembersTableExpandedRows | undefined];
+  'clear-filters': [];
   'update:filters': [filters: MembersTableFilterUpdate];
 }>();
+
+function clearFilters(): void {
+  if (props.memberEditingDisabled) return;
+
+  memberQueryReset.value++;
+  memberQuerySuggestions.value = [];
+  emit('clear-filters');
+}
 
 function updateFilters(filters: MembersTableFilterUpdate): void {
   if (!props.memberEditingDisabled) emit('update:filters', filters);
@@ -131,10 +143,11 @@ function getRoleClass(role: WorkspaceRole): string {
   <div class="mb-4">
     <SectionHeader title="Members Table">
       <template #actions>
-        <div class="flex w-full items-center gap-3 sm:w-auto">
+        <div class="flex w-full items-center gap-3 sm:w-auto sm:flex-wrap">
           <IconField class="w-full sm:w-[280px]">
             <InputIcon class="pi pi-search text-text-muted" />
             <InputText
+              data-filter-search
               :disabled="memberEditingDisabled"
               :model-value="filters.global"
               aria-label="Search members"
@@ -143,6 +156,11 @@ function getRoleClass(role: WorkspaceRole): string {
               @update:model-value="updateGlobalFilter"
             />
           </IconField>
+          <ClearFiltersButton
+            v-if="hasActiveFilters && !isMobileViewport"
+            :disabled="memberEditingDisabled"
+            @clear="clearFilters"
+          />
           <EntryActionButton
             data-testid="members-table-invite"
             :icon="UserPlusIcon"
@@ -164,6 +182,7 @@ function getRoleClass(role: WorkspaceRole): string {
         class="text-text-muted text-[12px] font-medium"
       >Member</label>
       <FilterAutoComplete
+        :key="memberQueryReset"
         :disabled="memberEditingDisabled"
         append-to="self"
         input-id="mobile-member-name-filter"
@@ -233,6 +252,12 @@ function getRoleClass(role: WorkspaceRole): string {
         @update:model-value="updateProjectIdsFilter"
       />
     </div>
+    <ClearFiltersButton
+      v-if="hasActiveFilters"
+      class="justify-self-end"
+      :disabled="memberEditingDisabled"
+      @clear="clearFilters"
+    />
   </div>
 
   <div
@@ -385,6 +410,7 @@ function getRoleClass(role: WorkspaceRole): string {
       >
         <div class="min-w-0 flex-1 px-3">
           <FilterAutoComplete
+            :key="memberQueryReset"
             :disabled="memberEditingDisabled"
             :model-value="filters.memberQuery"
             aria-label="Filter members by name or email"

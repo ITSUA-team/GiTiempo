@@ -281,18 +281,16 @@ function formatSummaryDate(iso: string): string {
   });
 }
 
-function countActiveFilters(config: SavedReportConfig): number {
-  const { filters } = config;
-
+export function countActiveReportFilters(filters: ReportTableFilters): number {
   return [
     filters.activity !== 'any',
     filters.billable !== 'any',
     filters.billableShare !== 'any',
     filters.hours !== 'any',
     filters.global.trim() !== '',
-    config.organizationIds !== null && config.organizationIds.length > 0,
-    config.projectIds !== null && config.projectIds.length > 0,
-    config.memberId !== null,
+    (filters.organizationIds?.length ?? 0) > 0,
+    (filters.projectIds?.length ?? 0) > 0,
+    filters.memberId !== null,
   ].filter(Boolean).length;
 }
 
@@ -315,7 +313,12 @@ export function describeSavedReportConfig(
     },
   ];
 
-  const filterCount = countActiveFilters(config);
+  const filterCount = countActiveReportFilters({
+    ...config.filters,
+    organizationIds: config.organizationIds,
+    projectIds: config.projectIds,
+    memberId: config.memberId,
+  });
   if (filterCount > 0) {
     items.push({
       icon: 'pi pi-filter',
