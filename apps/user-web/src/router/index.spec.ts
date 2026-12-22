@@ -19,6 +19,7 @@ import ForgotPasswordView from "@/views/ForgotPasswordView.vue";
 import InviteAcceptView from "@/views/InviteAcceptView.vue";
 import InvitePasswordSetupView from "@/views/InvitePasswordSetupView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
+import RegisterCompleteView from "@/views/RegisterCompleteView.vue";
 import RegisterView from "@/views/RegisterView.vue";
 import ResetPasswordView from "@/views/ResetPasswordView.vue";
 
@@ -66,7 +67,12 @@ function createRuntimeMock(overrides?: Partial<AuthRuntime>): AuthRuntime {
       refreshToken: "refresh-token-next",
     }),
     logoutSession: async () => undefined,
-    registerWorkspaceOwner: async () => ({
+    requestRegistrationEmail: async () => undefined,
+    getRegistrationVerification: async () => ({
+      email: "owner@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }),
+    completeRegistration: async () => ({
       accessToken: "registered-access-token",
       accessTokenExpiresIn: 900,
       refreshToken: "registered-refresh-token",
@@ -228,6 +234,25 @@ describe("app router auth guards", () => {
     expect(registerRoute.matched[0]?.components?.default).toBe(RegisterView);
   });
 
+  it("defines the standalone register completion route outside the app shell", async () => {
+    const router = createAppRouter({
+      history: createMemoryHistory(),
+      pinia: createPinia(),
+    });
+
+    const registerCompleteRoute = router.resolve(
+      "/register/complete/verification-token",
+    );
+
+    expect(registerCompleteRoute.name).toBe(routeNames.registerComplete);
+    expect(registerCompleteRoute.meta.guestOnly).toBe(true);
+    expect(registerCompleteRoute.matched).toHaveLength(1);
+    await expectLazyRouteComponent(
+      registerCompleteRoute.matched[0]?.components?.default,
+      RegisterCompleteView,
+    );
+  });
+
   it("keeps login and shell eager while lazy-loading authenticated child views", () => {
     const router = createAppRouter({
       history: createMemoryHistory(),
@@ -290,6 +315,25 @@ describe("app router auth guards", () => {
     await router.isReady();
 
     expect(router.currentRoute.value.fullPath).toBe("/time-entries");
+  });
+
+  it("redirects authenticated users away from the register completion route", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+
+    const authStore = useAuthStore(pinia);
+    authStore.accessToken = "access-token";
+    authStore.bootstrapComplete = true;
+
+    const router = createAppRouter({
+      history: createMemoryHistory(),
+      pinia,
+    });
+
+    await router.push("/register/complete/verification-token");
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe(routeNames.dashboard);
   });
 
   it("redirects authenticated users away from the forgot password route", async () => {

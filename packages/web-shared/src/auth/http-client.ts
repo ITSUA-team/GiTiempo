@@ -1,10 +1,14 @@
 import {
+  completeRegistrationRequestSchema,
   githubSessionRequestSchema,
   loginRequestSchema,
   registerRequestSchema,
   refreshRequestSchema,
   switchWorkspaceRequestSchema,
+  type CompleteRegistrationRequest,
   type RegisterRequest,
+  registrationVerificationResponseSchema,
+  type RegistrationVerificationResponse,
   tokenPairResponseSchema,
   type TokenPairResponse,
 } from "@gitiempo/shared";
@@ -28,7 +32,13 @@ export interface AuthHttpClient {
   ): Promise<TokenPairResponse>;
   exchangeGithubSession(code: string): Promise<TokenPairResponse>;
   logoutAuthSession(accessToken: string, refreshToken: string): Promise<void>;
-  registerWorkspaceOwner(input: RegisterRequest): Promise<TokenPairResponse>;
+  requestRegistrationEmail(input: RegisterRequest): Promise<void>;
+  getRegistrationVerification(
+    token: string,
+  ): Promise<RegistrationVerificationResponse>;
+  completeRegistration(
+    input: CompleteRegistrationRequest,
+  ): Promise<TokenPairResponse>;
   refreshAuthSession(refreshToken: string): Promise<TokenPairResponse>;
   switchWorkspace(
     accessToken: string,
@@ -80,13 +90,34 @@ export function createAuthHttpClient({
         throw await createResponseError(response);
       }
     },
-    registerWorkspaceOwner(input) {
+    // Step 1 answers 202 with a fixed empty body, so there is no response
+    // schema to parse; a body parse would fail on the empty payload.
+    async requestRegistrationEmail(input) {
+      const response = await fetchFn(getRequestUrl(apiBaseUrl, "/auth/register"), {
+        body: JSON.stringify(registerRequestSchema.parse(input)),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+
+      if (!response.ok) {
+        throw await createResponseError(response);
+      }
+    },
+    getRegistrationVerification(token) {
       return requestJson({
         apiBaseUrl,
-        body: registerRequestSchema.parse(input),
+        fetchFn,
+        path: `/auth/registration/verification/${encodeURIComponent(token)}`,
+        responseSchema: registrationVerificationResponseSchema,
+      });
+    },
+    completeRegistration(input) {
+      return requestJson({
+        apiBaseUrl,
+        body: completeRegistrationRequestSchema.parse(input),
         fetchFn,
         method: "POST",
-        path: "/auth/register",
+        path: "/auth/complete-registration",
         responseSchema: tokenPairResponseSchema,
       });
     },

@@ -1,10 +1,17 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
+import {
+  ApiAcceptedResponse,
   ApiBadRequestResponse,
   ApiBody,
   ApiBearerAuth,
-  ApiConflictResponse,
-  ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiOkResponse,
@@ -20,10 +27,12 @@ import { ThrottleErrorCode } from '../../commons/decorators/throttle-error-code.
 import { AuthService } from '../services/auth.service';
 import { SkipAuth } from '../decorators/skip-auth.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
+import { CompleteRegistrationDto } from '../dto/complete-registration.dto';
 import { LoginDto } from '../dto/login.dto';
 import { RefreshDto } from '../dto/refresh.dto';
 import { LogoutDto } from '../dto/logout.dto';
 import { RegisterDto } from '../dto/register.dto';
+import { RegistrationVerificationResponseDto } from '../dto/registration-verification-response.dto';
 import { SwitchWorkspaceDto } from '../dto/switch-workspace.dto';
 import { TokenPairResponseDto } from '../dto/token-pair-response.dto';
 import type { AuthUser } from '../types/auth-user';
@@ -49,25 +58,73 @@ export class AuthController {
   @SkipAuth()
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ThrottleErrorCode('rate_limited')
-  @HttpCode(HttpStatus.CREATED)
+  @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Register the first workspace owner and issue API tokens',
+    summary:
+      'Accept a registration email request and enqueue the verification delivery',
   })
   @ApiBody({ type: RegisterDto })
-  @ApiCreatedResponse({ type: TokenPairResponseDto })
-  @ApiBadRequestResponse({
-    description: 'Invalid registration input or weak password',
+  @ApiAcceptedResponse({
+    description:
+      'Request accepted without credentials; the verification email is delivered off the response path',
   })
-  @ApiConflictResponse({
-    description: 'Duplicate email',
-  })
+  @ApiBadRequestResponse({ description: 'Invalid registration email' })
   @ApiTooManyRequestsResponse({ description: 'Too many registration attempts' })
   @ApiServiceUnavailableResponse({
     description: 'Registration could not complete safely',
   })
-  @ZodSerializerDto(TokenPairResponseDto)
-  register(@Body() body: RegisterDto): Promise<TokenPairResponseDto> {
+  register(@Body() body: RegisterDto): Promise<void> {
     return this.auth.register(body);
+  }
+
+  @Get('registration/verification/:token')
+  @SkipAuth()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ThrottleErrorCode('rate_limited')
+  @ApiOperation({
+    summary: 'Preview a pending registration verification without consuming it',
+  })
+  @ApiOkResponse({ type: RegistrationVerificationResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'Unknown, malformed, expired, consumed, or superseded verification token',
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'Too many verification preview attempts',
+  })
+  @ZodSerializerDto(RegistrationVerificationResponseDto)
+  getRegistrationVerification(
+    @Param('token') token: string,
+  ): Promise<RegistrationVerificationResponseDto> {
+    return this.auth.getRegistrationVerification(token);
+  }
+
+  @Post('complete-registration')
+  @SkipAuth()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ThrottleErrorCode('rate_limited')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Complete registration from an emailed verification token and issue the token pair',
+  })
+  @ApiBody({ type: CompleteRegistrationDto })
+  @ApiOkResponse({ type: TokenPairResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'Unusable verification token, invalid registration input, or weak password',
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'Too many registration completion attempts',
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Registration could not complete safely',
+  })
+  @ZodSerializerDto(TokenPairResponseDto)
+  completeRegistration(
+    @Body() body: CompleteRegistrationDto,
+  ): Promise<TokenPairResponseDto> {
+    return this.auth.completeRegistration(body);
   }
 
   @Post('refresh')

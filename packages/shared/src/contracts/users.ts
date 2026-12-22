@@ -23,11 +23,30 @@ export const userResponseSchema = z.object({
  *
  * Both fields are optional, but at least one must be provided.
  * Empty body is rejected with 400.
+ *
+ * Avatar URLs are restricted to the `https:` scheme so member-list consumers
+ * cannot be pointed at unencrypted or script-bearing sources.
  */
 export const updateUserSchema = z
   .object({
     displayName: z.string().min(1).max(255).optional(),
-    avatarUrl: z.url().max(2048).nullable().optional(),
+    avatarUrl: z
+      .url()
+      .max(2048)
+      // The URL format check already rejected values it cannot parse, but
+      // zod still runs later checks with the raw input, so guard the parse.
+      .refine(
+        (value) => {
+          try {
+            return new URL(value).protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        { message: "Avatar URL must use the https: scheme" },
+      )
+      .nullable()
+      .optional(),
   })
   .refine(
     (data) =>

@@ -32,7 +32,9 @@ export interface AuthRuntime {
   loginWithFirebaseToken: AuthHttpClient["loginWithFirebaseToken"];
   exchangeGithubSession: AuthHttpClient["exchangeGithubSession"];
   logoutSession: AuthHttpClient["logoutAuthSession"];
-  registerWorkspaceOwner: AuthHttpClient["registerWorkspaceOwner"];
+  requestRegistrationEmail: AuthHttpClient["requestRegistrationEmail"];
+  getRegistrationVerification: AuthHttpClient["getRegistrationVerification"];
+  completeRegistration: AuthHttpClient["completeRegistration"];
   refreshSession: AuthHttpClient["refreshAuthSession"];
   switchWorkspace: AuthHttpClient["switchWorkspace"];
   signInWithEmailPassword(
@@ -134,7 +136,9 @@ export function createDefaultAuthRuntime({
     loginWithFirebaseToken: authClient.loginWithFirebaseToken,
     exchangeGithubSession: authClient.exchangeGithubSession,
     logoutSession: authClient.logoutAuthSession,
-    registerWorkspaceOwner: authClient.registerWorkspaceOwner,
+    requestRegistrationEmail: authClient.requestRegistrationEmail,
+    getRegistrationVerification: authClient.getRegistrationVerification,
+    completeRegistration: authClient.completeRegistration,
     refreshSession: authClient.refreshAuthSession,
     switchWorkspace: authClient.switchWorkspace,
     signInWithEmailPassword,

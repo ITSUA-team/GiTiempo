@@ -36,6 +36,7 @@ services:
       SWAGGER_ENABLED: "false"
       JWT_ACCESS_SECRET: test-access-secret-32-characters-min
       JWT_REFRESH_SECRET: test-refresh-secret-32-characters-min
+      OAUTH_STATE_SECRET: test-oauth-state-secret-32-characters-min
       INVITES_EMAIL_CONSOLE_FALLBACK: "true"
       FIREBASE_PROJECT_ID: gitiempo-smoke
       FIREBASE_CLIENT_EMAIL: smoke@example.com

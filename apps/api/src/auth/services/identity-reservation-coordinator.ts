@@ -21,13 +21,29 @@ import {
 } from './firebase-admin.interface';
 import {
   createIdentityProofRequired,
-  createRegistrationConflict,
   createRegistrationUnavailable,
+  RegistrationIdentityTakenError,
 } from './registration-error-factories';
 
 type SelectableDb = Pick<DrizzleDB, 'select'>;
 type UserRow = typeof users.$inferSelect;
 type ReservationRow = typeof firebaseIdentityReservations.$inferSelect;
+
+/**
+ * Ceiling on every `pg_advisory_xact_lock` wait in the identity reservation
+ * paths. Bounds the cross-path lock-order inversion between invite resend
+ * (inviter row held `FOR UPDATE` across delivery, whose nested reservation
+ * transaction then waits on the same-email advisory lock over a second pool
+ * connection) and invite accept (advisory keys held across a persist
+ * callback that updates that same row). PostgreSQL sees no cycle because the
+ * resend side waits in Node, not in PG, so without this bound an
+ * accept-then-resend interleaving hangs both paths indefinitely, pinning
+ * several pool connections and the invite row. Must exceed the longest
+ * legitimate same-email advisory hold, which the ~10s Firebase creation
+ * flight bounds; on expiry the losing side aborts and rolls back, and the
+ * other side proceeds.
+ */
+export const IDENTITY_RESERVATION_LOCK_TIMEOUT_MS = 15_000;
 
 /** Redacted, secret-free view of a reservation for observability consumers. */
 export interface AgedUnboundRegistrationReservation {
@@ -39,6 +55,14 @@ export interface AgedUnboundRegistrationReservation {
   createdAt: Date;
   registrationDisplayName: string | null;
   registrationWorkspaceName: string | null;
+}
+
+export interface RegistrationReservationInput {
+  email: string;
+  displayName: string;
+  workspaceName: string;
+  /** The workspace owner consented to the registration provisioning. */
+  ownerAcknowledgement: true;
 }
 
 export interface ResolveRegistrationInput {
@@ -65,8 +89,10 @@ export interface IdentityReservationUserLookups {
  *
  * Invariants callers rely on:
  * - Locks are acquired via `pg_advisory_xact_lock` with the canonical
- *   `identity:<key>` prefix; callers pass key arrays with `email:` entries
- *   before `uid:` entries and this class deduplicates/sorts them for execution.
+ *   `identity:<key>` prefix, each wait bounded by
+ *   `IDENTITY_RESERVATION_LOCK_TIMEOUT_MS`; callers pass key arrays with
+ *   `email:` entries before `uid:` entries and this class
+ *   deduplicates/sorts them for execution.
  * - Transactions are owned by callers: every method that runs inside a
  *   transaction receives the `tx` handle instead of opening its own.
  */
@@ -82,6 +108,13 @@ export class IdentityReservationCoordinator {
     keys: string[],
   ): Promise<void> {
     for (const key of [...new Set(keys)].sort()) {
+      // SET LOCAL only scopes the timeout to the caller's transaction; raw
+      // text because SET rejects bind parameters.
+      await tx.execute(
+        sql.raw(
+          `SET LOCAL lock_timeout = ${IDENTITY_RESERVATION_LOCK_TIMEOUT_MS}`,
+        ),
+      );
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`identity:${key}`}))`,
       );
@@ -116,40 +149,43 @@ export class IdentityReservationCoordinator {
     return reservation.firebaseUid;
   }
 
-  async reserveRegistrationIdentity(input: {
-    email: string;
-    displayName: string;
-    workspaceName: string;
-    ownerAcknowledgement: true;
-  }): Promise<ReservationRow> {
-    return this.db.transaction(async (tx) => {
-      await this.lockIdentityReservationKeys(tx, [`email:${input.email}`]);
-      if (await this.lookups.findUserByEmail(input.email, tx)) {
-        throw createRegistrationConflict('duplicate_email');
-      }
-      const existing = await this.findReservationByEmail(input.email, tx);
-      // A resolved registration is conclusively abandoned: its email is free again.
-      if (existing && existing.state !== 'resolved') {
-        if (existing.purpose === 'registration') {
-          throw createRegistrationUnavailable();
-        }
-        throw createRegistrationConflict('duplicate_email');
-      }
-      return (
-        await tx
-          .insert(firebaseIdentityReservations)
-          .values({
-            normalizedEmail: input.email,
-            firebaseUid: randomUUID(),
-            purpose: 'registration',
-            creationOutcomePending: true,
-            registrationDisplayName: input.displayName,
-            registrationWorkspaceName: input.workspaceName,
-            registrationOwnerAcknowledgement: input.ownerAcknowledgement,
-          })
-          .returning(firebaseIdentityReservationRowSelection)
-      )[0]!;
-    });
+  async reserveRegistrationIdentity(
+    input: RegistrationReservationInput,
+  ): Promise<ReservationRow> {
+    return this.db.transaction((tx) =>
+      this.reserveRegistrationIdentityInTransaction(tx, input),
+    );
+  }
+
+  private async reserveRegistrationIdentityInTransaction(
+    tx: DbTransaction,
+    input: RegistrationReservationInput,
+  ): Promise<ReservationRow> {
+    await this.lockIdentityReservationKeys(tx, [`email:${input.email}`]);
+    if (await this.lookups.findUserByEmail(input.email, tx)) {
+      throw new RegistrationIdentityTakenError();
+    }
+    const existing = await this.findReservationByEmail(input.email, tx);
+    // A resolved registration is conclusively abandoned: its email is free
+    // again. Any other lingering hold — registration or social purpose — is
+    // not a taken email and must end as a 503 rather than a silent reuse.
+    if (existing && existing.state !== 'resolved') {
+      throw createRegistrationUnavailable();
+    }
+    return (
+      await tx
+        .insert(firebaseIdentityReservations)
+        .values({
+          normalizedEmail: input.email,
+          firebaseUid: randomUUID(),
+          purpose: 'registration',
+          creationOutcomePending: true,
+          registrationDisplayName: input.displayName,
+          registrationWorkspaceName: input.workspaceName,
+          registrationOwnerAcknowledgement: input.ownerAcknowledgement,
+        })
+        .returning(firebaseIdentityReservationRowSelection)
+    )[0]!;
   }
 
   async reserveIdentity(

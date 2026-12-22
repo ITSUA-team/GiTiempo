@@ -225,6 +225,32 @@ describe('useMembersTableState', () => {
     expect(rowNames(state)).toEqual(['Pat PM', 'Alex Admin', 'Nina Keller']);
   });
 
+  it('detects each effective filter and restores fresh defaults together', () => {
+    const { state } = createState();
+    const defaults = { ...state.filters };
+    const initial = state.rows.value;
+    state.updateFilters({ global: '  ', memberQuery: '  ' });
+    expect(state.hasActiveFilters.value).toBe(false);
+    const active = {
+      global: 'orion',
+      lastActive: 'today',
+      memberQuery: 'pat',
+      projectIds: ['project-1'],
+      role: 'pm',
+    } as const;
+    for (const [key, value] of Object.entries(active)) {
+      state.updateFilters({ [key]: value });
+      expect(state.hasActiveFilters.value).toBe(true);
+      state.clearFilters();
+      expect(state.hasActiveFilters.value).toBe(false);
+      expect(state.filters).toEqual(defaults);
+    }
+    state.updateFilters({ ...active, projectIds: [...active.projectIds] });
+    state.clearFilters();
+    expect(state.filters).toEqual(defaults);
+    expect(state.rows.value).toEqual(initial);
+  });
+
   it('applies filter updates and normalizes cleared controls', () => {
     const { state } = createState();
 
@@ -269,6 +295,8 @@ describe('useMembersTableState', () => {
     expect(state.expandedRows.value).toEqual({ 'member-1': true });
 
     state.toggleExpansion(member);
+    state.clearFilters();
+    await nextTick();
     expect(state.expandedRows.value).toEqual({});
 
     state.toggleExpansion(member);
