@@ -17,7 +17,12 @@ import {
   type DateRangeValue,
   type QuickPeriod,
 } from "../date-range-periods";
+import {
+  datePickerPanelFitPt,
+  fitDatePickerPanelToViewport,
+} from "../date-picker-panel-fit";
 import { useDateRangePicker } from "../use-date-range-picker";
+import { useIsMobileViewport } from "../viewport";
 import {
   normalizeReportDateRangeValue,
   type ReportDatePickerRangeValue,
@@ -64,13 +69,6 @@ const REVERSED_CLICK_MESSAGE =
 const INVALID_INPUT_MESSAGE = "Enter a valid date range.";
 const CLEAR_BUTTON_LABEL = "Clear date range";
 const FALLBACK_INVALID_MESSAGE_ID = "date-range-picker-invalid-message";
-// Fallback scroll cap for the body-appended panel: never taller than the
-// viewport and always scrollable. fitPanelToViewport() sets an exact cap per
-// open based on the real space around the anchor input.
-const PANEL_OVERFLOW_STYLE = {
-  maxHeight: "calc(100dvh - 2rem)",
-  overflowY: "auto",
-} as const;
 
 // Live-apply mirror of the DatePicker's own model ([start, null] partial
 // states included). Complete selections — the completing calendar click, a
@@ -102,6 +100,8 @@ const invalidMessage = ref<string | null>(null);
 
 const rangePicker = useDateRangePicker();
 
+const isMobileViewport = useIsMobileViewport();
+
 const overlayIsOpen = computed(() => getPickerInternals()?.overlayVisible ?? false);
 
 const invalidMessageId = computed(() =>
@@ -110,12 +110,13 @@ const invalidMessageId = computed(() =>
     : FALLBACK_INVALID_MESSAGE_ID,
 );
 
-// Slot-rendered clear action: the theme + shared PT position it absolutely at
-// the input's end, so the exact class set from the default icon rendering is
-// recreated here (the clearicon slot receives no class worth forwarding).
-const clearIconClasses = `${
-  giTiempoDatePickerPt.clearIcon.class
-} mt-0 h-7 w-7 top-1/2 -translate-y-1/2`;
+// Slot-rendered clear action: the anchor + positioning classes are
+// self-contained here because the clearicon slot receives no class worth
+// forwarding. Border-box sizing makes h-7/w-7 the total 28px circle, which
+// stays inside the 38px field — a content-box reading paddings on top would
+// render a 42px circle overflowing it on every viewport.
+const clearIconClasses =
+  "bg-surface-primary end-[38px] mt-0 h-7 w-7 top-1/2 -translate-y-1/2";
 
 // PrimeVue sets the body-appended overlay's position after the whole content
 // renders, so a tall panel can start above the viewport on small screens when
@@ -124,17 +125,15 @@ const clearIconClasses = `${
 const pickerPt = computed(() => ({
   ...giTiempoDatePickerPt,
   header: { class: "flex-wrap sticky top-0 z-10 bg-surface-primary" },
-  panel: {
-    class: giTiempoDatePickerPt.panel.class,
-    style: PANEL_OVERFLOW_STYLE,
-  },
+  ...datePickerPanelFitPt(giTiempoDatePickerPt),
   pcInputText: {
     root: {
       ...giTiempoDatePickerPt.pcInputText.root,
-      // PrimeVue renders inputmode="none" on the inner input, which asks
-      // mobile browsers to suppress the software keyboard even though manual
-      // input is enabled. manual-input only makes sense with a keyboard.
-      inputmode: "text",
+      // PrimeVue renders inputmode="none" on the inner input and this pt
+      // override re-enables typing. Mobile keeps none so the readonly field
+      // never raises an OS keyboard over the panel; desktop re-enables
+      // typed manual ranges.
+      inputmode: isMobileViewport.value ? "none" : "text",
       onKeydown: handleRangeInputKeydown,
       "aria-required": props.required ? "true" : undefined,
       ...(describedbyForInput.value
@@ -414,7 +413,7 @@ function handleShow(): void {
     if (input instanceof HTMLInputElement) {
       input.focus();
     }
-    fitPanelToViewport();
+    fitDatePickerPanelToViewport(rangePicker.datePickerRef.value);
   });
 }
 
@@ -425,7 +424,6 @@ function handleShow(): void {
  */
 interface DatePickerValueInternals extends ComponentPublicInstance {
   formatValue(value: unknown): string;
-  overlay: unknown;
   overlayVisible: boolean;
   parseValue(text: string): unknown;
   rawValue: unknown;
@@ -498,64 +496,6 @@ function handleRangeInputKeydown(event: Event): void {
     pickerValue.value = [start, null];
   }
   rangePicker.closeOverlay();
-}
-
-// PrimeVue flips the panel above the input when the space below is too small
-// and then positions it in document coordinates, so on a scrolled page the
-// panel can start above the viewport. Capping the panel to the larger of the
-// spaces above and below the input keeps either flip inside the viewport;
-// overflow inside the panel then handles the rest.
-function fitPanelToViewport(): void {
-  const internals = getPickerInternals();
-  const panel = internals?.overlay;
-  const anchor = internals?.$el;
-  if (!(panel instanceof HTMLElement) || !(anchor instanceof HTMLElement)) {
-    return;
-  }
-  const input = anchor.querySelector("input");
-  if (
-    !(input instanceof HTMLElement) ||
-    typeof window === "undefined" ||
-    typeof input.getBoundingClientRect !== "function"
-  ) {
-    return;
-  }
-
-  const anchorRect = input.getBoundingClientRect();
-  // Layout engines without real measurements (jsdom) report zeroed rects;
-  // skip the cap rather than force a meaningless one.
-  if (
-    anchorRect.width === 0 &&
-    anchorRect.height === 0 &&
-    anchorRect.top === 0
-  ) {
-    return;
-  }
-
-  const gutter = 8;
-  const aboveSpace = Math.floor(anchorRect.top - gutter);
-  const belowSpace = Math.floor(
-    window.innerHeight - anchorRect.bottom - gutter,
-  );
-  const fittedHeight = Math.max(aboveSpace, belowSpace);
-  if (fittedHeight > 0) {
-    panel.style.maxHeight = `${fittedHeight}px`;
-  }
-
-  // After capping, PrimeVue may have left the panel starting above the
-  // viewport (it positions in document coordinates before the cap shrinks
-  // the height). Clamp the panel into the viewport so the sticky preset
-  // header stays reachable on small screens.
-  const panelRect = panel.getBoundingClientRect();
-  if (panelRect.top < gutter) {
-    panel.style.top = `${window.scrollY + gutter}px`;
-  } else if (panelRect.bottom > window.innerHeight - gutter) {
-    const clampedTop =
-      window.scrollY + window.innerHeight - panelRect.height - gutter;
-    if (clampedTop > window.scrollY + gutter) {
-      panel.style.top = `${clampedTop}px`;
-    }
-  }
 }
 
 // Parent-driven changes (saved views, external resets) flow in whenever they
@@ -647,13 +587,13 @@ function getPresetButtonClass(period: QuickPeriod): string {
     :fluid="fluid"
     :input-id="inputId"
     :invalid="isFieldInvalid"
+    :manual-input="!isMobileViewport"
     :model-value="pickerValue"
     :placeholder="placeholder"
     :pt="pickerPt"
     :required="required"
     date-format="M d, yy"
     icon-display="input"
-    manual-input
     selection-mode="range"
     show-button-bar
     show-clear

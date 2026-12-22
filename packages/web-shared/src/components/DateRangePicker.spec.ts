@@ -13,6 +13,15 @@ import {
   type DateRange,
   type DateRangeValue,
 } from "../date-range-periods";
+import { PANEL_FIT_BUTTONBAR_CLASS } from "../date-picker-panel-fit";
+import type * as DatePickerPanelFit from "../date-picker-panel-fit";
+
+const fitDatePickerPanelToViewport = vi.hoisted(() => vi.fn());
+
+vi.mock("../date-picker-panel-fit", async (importOriginal) => ({
+  ...await importOriginal<typeof DatePickerPanelFit>(),
+  fitDatePickerPanelToViewport,
+}));
 
 const DatePickerStub = defineComponent({
   name: "DatePickerStub",
@@ -498,6 +507,21 @@ describe("DateRangePicker", () => {
       wrapper.unmount();
     });
 
+    it("fits the panel to the viewport when the overlay opens", async () => {
+      const wrapper = mountRealPicker();
+      const picker = wrapper.getComponent(DatePicker);
+
+      fitDatePickerPanelToViewport.mockClear();
+      picker.vm.$emit("show");
+      await nextTick();
+      await nextTick();
+
+      expect(fitDatePickerPanelToViewport).toHaveBeenCalledTimes(1);
+      expect(fitDatePickerPanelToViewport).toHaveBeenCalledWith(picker.vm);
+
+      wrapper.unmount();
+    });
+
     it("applies a typed complete range as soon as it parses and Enter closes the overlay", async () => {
       const wrapper = mountRealPicker();
       const input = wrapper.get("input");
@@ -772,6 +796,126 @@ describe("DateRangePicker", () => {
       expect(
         wrapper.find('[aria-label="Clear date range"]').exists(),
       ).toBe(false);
+    });
+
+    it("sizes the clear button border-box inside the field bounds", () => {
+      const wrapper = mountPicker([JAN_5, FEB_2]);
+
+      const classes = wrapper
+        .get('[aria-label="Clear date range"]')
+        .classes();
+
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "bg-surface-primary",
+          "end-[38px]",
+          "mt-0",
+          "h-7",
+          "w-7",
+          "top-1/2",
+          "-translate-y-1/2",
+        ]),
+      );
+      // The theme's content-box class would measure 28px plus the button
+      // paddings, overflowing the 38px field on every viewport.
+      expect(classes).not.toContain("box-content");
+    });
+  });
+
+  describe("viewport-aware manual input", () => {
+    function stubViewportMediaQuery(matches: boolean): {
+      changeViewport: (nextMatches: boolean) => void;
+    } {
+      const changeListeners: Array<(event: MediaQueryListEvent) => void> = [];
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn(() => ({
+          matches,
+          addEventListener: (
+            _type: string,
+            listener: (event: MediaQueryListEvent) => void,
+          ) => {
+            changeListeners.push(listener);
+          },
+          removeEventListener: vi.fn(),
+        })),
+      );
+      return {
+        changeViewport(nextMatches: boolean) {
+          const event = { matches: nextMatches } as MediaQueryListEvent;
+          for (const listener of changeListeners) {
+            listener(event);
+          }
+        },
+      };
+    }
+
+    function inputPtRoot(wrapper: TypeOfWrapper): Record<string, unknown> {
+      const pt = stubProps(wrapper).pt as {
+        pcInputText?: { root?: Record<string, unknown> };
+      };
+      return pt.pcInputText?.root ?? {};
+    }
+
+    it("drops manual input and keeps inputmode none on the mobile viewport", () => {
+      stubViewportMediaQuery(true);
+      const wrapper = mountPicker();
+
+      // PrimeVue keeps its hardcoded inputmode="none" and renders the input
+      // readonly, so tapping opens the panel with no OS keyboard over it.
+      expect(stubProps(wrapper).manualInput).toBe(false);
+      expect(inputPtRoot(wrapper).inputmode).toBe("none");
+    });
+
+    it("keeps manual input with inputmode text on the desktop viewport", () => {
+      stubViewportMediaQuery(false);
+      const wrapper = mountPicker();
+
+      expect(stubProps(wrapper).manualInput).toBe(true);
+      expect(inputPtRoot(wrapper).inputmode).toBe("text");
+    });
+
+    it("flips manual input and inputmode with the live viewport change", async () => {
+      const controller = stubViewportMediaQuery(false);
+      const wrapper = mountPicker();
+
+      expect(stubProps(wrapper).manualInput).toBe(true);
+      expect(inputPtRoot(wrapper).inputmode).toBe("text");
+
+      controller.changeViewport(true);
+      await nextTick();
+
+      expect(stubProps(wrapper).manualInput).toBe(false);
+      expect(inputPtRoot(wrapper).inputmode).toBe("none");
+
+      controller.changeViewport(false);
+      await nextTick();
+
+      expect(stubProps(wrapper).manualInput).toBe(true);
+      expect(inputPtRoot(wrapper).inputmode).toBe("text");
+
+      wrapper.unmount();
+    });
+
+    it("renders the mobile input readonly for real", () => {
+      stubViewportMediaQuery(true);
+      const wrapper = mountRealPicker();
+      const input = wrapper.get("input").element as HTMLInputElement;
+
+      expect(input.hasAttribute("readonly")).toBe(true);
+      expect(input.getAttribute("inputmode")).toBe("none");
+
+      wrapper.unmount();
+    });
+
+    it("renders the desktop input editable with inputmode text for real", () => {
+      const wrapper = mountRealPicker();
+      const input = wrapper.get("input").element as HTMLInputElement;
+
+      expect(input.hasAttribute("readonly")).toBe(false);
+      expect(input.getAttribute("inputmode")).toBe("text");
+
+      wrapper.unmount();
     });
   });
 
@@ -1146,6 +1290,7 @@ describe("DateRangePicker", () => {
     expect(props.required).toBe(false);
 
     const pt = stubProps(wrapper).pt as {
+      buttonbar?: { class?: string };
       header?: { class?: string };
       panel?: { class?: string; style?: Record<string, string> };
       pcInputText?: { root?: Record<string, unknown> };
@@ -1162,6 +1307,13 @@ describe("DateRangePicker", () => {
     expect(pt.panel?.class).toContain("border-divider");
     expect(pt.panel?.style?.overflowY).toBe("auto");
     expect(pt.panel?.style?.maxHeight).toContain("100dvh");
+
+    // The buttonbar keeps the theme's divider styling and pins
+    // Confirm/Cancel above the scroll fold of a scrolling panel.
+    expect(pt.buttonbar?.class).toContain("border-divider");
+    expect(pt.buttonbar?.class).toContain("border-t");
+    expect(pt.buttonbar?.class).toContain("pt-3");
+    expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
 
     // The on-screen keyboard is allowed for manual input.
     expect(pt.pcInputText?.root?.inputmode).toBe("text");
