@@ -78,7 +78,7 @@ function renderInjectedIssueHeading(
   indentation: string,
 ): string {
   return `
-${indentation}<p class="m-0 text-xs font-medium ${mutedTextClass}">${escapeHtml(pageContext.githubRepo)} · #${pageContext.issueNumber}</p>
+${indentation}<p class="m-0 text-xs font-medium ${mutedTextClass}">${escapeHtml(pageContext.githubRepo)} · #${escapeHtml(String(pageContext.issueNumber))}</p>
 ${indentation}<p class="m-0 mt-1 text-lg font-semibold ${headlineTextClass}">${escapeHtml(pageContext.issueTitle)}</p>`;
 }
 
@@ -276,21 +276,33 @@ export function createInjectedIssueApp({
 
   function bindEvents(): void {
     root.querySelector('[data-action="start-timer"]')?.addEventListener("click", (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       void handleStartTimer();
     });
     root.querySelector('[data-action="stop-timer"]')?.addEventListener("click", (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       void handleStopTimer();
     });
     root.querySelector('[data-action="retry"]')?.addEventListener("click", (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       void load();
     });
     root.querySelector('[data-action="open-extension"]')?.addEventListener("click", (event) => {
+      if (!event.isTrusted) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       void runtimeClient.openExtension();
@@ -439,7 +451,7 @@ export function mountInjectedIssueControl(
     target.prepend(host);
   }
 
-  const shadowRoot = host.attachShadow({ mode: "open" });
+  const shadowRoot = host.attachShadow({ mode: "closed" });
   const style = doc.createElement("style");
   const root = doc.createElement("div");
 

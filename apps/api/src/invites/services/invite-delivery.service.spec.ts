@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InviteDeliveryService } from './invite-delivery.service';
+import {
+  INVITE_EMAIL_SEND_TIMEOUT_MS,
+  InviteDeliveryService,
+} from './invite-delivery.service';
 
 const sendMailMock = vi.fn().mockResolvedValue(undefined);
+const closeTransportMock = vi.fn();
 
 vi.mock('nodemailer', () => ({
   default: {
-    createTransport: vi.fn(() => ({ sendMail: sendMailMock })),
+    createTransport: vi.fn(() => ({
+      sendMail: sendMailMock,
+      close: closeTransportMock,
+    })),
   },
 }));
 
@@ -178,5 +185,80 @@ describe('InviteDeliveryService', () => {
         text: expect.stringContaining(inviteUrl),
       }),
     );
+  });
+
+  it('aborts a send that hangs past the hard ceiling and closes the transport', async () => {
+    // Nodemailer itself has no total send duration bound, and the resend
+    // transaction waits on this delivery while holding the invite row FOR
+    // UPDATE plus a pool connection — see INVITE_EMAIL_SEND_TIMEOUT_MS.
+    sendMailMock.mockClear();
+    closeTransportMock.mockClear();
+    sendMailMock.mockImplementationOnce(() => new Promise(() => undefined));
+
+    const service = makeService(false);
+    service['sendTimeoutMs'] = 5;
+
+    await expect(
+      service.deliver({
+        email: 'test@example.com',
+        inviteUrl,
+        passwordSetupUrl,
+        workspaceName: 'Test Workspace',
+      }),
+    ).rejects.toThrow(/invite email send timed out after 5ms/);
+    expect(closeTransportMock).toHaveBeenCalledTimes(1);
+    expect(closeTransportMock).toHaveBeenCalledWith();
+  });
+
+  it('propagates the original send error with the transport untouched and the deadline cleared', async () => {
+    vi.useFakeTimers();
+    try {
+      sendMailMock.mockClear();
+      closeTransportMock.mockClear();
+      sendMailMock.mockImplementationOnce(() =>
+        Promise.reject(new Error('SMTP down')),
+      );
+
+      const service = makeService(false);
+      service['sendTimeoutMs'] = INVITE_EMAIL_SEND_TIMEOUT_MS;
+
+      await expect(
+        service.deliver({
+          email: 'test@example.com',
+          inviteUrl,
+          passwordSetupUrl,
+          workspaceName: 'Test Workspace',
+        }),
+      ).rejects.toThrow('SMTP down');
+      expect(closeTransportMock).not.toHaveBeenCalled();
+      // The losing deadline timer must not outlive the settled send.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the transport untouched and never fires the deadline for a send that settles in time', async () => {
+    vi.useFakeTimers();
+    try {
+      sendMailMock.mockClear();
+      closeTransportMock.mockClear();
+
+      const service = makeService(false);
+      service['sendTimeoutMs'] = 5_000;
+
+      await expect(
+        service.deliver({
+          email: 'test@example.com',
+          inviteUrl,
+          passwordSetupUrl,
+          workspaceName: 'Test Workspace',
+        }),
+      ).resolves.toBeUndefined();
+      expect(closeTransportMock).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

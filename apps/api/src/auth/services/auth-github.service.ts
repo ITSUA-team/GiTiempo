@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   Injectable,
   Logger,
@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import jwt from 'jsonwebtoken';
 import type { Env } from '../../config/env.validation';
+import { sha256Hex } from '../../commons/utils/crypto';
 import { AuthService, type TokenPair } from './auth.service';
 import { GithubAccountService } from '../../github/services/github-account.service';
 import {
@@ -184,7 +185,7 @@ export class AuthGithubService {
     const stateNonce = randomBytes(32).toString('hex');
     const state = this.signState(
       app,
-      this.hashNonce(stateNonce),
+      sha256Hex(stateNonce),
       // The extension has no in-app route to return to — its outcome is read off
       // the intercepted redirect URL — so a post-login target is meaningless
       // there and is dropped rather than signed into the state.
@@ -488,7 +489,7 @@ export class AuthGithubService {
     if (redirect) claims.redirect = redirect;
     if (challenge) claims.challenge = challenge;
     if (browser && browser !== 'chrome') claims.browser = browser;
-    return jwt.sign(claims, this.secret(), { expiresIn: '10m' });
+    return jwt.sign(claims, this.stateSecret(), { expiresIn: '10m' });
   }
 
   /**
@@ -514,7 +515,9 @@ export class AuthGithubService {
     token: string,
     cookieNonce: string | undefined,
   ): GithubStateClaims {
-    const decoded = jwt.verify(token, this.secret()) as GithubStateClaims;
+    const decoded = jwt.verify(token, this.stateSecret(), {
+      algorithms: ['HS256'],
+    }) as GithubStateClaims;
     if (
       decoded.purpose !== 'gh-login-state' ||
       typeof decoded.nonceHash !== 'string' ||
@@ -550,7 +553,9 @@ export class AuthGithubService {
   private resolveStateApp(state: string | undefined): GithubRedirectTarget {
     if (!state) return { app: 'user', browser: 'chrome' };
     try {
-      const decoded = jwt.verify(state, this.secret()) as GithubStateClaims;
+      const decoded = jwt.verify(state, this.stateSecret(), {
+        algorithms: ['HS256'],
+      }) as GithubStateClaims;
       if (
         decoded.purpose === 'gh-login-state' &&
         GITHUB_LOGIN_APPS.includes(decoded.app)
@@ -566,13 +571,9 @@ export class AuthGithubService {
     return { app: 'user', browser: 'chrome' };
   }
 
-  private hashNonce(nonce: string): string {
-    return createHash('sha256').update(nonce).digest('hex');
-  }
-
   /** Constant-time compare of a cookie nonce against the state's stored hash. */
   private nonceMatches(nonce: string, expectedHash: string): boolean {
-    const actual = Buffer.from(this.hashNonce(nonce), 'hex');
+    const actual = Buffer.from(sha256Hex(nonce), 'hex');
     const expected = Buffer.from(expectedHash, 'hex');
     return (
       actual.length === expected.length && timingSafeEqual(actual, expected)
@@ -643,10 +644,7 @@ export class AuthGithubService {
     expectedChallenge: string,
   ): boolean {
     if (!verifier) return false;
-    const actual = Buffer.from(
-      createHash('sha256').update(verifier).digest('hex'),
-      'hex',
-    );
+    const actual = Buffer.from(sha256Hex(verifier), 'hex');
     const expected = Buffer.from(expectedChallenge, 'hex');
     return (
       actual.length === expected.length && timingSafeEqual(actual, expected)
@@ -706,8 +704,11 @@ export class AuthGithubService {
     return url.toString();
   }
 
-  private secret(): string {
-    return this.config.get('JWT_ACCESS_SECRET', { infer: true });
+  // State is its own signing contract, separate from the session JWT secrets:
+  // the key that minted sessions or refresh tokens must not be able to forge
+  // OAuth state, and vice versa.
+  private stateSecret(): string {
+    return this.config.get('OAUTH_STATE_SECRET', { infer: true });
   }
 
   private requireConfig(key: keyof Env): string {

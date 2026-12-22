@@ -1,8 +1,9 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 import type { Env } from '../../config/env.validation';
+import { sha256Hex } from '../../commons/utils/crypto';
 import type { AuthUser } from '../types/auth-user';
 import type { JwtPayload } from '../types/jwt-payload';
 
@@ -90,7 +91,7 @@ export class TokenService {
   }
 
   hashRefreshToken(rawToken: string): string {
-    return createHash('sha256').update(rawToken).digest('hex');
+    return sha256Hex(rawToken);
   }
 
   compareRefreshHash(rawToken: string, storedHash: string): boolean {

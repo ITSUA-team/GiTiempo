@@ -303,7 +303,78 @@
           }
         },
         "responses": {
-          "201": {
+          "202": {
+            "description": "Request accepted without credentials; the verification email is delivered off the response path"
+          },
+          "400": {
+            "description": "Invalid registration email"
+          },
+          "429": {
+            "description": "Too many registration attempts"
+          },
+          "503": {
+            "description": "Registration could not complete safely"
+          }
+        },
+        "summary": "Accept a registration email request and enqueue the verification delivery",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/registration/verification/{token}": {
+      "get": {
+        "operationId": "AuthController_getRegistrationVerification",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationVerificationResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown, malformed, expired, consumed, or superseded verification token"
+          },
+          "429": {
+            "description": "Too many verification preview attempts"
+          }
+        },
+        "summary": "Preview a pending registration verification without consuming it",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/complete-registration": {
+      "post": {
+        "operationId": "AuthController_completeRegistration",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteRegistrationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
             "description": "",
             "content": {
               "application/json": {
@@ -314,19 +385,16 @@
             }
           },
           "400": {
-            "description": "Invalid registration input or weak password"
-          },
-          "409": {
-            "description": "Duplicate email"
+            "description": "Unusable verification token, invalid registration input, or weak password"
           },
           "429": {
-            "description": "Too many registration attempts"
+            "description": "Too many registration completion attempts"
           },
           "503": {
             "description": "Registration could not complete safely"
           }
         },
-        "summary": "Register the first workspace owner and issue API tokens",
+        "summary": "Complete registration from an emailed verification token and issue the token pair",
         "tags": [
           "auth"
         ]
@@ -5728,10 +5796,42 @@
         "properties": {
           "email": {
             "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "additionalProperties": false
+      },
+      "RegistrationVerificationResponseDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "email",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "CompleteRegistrationDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1
           },
           "fullName": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 255
           },
           "workspaceName": {
             "type": "string",
@@ -5750,7 +5850,7 @@
           }
         },
         "required": [
-          "email",
+          "token",
           "fullName",
           "workspaceName",
           "password",

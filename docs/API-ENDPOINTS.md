@@ -11,13 +11,17 @@ REST API contract for GI Tiempo. All endpoints return JSON. Authentication via `
 | Method | Path            | Auth | Role | Description                                              |
 | ------ | --------------- | ---- | ---- | -------------------------------------------------------- |
 | POST   | `/auth/login`   | None | —    | Exchange Firebase ID token for JWT access/refresh tokens |
-| POST   | `/auth/register`| None | —    | Register the first workspace owner and issue API tokens  |
+| POST   | `/auth/register` | None | —    | Request a registration email; enqueues verification delivery (202, no session) |
+| GET    | `/auth/registration/verification/:token` | None | — | Preview a pending registration verification (read-only, does not consume the token) |
+| POST   | `/auth/complete-registration` | None | — | Complete registration from an emailed verification token and issue API tokens |
 | POST   | `/auth/refresh` | None | —    | Exchange refresh token for new access/refresh pair       |
 | POST   | `/auth/switch-workspace` | JWT | Any | Switch the authenticated session to another workspace membership and issue a fresh token pair |
 | POST   | `/auth/logout`  | JWT  | Any  | Invalidate current refresh token                         |
 
 **POST /auth/login** body: `{ firebaseIdToken: string, googleIdToken?: string }`
-**POST /auth/register** body: `{ email: string, fullName: string, workspaceName: string, password: string, ownerAcknowledgement: true }`
+**POST /auth/register** body: `{ email: string }` — responds `202` with an empty body
+**GET /auth/registration/verification/:token** response: `{ email: string, expiresAt: string }` (`expiresAt` is an ISO date-time)
+**POST /auth/complete-registration** body: `{ token: string, fullName: string, workspaceName: string, password: string, ownerAcknowledgement: true }` — returns the token-pair response
 **POST /auth/refresh** body: `{ refreshToken: string }`
 **POST /auth/switch-workspace** body: `{ refreshToken: string, workspaceId: string }`
 
@@ -27,15 +31,21 @@ Email-only account adoption requires proof that the incoming identity and the ex
 
 If a verified Firebase token authenticates through Google but lacks verified email, the optional `googleIdToken` can supply the incoming email proof. The API independently verifies its Google signature, issuer, configured `GOOGLE_OAUTH_CLIENT_IDS` audience/authorized party, expiry, issued-at and verified-email claims, and requires its Google subject to match the signed Firebase Google identity. A conflicting present email is rejected. The live Firebase identity must remain enabled and retain that provider subject; a missing live top-level email is allowed only with this paired proof. An empty audience allowlist disables the fallback. Client profile email and OAuth access tokens are not email-ownership proof. Neither ID token is logged or persisted. Existing-account proof, canonical claims and token-pair responses remain unchanged; Firebase-only callers remain supported.
 
-`POST /auth/register` remains the manual first-workspace-owner path. It creates the Firebase identity, local user, workspace, owner membership, and returns the normal token pair. Existing-workspace member onboarding remains invite-only; the User SPA `/register` flow must not reuse `/invites/accept` for first-workspace-owner creation. Workspace display names are not unique: `Workspace` and any manually entered name may be used by multiple workspaces, and rename keeps the workspace ID stable.
+`POST /auth/register` is step 1 of the manual first-workspace-owner flow. It accepts only an email address and durably enqueues the verification delivery; the answer is a uniform `202 Accepted` with no body, independent of account state, and enqueue failures surface as the generic `registration_service_unavailable` error. Delivery happens off the response path through the registration email worker, so the verification email may arrive later. Existing-workspace member onboarding remains invite-only; the User SPA `/register` flow must not reuse `/invites/accept` for first-workspace-owner creation. Workspace display names are not unique: `Workspace` and any manually entered name may be used by multiple workspaces, and rename keeps the workspace ID stable.
 
-Manual registration commits a reservation containing the exact Firebase UID and original validated non-secret foundation data before requesting Firebase creation. It never stores the password. A provider timeout or unknown outcome returns `503` with `registration_service_unavailable` and retains the attempt without granting a session. Later backend-verified authentication of that exact UID can finish the original foundation, preserving its names and explicit manual acknowledgement, or reuse a compatible committed foundation. Matching email on another UID cannot recover it. Background reconciliation updates only reservation state, and temporarily not finding the UID does not prove that late creation cannot finish. Cleanup is limited to the attempt's own unadopted identity after known failure; uncertain deletion retains provenance.
+The emailed link carries a single-use completion token. `GET /auth/registration/verification/:token` previews the pending verification without consuming it: it returns the verified address and the link expiry so the completion page can pre-fill and warn, and every unusable token — unknown, malformed, expired, consumed, or superseded — fails with the same generic `invalid_verification_token` response. `POST /auth/complete-registration` is step 2: it claims the token atomically inside the same transaction that provisions the Firebase identity, local user, workspace, owner membership, and returns the normal token pair. The registration email comes only from the claimed verification record — no request field can substitute it. A successful completion marks the token consumed; a failed attempt rolls the claim back, leaving the link reusable for a retry. Re-submitting the same address supersedes the verification record in place (gated by the per-address resend cooldown) and kills the previously issued token.
 
-Successful registration returns the same token-pair response shape as login/refresh: `{ accessToken, refreshToken, accessTokenExpiresIn }`.
+Completion commits a registration identity reservation containing the exact generated Firebase UID and the validated non-secret foundation data (names and explicit owner acknowledgement) in its own transaction before requesting Firebase creation. It never stores the password. A provider timeout or unknown outcome returns `503` with `registration_service_unavailable` and retains the reservation — keeping its recovery trail (compensation, late Firebase outcomes, operator resolution) — without granting a session. Known failures clean up only the attempt's own unadopted identity; uncertain deletion retains provenance.
 
 Successful workspace switching rotates the current refresh-token session into the selected workspace and returns the same token-pair response shape as login/refresh: `{ accessToken, refreshToken, accessTokenExpiresIn }`. The backend must reject target workspaces where the caller does not have an existing membership with `403 Forbidden`.
 
-Expected frontend-visible registration error codes: `duplicate_email`, `weak_password`, `invalid_workspace_name`, `rate_limited`, and `registration_service_unavailable`. These are returned in the standard error response `code` field; `error` remains the HTTP-category label. `workspace_name_unavailable` is retired because display names are intentionally reusable.
+Expected frontend-visible registration error codes: `email_registered_elsewhere`, `invalid_verification_token`, `invalid_workspace_name`, `weak_password`, `rate_limited`, and `registration_service_unavailable`. These are returned in the standard error response `code` field; `error` remains the HTTP-category label. `duplicate_email` is retired for API responses: register answers uniformly, and a duplicate at completion returns `email_registered_elsewhere` to a valid-token holder only. `workspace_name_unavailable` remains retired because display names are intentionally reusable.
+
+Per-endpoint registration error responses:
+
+- `POST /auth/register`: `400` invalid registration email, `429` too many registration attempts, `503` `registration_service_unavailable`.
+- `GET /auth/registration/verification/:token`: `400` `invalid_verification_token`, `429` too many verification preview attempts.
+- `POST /auth/complete-registration`: `400` (`invalid_verification_token`, `email_registered_elsewhere`, `invalid_workspace_name`, or `weak_password`), `429` too many registration completion attempts, `503` `registration_service_unavailable`.
 
 ---
 
@@ -423,10 +433,10 @@ Administrative PATCH also returns 409 with `time_entry_concurrent_update` if con
 
 ```json
 {
-  "statusCode": 409,
-  "error": "Conflict",
-  "message": "An account already exists for that email.",
-  "code": "duplicate_email",
+  "statusCode": 400,
+  "error": "BadRequest",
+  "message": "This email address is already registered. Try signing in instead.",
+  "code": "email_registered_elsewhere",
   "requestId": "req_123"
 }
 ```

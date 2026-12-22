@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { parseDurationToSeconds } from '../commons/utils/duration';
+
 const firebaseProjectIdSchema = z.string().min(1);
 const firebaseClientEmailSchema = z.string().email();
 const firebasePrivateKeySchema = z
@@ -15,6 +17,39 @@ const optionalUrl = z.preprocess(
   (val) => (val === '' ? undefined : val),
   z.string().url().optional(),
 );
+const secretPlaceholderFragments = [
+  'replace-with-',
+  'change-me',
+  '...',
+] as const;
+const productionPlaceholderGuardedEnvKeys = [
+  'DATABASE_URL',
+  'JWT_ACCESS_SECRET',
+  'JWT_REFRESH_SECRET',
+  'OAUTH_STATE_SECRET',
+  'GITHUB_APP_CLIENT_SECRET',
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_WEBHOOK_SECRET',
+  'GITHUB_SIGNIN_CLIENT_SECRET',
+  'SMTP_PASSWORD',
+  'FIREBASE_CLIENT_EMAIL',
+  'FIREBASE_PRIVATE_KEY',
+  'ENCRYPTION_KEY',
+] as const;
+
+/** Caps the single-use registration token's interception window. */
+const MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS = 7 * 86_400;
+
+function isRegistrationVerificationTokenTtlWithinMax(value: string): boolean {
+  try {
+    const seconds = parseDurationToSeconds(value);
+    return (
+      seconds > 0 && seconds <= MAX_REGISTRATION_VERIFICATION_TOKEN_TTL_SECONDS
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const envSchema = z
   .object({
@@ -57,9 +92,11 @@ export const envSchema = z
       .transform((val) => val === 'true'),
 
     // --- Swagger ---
+    // Disabled by default so a template-only environment never exposes docs;
+    // environments opt in explicitly via SWAGGER_ENABLED=true.
     SWAGGER_ENABLED: z
       .string()
-      .default('true')
+      .default('false')
       .transform((val) => val === 'true'),
     SWAGGER_PATH: z.string().default('docs'),
 
@@ -74,6 +111,12 @@ export const envSchema = z
     JWT_REFRESH_SECRET: z
       .string()
       .min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
+    // Dedicated signing secret for GitHub sign-in state tokens, required in
+    // every environment so state verification never falls back to another
+    // secret, which would defeat its separation from the JWT secrets.
+    OAUTH_STATE_SECRET: z
+      .string()
+      .min(32, 'OAUTH_STATE_SECRET must be at least 32 characters'),
     JWT_ACCESS_TTL: z.string().min(1).default('15m'),
     JWT_REFRESH_TTL: z.string().min(1).default('7d'),
     JWT_ISSUER: z.string().min(1).default('gitiempo-api'),
@@ -150,6 +193,41 @@ export const envSchema = z
       .default('false')
       .transform((val) => val === 'true'),
 
+    // --- Registration verification email delivery ---
+    // Duration string (e.g. 24h, 3600s, 86400) for the single-use completion
+    // token TTL. Positivity, format and the 7d interception-window cap are
+    // validated here so a zero value cannot masquerade as a valid link and a
+    // bad value fails at env validation, not at the worker's bootstrap parse.
+    // The cooldown and retention keys stay numeric because the worker
+    // maps those inferred numbers through unchanged.
+    REGISTRATION_VERIFICATION_TOKEN_TTL: z
+      .string()
+      .min(1)
+      .default('24h')
+      .refine(isRegistrationVerificationTokenTtlWithinMax, {
+        message:
+          'must be a positive duration of at most 7 days (e.g. 24h, 3600s, 86400)',
+      }),
+    // Per-address resend cooldown, enforced by the worker with no HTTP signal.
+    REGISTRATION_VERIFICATION_RESEND_COOLDOWN_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(60),
+    // Days processed/failed job rows and consumed/expired verification
+    // records survive the worker's retention purge.
+    REGISTRATION_VERIFICATION_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(30),
+    // Same semantics as INVITES_EMAIL_CONSOLE_FALLBACK: non-production only,
+    // and registration links are always token-redacted when logged.
+    REGISTRATION_EMAIL_CONSOLE_FALLBACK: z
+      .string()
+      .default('false')
+      .transform((val) => val === 'true'),
+
     // --- Firebase Admin ---
     // Required in non-test environments. In test mode the fake provider is used,
     // so missing values are allowed to keep CI runs hermetic.
@@ -170,6 +248,29 @@ export const envSchema = z
         path: ['INVITES_EMAIL_CONSOLE_FALLBACK_SHOW_SECRETS'],
         message:
           'INVITES_EMAIL_CONSOLE_FALLBACK_SHOW_SECRETS is only allowed when NODE_ENV=development',
+      });
+    }
+
+    if (
+      env.OAUTH_STATE_SECRET === env.JWT_ACCESS_SECRET ||
+      env.OAUTH_STATE_SECRET === env.JWT_REFRESH_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OAUTH_STATE_SECRET'],
+        message:
+          'OAUTH_STATE_SECRET must differ from JWT_ACCESS_SECRET and JWT_REFRESH_SECRET',
+      });
+    }
+
+    // The access and refresh token families weaken their key separation when
+    // they share a signing secret, so reuse is rejected just like the
+    // OAUTH_STATE_SECRET collision above.
+    if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_REFRESH_SECRET'],
+        message: 'JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET',
       });
     }
 
@@ -226,6 +327,47 @@ export const envSchema = z
         }
       }
 
+      // Values copied verbatim from `.env.example` templates must never reach
+      // production, so any guarded value containing a template placeholder
+      // fragment fails startup.
+      for (const key of productionPlaceholderGuardedEnvKeys) {
+        const value = env[key];
+        if (!value) continue;
+        const matched = secretPlaceholderFragments.some((fragment) =>
+          value.includes(fragment),
+        );
+        if (matched) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `${key} still carries its template placeholder value`,
+          });
+        }
+      }
+
+      // The Firebase deploy template's dummy client email is a valid shape
+      // that carries no placeholder fragment, so it needs its own guard.
+      if (
+        env.FIREBASE_CLIENT_EMAIL ===
+        'firebase-admin@example.iam.gserviceaccount.com'
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['FIREBASE_CLIENT_EMAIL'],
+          message:
+            'FIREBASE_CLIENT_EMAIL still carries its template placeholder value',
+        });
+      }
+
+      if (env.FIREBASE_AUTH_EMULATOR_HOST) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['FIREBASE_AUTH_EMULATOR_HOST'],
+          message:
+            'FIREBASE_AUTH_EMULATOR_HOST must be unset when NODE_ENV=production',
+        });
+      }
+
       if (
         env.ENCRYPTION_KEY &&
         Buffer.from(env.ENCRYPTION_KEY, 'base64').length !== 32
@@ -234,6 +376,21 @@ export const envSchema = z
           code: 'custom',
           path: ['ENCRYPTION_KEY'],
           message: 'ENCRYPTION_KEY must be a base64-encoded 32-byte key',
+        });
+      }
+
+      // The registration completion link email and invite links resolve
+      // against USER_SPA_URL; pointing it at the API origin sends those links
+      // to a server that never serves the SPA, so the origins must differ.
+      if (
+        env.APP_URL &&
+        env.USER_SPA_URL &&
+        new URL(env.APP_URL).origin === new URL(env.USER_SPA_URL).origin
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['USER_SPA_URL'],
+          message: 'USER_SPA_URL must differ from APP_URL',
         });
       }
     }

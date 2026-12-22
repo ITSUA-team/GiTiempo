@@ -20,7 +20,7 @@
     "@primevue/forms": "^4.5.5",
     "@tanstack/vue-query": "^5.105.0",
     "@vueuse/core": "^14.4.0",
-    "firebase": "^12.19.0",
+    "firebase": "^13.5.0",
     "pinia": "^3.0.4",
     "primeicons": "^7.0.0",
     "primevue": "^4.5.5",

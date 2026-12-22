@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  completeRegistrationRequestSchema,
   githubSessionRequestSchema,
   identityRecoveryAssessResponseSchema,
   identityRecoveryResolveRequestSchema,
   loginRequestSchema,
   registerRequestSchema,
   registrationErrorCodeSchema,
+  registrationVerificationResponseSchema,
   switchWorkspaceRequestSchema,
 } from "./auth.js";
 
 const validRegisterRequest = {
   email: "owner@example.com",
+};
+
+const validCompletionRequest = {
+  token: "verification-token",
   fullName: "Owner Person",
   workspaceName: "Acme Studio",
   password: "password123",
@@ -57,15 +63,20 @@ describe("loginRequestSchema", () => {
 });
 
 describe("registerRequestSchema", () => {
-  it("accepts a valid first-owner registration payload", () => {
+  it("accepts an email-only step-1 payload", () => {
     const result = registerRequestSchema.parse(validRegisterRequest);
 
     expect(result).toEqual(validRegisterRequest);
   });
 
+  it("normalizes surrounding whitespace away from the email", () => {
+    expect(
+      registerRequestSchema.parse({ email: "  owner@example.com\t" }),
+    ).toEqual(validRegisterRequest);
+  });
+
   it("rejects invalid email addresses", () => {
     const result = registerRequestSchema.safeParse({
-      ...validRegisterRequest,
       email: "not-an-email",
     });
 
@@ -73,9 +84,45 @@ describe("registerRequestSchema", () => {
     expect(result.error?.issues[0]?.path).toEqual(["email"]);
   });
 
-  it("rejects blank required text fields", () => {
+  it("rejects moved step-2 fields and unknown payload keys", () => {
     const result = registerRequestSchema.safeParse({
       ...validRegisterRequest,
+      fullName: "Owner Person",
+      workspaceName: "Acme Studio",
+      password: "password123",
+      ownerAcknowledgement: true,
+      role: "admin",
+    });
+
+    expect(result.success).toBe(false);
+    expect(
+      result.error?.issues.every((issue) => issue.code === "unrecognized_keys"),
+    ).toBe(true);
+  });
+});
+
+describe("completeRegistrationRequestSchema", () => {
+  it("accepts a valid completion payload", () => {
+    const result = completeRegistrationRequestSchema.parse(
+      validCompletionRequest,
+    );
+
+    expect(result).toEqual(validCompletionRequest);
+  });
+
+  it("requires the emailed verification token", () => {
+    const result = completeRegistrationRequestSchema.safeParse({
+      ...validCompletionRequest,
+      token: "",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["token"]);
+  });
+
+  it("rejects blank owner details", () => {
+    const result = completeRegistrationRequestSchema.safeParse({
+      ...validCompletionRequest,
       fullName: "   ",
       workspaceName: "",
     });
@@ -88,8 +135,8 @@ describe("registerRequestSchema", () => {
   });
 
   it("rejects weak passwords", () => {
-    const result = registerRequestSchema.safeParse({
-      ...validRegisterRequest,
+    const result = completeRegistrationRequestSchema.safeParse({
+      ...validCompletionRequest,
       password: "short",
     });
 
@@ -97,24 +144,70 @@ describe("registerRequestSchema", () => {
     expect(result.error?.issues[0]?.path).toEqual(["password"]);
   });
 
-  it("requires owner acknowledgement to be true", () => {
-    const result = registerRequestSchema.safeParse({
-      ...validRegisterRequest,
-      ownerAcknowledgement: false,
-    });
-
-    expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.path).toEqual(["ownerAcknowledgement"]);
+  it("caps the owner full name like the workspace name", () => {
+    expect(
+      completeRegistrationRequestSchema.safeParse({
+        ...validCompletionRequest,
+        fullName: "r".repeat(255),
+      }).success,
+    ).toBe(true);
+    expect(
+      completeRegistrationRequestSchema.safeParse({
+        ...validCompletionRequest,
+        fullName: "r".repeat(256),
+      }).success,
+    ).toBe(false);
   });
 
-  it("rejects unknown payload keys", () => {
-    const result = registerRequestSchema.safeParse({
-      ...validRegisterRequest,
-      role: "admin",
+  it("requires owner acknowledgement to be literal true", () => {
+    expect(
+      completeRegistrationRequestSchema.safeParse({
+        ...validCompletionRequest,
+        ownerAcknowledgement: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      completeRegistrationRequestSchema.safeParse(validCompletionRequest)
+        .success,
+    ).toBe(true);
+  });
+
+  it("rejects an email field and unknown payload keys", () => {
+    const result = completeRegistrationRequestSchema.safeParse({
+      ...validCompletionRequest,
+      email: "owner@example.com",
     });
 
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.code).toBe("unrecognized_keys");
+  });
+});
+
+describe("registrationVerificationResponseSchema", () => {
+  const verificationPreview = {
+    email: "owner@example.com",
+    expiresAt: "2026-12-18T00:00:00.000Z",
+  };
+
+  it("parses the preview payload", () => {
+    expect(
+      registrationVerificationResponseSchema.parse(verificationPreview),
+    ).toEqual(verificationPreview);
+  });
+
+  it("rejects a non-ISO expiry and unknown keys", () => {
+    expect(
+      registrationVerificationResponseSchema.safeParse({
+        ...verificationPreview,
+        expiresAt: "2026-12-18T00:00:00",
+      }).success,
+    ).toBe(false);
+    expect(
+      registrationVerificationResponseSchema.safeParse({
+        ...verificationPreview,
+        token: "verification-token",
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -135,6 +228,12 @@ describe("registrationErrorCodeSchema", () => {
     expect(
       registrationErrorCodeSchema.parse("registration_service_unavailable"),
     ).toBe("registration_service_unavailable");
+    expect(
+      registrationErrorCodeSchema.parse("invalid_verification_token"),
+    ).toBe("invalid_verification_token");
+    expect(
+      registrationErrorCodeSchema.parse("email_registered_elsewhere"),
+    ).toBe("email_registered_elsewhere");
   });
 
   it("rejects unknown registration error identifiers", () => {
@@ -147,6 +246,12 @@ describe("registrationErrorCodeSchema", () => {
     expect(
       registrationErrorCodeSchema.safeParse("workspace_name_unavailable").success,
     ).toBe(false);
+  });
+
+  it("keeps duplicate_email defined for frontend mapping compatibility", () => {
+    expect(registrationErrorCodeSchema.parse("duplicate_email")).toBe(
+      "duplicate_email",
+    );
   });
 });
 
