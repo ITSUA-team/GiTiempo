@@ -10,9 +10,23 @@ export interface DeliverInviteInput {
   workspaceName: string;
 }
 
+type InviteEmailTransporter = ReturnType<typeof nodemailer.createTransport>;
+
+/**
+ * Hard wall-clock ceiling for one SMTP send. Nodemailer only enforces connect,
+ * greeting, and inactivity timeouts — none bounds the total send duration —
+ * while resendInvite holds the invite row FOR UPDATE and a pool connection
+ * across this delivery, so an unbounded send wedges both with no
+ * self-recovery.
+ */
+export const INVITE_EMAIL_SEND_TIMEOUT_MS = 30_000;
+
 @Injectable()
 export class InviteDeliveryService {
   private readonly logger = new Logger(InviteDeliveryService.name);
+
+  /** Overridden in tests to keep the ceiling tight. */
+  private sendTimeoutMs = INVITE_EMAIL_SEND_TIMEOUT_MS;
 
   constructor(private readonly config: ConfigService<Env, true>) {}
 
@@ -49,7 +63,7 @@ export class InviteDeliveryService {
       auth: this.getAuth(),
     });
 
-    await transporter.sendMail({
+    const send = transporter.sendMail({
       from: this.config.get('EMAIL_FROM', { infer: true }),
       to: input.email,
       subject: `You're invited to ${input.workspaceName}`,
@@ -65,6 +79,41 @@ export class InviteDeliveryService {
         'Sign in with the invited email, then accept the invite to create workspace access.',
       ].join('\n'),
     });
+    await this.withinSendDeadline(transporter, send);
+  }
+
+  /**
+   * Races the send against the hard ceiling and closes the transport when it
+   * fires: the resend transaction holds the invite row lock and a pool
+   * connection while awaiting this delivery, so a send without a total-duration
+   * bound wedges both until an operator intervenes. The losing send promise is
+   * already silenced at the call site, so an abort never surfaces as an
+   * unhandled rejection.
+   *
+   * This mirrors RegistrationEmailDeliveryService.withinSendDeadline — update
+   * both together until a shared helper is extracted from the pair.
+   */
+  private async withinSendDeadline(
+    transporter: InviteEmailTransporter,
+    send: Promise<unknown>,
+  ): Promise<void> {
+    send.catch(() => undefined);
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      deadlineTimer = setTimeout(() => {
+        transporter.close();
+        reject(
+          new Error(
+            `invite email send timed out after ${this.sendTimeoutMs}ms`,
+          ),
+        );
+      }, this.sendTimeoutMs);
+    });
+    try {
+      await Promise.race([send, deadline]);
+    } finally {
+      clearTimeout(deadlineTimer);
+    }
   }
 
   private getAuth(): { user: string; pass: string } | undefined {

@@ -55,7 +55,12 @@ function createRuntimeMock(overrides?: Partial<AuthRuntime>): AuthRuntime {
     listCurrentUserWorkspaces: async () => workspaceMemberships,
     loginWithFirebaseToken: async () => pair,
     logoutSession: async () => undefined,
-    registerWorkspaceOwner: async () => pair,
+    requestRegistrationEmail: async () => undefined,
+    getRegistrationVerification: async () => ({
+      email: "owner@example.com",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+    }),
+    completeRegistration: async () => pair,
     refreshSession: async () => pair,
     switchWorkspace: async () => pair,
     signInWithEmailPassword: async () => "firebase-email-token",

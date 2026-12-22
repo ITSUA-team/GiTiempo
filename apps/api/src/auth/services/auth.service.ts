@@ -11,11 +11,16 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, inArray, sql } from 'drizzle-orm';
-import type { RegisterRequest } from '@gitiempo/shared';
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import type {
+  CompleteRegistrationRequest,
+  RegistrationVerificationResponse,
+  RegisterRequest,
+} from '@gitiempo/shared';
 import type { Env } from '../../config/env.validation';
+import { sha256Hex } from '../../commons/utils/crypto';
+import { parseDurationToMs } from '../../commons/utils/duration';
 import { normalizeEmail } from '../../commons/utils/normalize-email';
-import { DomainError } from '../../commons/errors/domain-error';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DbTransaction, DrizzleDB } from '../../db/db.types';
 import {
@@ -27,6 +32,7 @@ import { UsersService } from '../../users/services/users.service';
 import { userRowSelection, users } from '../../users/schemas/users.schema';
 import { firebaseIdentityReservations } from '../schemas/firebase-identity-reservations.schema';
 import { firebaseSubjectBindings } from '../schemas/firebase-subject-bindings.schema';
+import { pendingEmailVerifications } from '../schemas/pending-email-verifications.schema';
 import { workspaceSettings } from '../../workspaces/schemas/workspace-settings.schema';
 import { workspaces } from '../../workspaces/schemas/workspaces.schema';
 import {
@@ -41,15 +47,18 @@ import {
 } from './firebase-admin.interface';
 import {
   createIdentityProofRequired,
+  createEmailRegisteredElsewhere,
+  createInvalidVerificationToken,
   createRegistrationBadRequest,
-  createRegistrationConflict,
   createRegistrationUnavailable,
+  RegistrationIdentityTakenError,
 } from './registration-error-factories';
 import { IdentityReservationCoordinator } from './identity-reservation-coordinator';
 import type {
   AgedUnboundRegistrationReservation,
   ResolveRegistrationInput,
 } from './identity-reservation-coordinator';
+import { RegistrationEmailQueueService } from './registration-email-queue.service';
 import { TokenService } from './token.service';
 import { GoogleIdTokenVerifier } from './google-id-token-verifier.service';
 import type { AuthUser } from '../types/auth-user';
@@ -62,6 +71,33 @@ export interface TokenPair {
 
 const POSTGRES_UNIQUE_VIOLATION = '23505';
 const USERS_EMAIL_LOOKUP_UNIQUE_INDEX = 'users_email_lookup_unique';
+/**
+ * A pending registration reservation counts as an in-flight same-token
+ * winner only while it is younger than this window; older holds belong to
+ * finished attempts whose outcome only compensation or operator resolution
+ * can settle. Must exceed the longest possible provisioning flight, which
+ * the Firebase creation timeout bounds.
+ */
+const REGISTRATION_CONFLICT_IN_FLIGHT_WINDOW_MS = 15_000;
+
+/**
+ * Ceiling on the blocking `SELECT ... FOR UPDATE` inside one conflict
+ * observation transaction. Deliberate trade-off: each waiting loser pins one
+ * pooled connection for up to the winner's provisioning flight — that
+ * pinning IS the F17 synchronization requirement, not a defect — so the
+ * ceiling must exceed the winner's longest legitimate flight (the 10s
+ * Firebase creation timeout plus a transaction tail) and stay far above the
+ * ~2s delayed-winner e2e scenario; a shorter value would truncate the
+ * loser's wait and break its specified 400 outcome. The volume of pinned
+ * connections is capped by per-IP throttling and the pool size. It only
+ * guards a pathologically stalled winner: `maxWaitMs` is checked between
+ * loop iterations but not during the blocking read, so without this ceiling
+ * a database stall beyond the normal flight would pin pooled connections
+ * indefinitely. A lock-wait expiry surfaces as a database error, which the
+ * observation maps to "unobservable", keeping the caller's original failure
+ * mapping.
+ */
+export const REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS = 15_000;
 
 export type SocialIdentityProvider = 'google' | 'github' | 'invitation';
 
@@ -102,6 +138,10 @@ function normalizeWorkspaceName(name: string): string {
   return name.trim().replace(/\s+/g, ' ');
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function isKnownNonCreatingRegistrationError(
   error: FirebaseAdminAuthError,
 ): boolean {
@@ -122,16 +162,14 @@ function isRegistrationHttpException(error: unknown): boolean {
   );
 }
 
-function getRegistrationConstraintCode(
-  error: unknown,
-): 'duplicate_email' | null {
+function isRegistrationDuplicateEmailConstraint(error: unknown): boolean {
   if (
     typeof error !== 'object' ||
     error === null ||
     !('code' in error) ||
     !('constraint' in error)
   ) {
-    return null;
+    return false;
   }
 
   const postgresCode = (error as { code?: unknown }).code;
@@ -140,43 +178,10 @@ function getRegistrationConstraintCode(
     postgresCode !== POSTGRES_UNIQUE_VIOLATION ||
     typeof constraint !== 'string'
   ) {
-    return null;
+    return false;
   }
 
-  if (constraint === USERS_EMAIL_LOOKUP_UNIQUE_INDEX) {
-    return 'duplicate_email';
-  }
-
-  return null;
-}
-
-/**
- * Parses a TTL string like `"15m"`, `"7d"`, `"3600s"`, or a bare number
- * of seconds, into milliseconds. Supports `s` / `m` / `h` / `d`.
- *
- * Kept local to this service because both the access-token `expiresIn`
- * (reported to the client) and the refresh-token `expires_at` (stored)
- * need a numeric duration, and `jsonwebtoken` itself only consumes the
- * string form for signing.
- */
-function parseDurationMs(input: string): number {
-  const trimmed = input.trim();
-  const match = /^(\d+)\s*([smhd]?)$/i.exec(trimmed);
-  if (!match) {
-    throw DomainError.internal(
-      'invalid_duration_config',
-      `Invalid duration: "${input}"`,
-    );
-  }
-  const value = Number.parseInt(match[1]!, 10);
-  const unit = match[2]?.toLowerCase() || 's';
-  const multipliers: Record<string, number> = {
-    s: 1_000,
-    m: 60_000,
-    h: 3_600_000,
-    d: 86_400_000,
-  };
-  return value * multipliers[unit]!;
+  return constraint === USERS_EMAIL_LOOKUP_UNIQUE_INDEX;
 }
 
 @Injectable()
@@ -188,6 +193,8 @@ export class AuthService {
   private readonly agedReservationThresholdMs: number;
   /** Mutable only for deterministic tests; deliberately not an environment setting. */
   private registrationFirebaseCreationTimeoutMs = 10_000;
+  /** Mutable only for deterministic tests; deliberately not an environment setting. */
+  private registrationConflictRecheckMaxWaitMs = 12_000;
 
   constructor(
     config: ConfigService<Env, true>,
@@ -200,14 +207,15 @@ export class AuthService {
     private readonly members: MembersService,
     private readonly githubAccounts: GithubAccountService,
     private readonly googleIdTokens: GoogleIdTokenVerifier,
+    private readonly registrationEmailQueue: RegistrationEmailQueueService,
   ) {
-    this.refreshTtlMs = parseDurationMs(
+    this.refreshTtlMs = parseDurationToMs(
       config.get('JWT_REFRESH_TTL', { infer: true }),
     );
-    this.accessTtlMs = parseDurationMs(
+    this.accessTtlMs = parseDurationToMs(
       config.get('JWT_ACCESS_TTL', { infer: true }),
     );
-    this.agedReservationThresholdMs = parseDurationMs(
+    this.agedReservationThresholdMs = parseDurationToMs(
       config.get('AUTH_AGED_RESERVATION_THRESHOLD', { infer: true }),
     );
     this.reservations = new IdentityReservationCoordinator(
@@ -570,21 +578,122 @@ export class AuthService {
     if (!user || !membership) throw new UnauthorizedException('Unauthorized');
   }
 
-  async register(input: RegisterRequest): Promise<TokenPair> {
-    const email = normalizeEmail(input.email);
+  /**
+   * Step 1 of email-verified registration: for every rate-limit-eligible
+   * submission the email is durably enqueued off the response path and the
+   * endpoint answers with a uniform acceptance, regardless of account state
+   * (D1, D4). Validation failures never reach here; enqueue failures surface
+   * as the shared registration-unavailable error for every address state.
+   */
+  async register(input: RegisterRequest): Promise<void> {
+    await this.registrationEmailQueue.enqueue(normalizeEmail(input.email));
+  }
+
+  /**
+   * Read-only preview of a pending registration verification (D3). Opening
+   * the email link resolves the verified address and expiry without
+   * consuming the token or changing any state, so completion stays possible
+   * afterwards. Every unusable token — unknown, malformed, expired, consumed,
+   * or superseded — fails with one generic identifier.
+   */
+  async getRegistrationVerification(
+    rawToken: string,
+  ): Promise<RegistrationVerificationResponse> {
+    const pending = await this.findClaimablePendingVerification(
+      sha256Hex(rawToken),
+    );
+    if (!pending) throw createInvalidVerificationToken();
+    return {
+      email: pending.normalizedEmail,
+      expiresAt: pending.expiresAt.toISOString(),
+    };
+  }
+
+  /**
+   * Step 2 of email-verified registration (D4): the emailed token is claimed
+   * atomically inside the same transaction that provisions the Firebase
+   * identity, user, workspace, owner membership, and refresh family. The
+   * verification record's normalized address is the single source of the
+   * registration email — no request field can substitute it.
+   *
+   * The identity reservation is committed in its own transaction first so a
+   * failed provisioning attempt keeps its indeterminate-outcome recovery
+   * trail (compensation, late Firebase outcomes, operator resolution), while
+   * every failed attempt rolls the token claim back and leaves the token
+   * reusable for a retry. Database failures before that transaction — the
+   * claimability lookup or the reservation itself — keep the generic 503,
+   * except that a failed reservation whose verification token was consumed
+   * by a concurrent completion of the same token surfaces as the generic
+   * `invalid_verification_token` error, as the e-mail-verification spec
+   * requires for the losing claimant of a two-claim race.
+   */
+  async completeRegistration(
+    input: CompleteRegistrationRequest,
+  ): Promise<TokenPair> {
+    const tokenHash = sha256Hex(input.token);
+    const pending = await this.findClaimablePendingVerification(
+      tokenHash,
+    ).catch((error) => {
+      this.logger.error({
+        event: 'auth.register.claimability_lookup_failed',
+        error: messageOf(error),
+      });
+      throw createRegistrationUnavailable();
+    });
+    if (!pending) throw createInvalidVerificationToken();
+
+    const email = pending.normalizedEmail;
     const displayName = input.fullName.trim();
     const workspaceName = normalizeWorkspaceName(input.workspaceName);
-
     if (workspaceName.length === 0) {
       throw createRegistrationBadRequest('invalid_workspace_name');
     }
 
-    const reservation = await this.reservations.reserveRegistrationIdentity({
-      displayName,
-      email,
-      ownerAcknowledgement: input.ownerAcknowledgement,
-      workspaceName,
-    });
+    const reservation = await this.reservations
+      .reserveRegistrationIdentity({
+        displayName,
+        email,
+        ownerAcknowledgement: input.ownerAcknowledgement,
+        workspaceName,
+      })
+      .catch(async (error) => {
+        if (error instanceof ServiceUnavailableException) {
+          // The reservation hold of a same-token winner is committed while
+          // its account and token claim are not yet visible, so observe the
+          // token row under a blocking lock: the loser waits out the winner's
+          // commit however slow it is, then reports the verified claim state.
+          if (
+            await this.isTokenConsumedByConflictingCompletion(
+              tokenHash,
+              email,
+              this.registrationConflictRecheckMaxWaitMs,
+            )
+          ) {
+            throw createInvalidVerificationToken();
+          }
+          throw createRegistrationUnavailable();
+        }
+        if (error instanceof RegistrationIdentityTakenError) {
+          // A committed local user and that user's token claim from a
+          // same-token completion commit together, so one claimability
+          // re-check resolves the race without waiting.
+          if (
+            await this.isTokenConsumedByConflictingCompletion(
+              tokenHash,
+              email,
+              0,
+            )
+          ) {
+            throw createInvalidVerificationToken();
+          }
+          throw createEmailRegisteredElsewhere();
+        }
+        this.logger.error({
+          event: 'auth.register.reservation_failed',
+          error: messageOf(error),
+        });
+        throw createRegistrationUnavailable();
+      });
 
     let firebaseUid: string | null = null;
     let timedOutCreation: Promise<{ uid: string }> | null = null;
@@ -606,6 +715,8 @@ export class AuthService {
         ) {
           throw createRegistrationUnavailable();
         }
+
+        await this.claimPendingVerificationToken(tx, tokenHash);
 
         const creation = this.firebase.createEmailPasswordUser({
           displayName,
@@ -664,13 +775,189 @@ export class AuthService {
             reservation,
           );
         }
+        if (error.code === 'auth/email-already-exists') {
+          throw createEmailRegisteredElsewhere();
+        }
         this.throwRegistrationFirebaseError(error);
+      } else if (!timedOutCreation) {
+        // No Firebase creation is observable and the token claim alone cannot
+        // stand: release the reservation so the address stays serviceable.
+        try {
+          await this.reservations.deleteUnboundRegistrationReservation(
+            reservation,
+          );
+        } catch {
+          throw createRegistrationUnavailable();
+        }
+      }
+      if (error instanceof RegistrationIdentityTakenError) {
+        throw createEmailRegisteredElsewhere();
       }
       if (isRegistrationHttpException(error)) throw error;
-      if (getRegistrationConstraintCode(error) === 'duplicate_email') {
-        throw createRegistrationConflict('duplicate_email');
+      if (isRegistrationDuplicateEmailConstraint(error)) {
+        throw createEmailRegisteredElsewhere();
       }
       throw createRegistrationUnavailable();
+    }
+  }
+
+  /**
+   * Atomically claims the verification token inside the provisioning
+   * transaction. Losing the race against a concurrent completion holding the
+   * same token surfaces as the generic `invalid_verification_token` error,
+   * as the e-mail-verification spec requires: at most one attempt consumes
+   * the token and the other observes the generic verification error. A
+   * failed reservation cannot tell that race apart on its own — the winner
+   * commits its token claim together with the account — so every
+   * reservation failure is re-checked for claimability (see
+   * `isTokenConsumedByConflictingCompletion`) before the stable
+   * `email_registered_elsewhere` or transient-unavailable mappings apply.
+   * The address-revealing code is only reachable after the pre-reservation
+   * claimability check accepted the valid token, so the mapping cannot probe
+   * unknown addresses. Reordering the claim ahead of the reservation would
+   * collapse the loser's outcome more directly, but would also give up the
+   * reserved-before-claim recovery trail this pipeline relies on.
+   */
+  private async claimPendingVerificationToken(
+    tx: DbTransaction,
+    tokenHash: string,
+  ): Promise<void> {
+    const now = new Date();
+    const claimed = await tx
+      .update(pendingEmailVerifications)
+      .set({ consumedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(pendingEmailVerifications.tokenHash, tokenHash),
+          isNull(pendingEmailVerifications.consumedAt),
+          gt(pendingEmailVerifications.expiresAt, now),
+        ),
+      )
+      // token_hash is unique, so a matched row is necessarily the
+      // verification the pre-reservation preview found; only the row count
+      // matters here.
+      .returning({ email: pendingEmailVerifications.normalizedEmail });
+    if (claimed.length === 0) {
+      throw createInvalidVerificationToken();
+    }
+  }
+
+  private async findClaimablePendingVerification(tokenHash: string) {
+    const [row] = await this.db
+      .select({
+        normalizedEmail: pendingEmailVerifications.normalizedEmail,
+        expiresAt: pendingEmailVerifications.expiresAt,
+      })
+      .from(pendingEmailVerifications)
+      .where(
+        and(
+          eq(pendingEmailVerifications.tokenHash, tokenHash),
+          isNull(pendingEmailVerifications.consumedAt),
+          gt(pendingEmailVerifications.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * Decide, by claimability alone, whether a failed reservation lost a
+   * concurrent completion race against the same token. The winner commits
+   * its account and its token claim together inside one transaction, so the
+   * token row is read under `FOR UPDATE`: while that transaction holds the
+   * row through its claim, this blocks until its commit or rollback however
+   * slow the winner is, and only then observes the final claim state. A row
+   * that is gone, consumed, or expired reports the conflicting consumption;
+   * a database failure during the observation keeps the caller's original
+   * failure mapping (unobservable), as does a token that is still claimable
+   * with no live conflicting completion.
+   *
+   * While the token is still claimable, a fresh pending registration
+   * reservation for the address marks a same-token winner whose claim has
+   * not landed yet, so the observation repeats until the winner's commit
+   * makes the token unclaimable, the conflicting hold disappears, or
+   * `maxWaitMs` — bounded above by the winner's own longest possible
+   * provisioning flight — expires. A zero `maxWaitMs` performs a single
+   * observation: its callers already know the conflicting completion's
+   * account row committed, so its claim cannot still be uncommitted.
+   *
+   * Each observation transaction first raises `lock_timeout` to
+   * `REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS`: the blocking row
+   * read is otherwise bounded by nothing, because `maxWaitMs` is checked
+   * only between loop iterations, and a pathologically stalled winner (a
+   * database stall beyond the normal provisioning flight) would pin the
+   * pooled connection forever. That bounded pinning is the F17
+   * synchronization requirement itself — each waiting loser deliberately
+   * holds one pooled connection for up to the winner's flight, capped in
+   * volume by per-IP throttling and the pool size; a shorter lock_timeout
+   * would truncate the wait below the winner's flight and break the
+   * spec'd delayed-winner loser outcome. An expiry surfaces as a database
+   * error, mapping the observation to "unobservable" and preserving the
+   * caller's original failure mapping.
+   */
+  private async isTokenConsumedByConflictingCompletion(
+    tokenHash: string,
+    email: string,
+    maxWaitMs: number,
+  ): Promise<boolean> {
+    const deadline = Date.now() + maxWaitMs;
+    let pollIntervalMs = 25;
+    for (;;) {
+      let outcome: boolean | 'conflict-in-flight';
+      try {
+        outcome = await this.db.transaction(async (tx) => {
+          // Raw text because SET rejects bind parameters.
+          await tx.execute(
+            sql.raw(
+              `SET LOCAL lock_timeout = ${REGISTRATION_CONFLICT_OBSERVATION_LOCK_TIMEOUT_MS}`,
+            ),
+          );
+          const [tokenRow] = await tx
+            .select({
+              consumedAt: pendingEmailVerifications.consumedAt,
+              expiresAt: pendingEmailVerifications.expiresAt,
+            })
+            .from(pendingEmailVerifications)
+            .where(eq(pendingEmailVerifications.tokenHash, tokenHash))
+            // Blocking here is the whole synchronization: the same-token
+            // claimant's provisioning transaction holds this row from its
+            // claim until commit, and this read waits it out.
+            .for('update');
+          const now = new Date();
+          if (
+            !tokenRow ||
+            tokenRow.consumedAt !== null ||
+            tokenRow.expiresAt.getTime() <= now.getTime()
+          ) {
+            return true;
+          }
+          const [hold] = await tx
+            .select({ id: firebaseIdentityReservations.id })
+            .from(firebaseIdentityReservations)
+            .where(
+              and(
+                eq(firebaseIdentityReservations.normalizedEmail, email),
+                eq(firebaseIdentityReservations.purpose, 'registration'),
+                eq(firebaseIdentityReservations.state, 'reserved'),
+                eq(firebaseIdentityReservations.creationOutcomePending, true),
+                gt(
+                  firebaseIdentityReservations.createdAt,
+                  new Date(
+                    now.getTime() - REGISTRATION_CONFLICT_IN_FLIGHT_WINDOW_MS,
+                  ),
+                ),
+              ),
+            )
+            .limit(1);
+          return hold ? 'conflict-in-flight' : false;
+        });
+      } catch {
+        return false;
+      }
+      if (typeof outcome === 'boolean') return outcome;
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+      pollIntervalMs = Math.min(pollIntervalMs * 2, 200);
     }
   }
 
@@ -1005,7 +1292,7 @@ export class AuthService {
   ): Promise<TokenPair> {
     const existingUser = await this.findUserByEmail(input.email, tx);
     if (existingUser) {
-      throw createRegistrationConflict('duplicate_email');
+      throw new RegistrationIdentityTakenError();
     }
 
     const userRow = (
@@ -1413,9 +1700,6 @@ export class AuthService {
 
   private throwRegistrationFirebaseError(error: unknown): never {
     if (error instanceof FirebaseAdminAuthError) {
-      if (error.code === 'auth/email-already-exists') {
-        throw createRegistrationConflict('duplicate_email');
-      }
       if (
         error.code === 'auth/invalid-password' ||
         error.code === 'auth/password-does-not-meet-requirements'

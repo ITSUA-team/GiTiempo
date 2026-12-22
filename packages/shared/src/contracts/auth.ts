@@ -64,24 +64,60 @@ export const switchWorkspaceRequestSchema = z
   })
   .strict();
 
-/** Body for `POST /auth/register`. */
+/**
+ * Body for `POST /auth/register` (step 1): an email-only payload accepted
+ * uniformly for new, existing, and already-pending addresses. The uniform 202
+ * response carries no tokens and no account-state signal; owner details are
+ * collected only in the email-verified completion step.
+ */
 export const registerRequestSchema = z
   .object({
     email: z.string().trim().pipe(z.email()),
-    fullName: z.string().trim().min(1),
+  })
+  .strict();
+
+/**
+ * Body for `POST /auth/complete-registration` (step 2): the emailed
+ * verification token plus the workspace-owner payload that used to live on the
+ * one-shot register. The token is opaque to clients; server-side it must claim
+ * a pending verification. `ownerAcknowledgement` must be literally `true`.
+ */
+export const completeRegistrationRequestSchema = z
+  .object({
+    token: z.string().min(1),
+    fullName: z.string().trim().min(1).max(255),
     workspaceName: z.string().trim().min(1).max(255),
     password: z.string().min(8),
     ownerAcknowledgement: z.literal(true),
   })
   .strict();
 
+/**
+ * Response for `GET /auth/registration/verification/:token`: the non-consuming
+ * preview of a pending verification. The email address comes from its stored
+ * normalized form and `expiresAt` is ISO, so the completion page can pre-fill
+ * and warn without claiming the token.
+ */
+export const registrationVerificationResponseSchema = z
+  .object({
+    email: z.string(),
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+
 /** Stable frontend-visible registration error identifiers. */
 export const registrationErrorCodeSchema = z.enum([
+  // Deprecated for API responses and kept for frontend mapping compatibility
+  // until a dedicated cleanup change: step 1 answers every address state with
+  // a uniform 202, and a duplicate seen at step 2 is reported as
+  // email_registered_elsewhere only to a valid completion-token holder.
   "duplicate_email",
   "weak_password",
   "invalid_workspace_name",
   "rate_limited",
   "registration_service_unavailable",
+  "invalid_verification_token",
+  "email_registered_elsewhere",
 ]);
 
 /**
@@ -136,6 +172,12 @@ export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
 export type GithubSessionRequest = z.infer<typeof githubSessionRequestSchema>;
 export type SwitchWorkspaceRequest = z.infer<typeof switchWorkspaceRequestSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
+export type CompleteRegistrationRequest = z.infer<
+  typeof completeRegistrationRequestSchema
+>;
+export type RegistrationVerificationResponse = z.infer<
+  typeof registrationVerificationResponseSchema
+>;
 export type RegistrationErrorCode = z.infer<typeof registrationErrorCodeSchema>;
 export type TokenPairResponse = z.infer<typeof tokenPairResponseSchema>;
 export type IdentityRecoveryAssessResponse = z.infer<
