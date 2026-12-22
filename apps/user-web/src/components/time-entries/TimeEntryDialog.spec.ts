@@ -1,9 +1,24 @@
 import { mount } from "@vue/test-utils";
+import {
+  fitDatePickerPanelToViewport,
+  PANEL_FIT_BUTTONBAR_CLASS,
+  PANEL_OVERFLOW_STYLE,
+} from "@gitiempo/web-shared";
+import type * as WebShared from "@gitiempo/web-shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createNewTaskLookupOption } from "@/composables/time-entries/time-entry-task-lookup";
 
 import TimeEntryDialog from "./TimeEntryDialog.vue";
+
+vi.mock("@gitiempo/web-shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof WebShared>();
+
+  return {
+    ...actual,
+    fitDatePickerPanelToViewport: vi.fn(),
+  };
+});
 
 function findButtonByLabel(
   wrapper: ReturnType<typeof mountDialog>,
@@ -198,15 +213,23 @@ function mountDialog(
             '<input :id="inputId" :checked="modelValue" :disabled="disabled" type="checkbox" @change="$emit(\'update:modelValue\', $event.target.checked)" />',
         },
         DatePicker: {
-          props: ["modelValue", "dateFormat", "disabled", "inputId", "invalid"],
-          emits: ["update:modelValue"],
+          name: "DatePicker",
+          props: [
+            "modelValue",
+            "dateFormat",
+            "disabled",
+            "inputId",
+            "invalid",
+            "pt",
+          ],
+          emits: ["update:modelValue", "show"],
           computed: {
             displayValue(): string {
               return formatLocalWallClock(this.modelValue);
             },
           },
           template:
-            '<input :data-date-format="dateFormat" :data-testid="inputId" :disabled="disabled" :value="displayValue" @input="$emit(\'update:modelValue\', $event.target.value ? new Date($event.target.value) : null)" />',
+            '<input :data-date-format="dateFormat" :data-testid="inputId" :disabled="disabled" :value="displayValue" @click="$emit(\'show\')" @input="$emit(\'update:modelValue\', $event.target.value ? new Date($event.target.value) : null)" />',
         },
         Dialog: {
           props: ["visible"],
@@ -294,6 +317,53 @@ describe("TimeEntryDialog", () => {
     expect(wrapper.get('[data-footer-actions="primary"]').text()).toBe(
       "Save entry",
     );
+  });
+
+  it("fits both datetime picker panels to the viewport when they open", async () => {
+    const wrapper = mountDialog();
+    const [startedAtPickerStub, endedAtPickerStub] = wrapper.findAllComponents({
+      name: "DatePicker",
+    });
+
+    vi.mocked(fitDatePickerPanelToViewport).mockClear();
+
+    await startedAtPickerStub!
+      .get('[data-testid="time-entry-started-at"]')
+      .trigger("click");
+    await endedAtPickerStub!
+      .get('[data-testid="time-entry-ended-at"]')
+      .trigger("click");
+
+    expect(fitDatePickerPanelToViewport).toHaveBeenCalledTimes(2);
+    const fittedInstances = vi
+      .mocked(fitDatePickerPanelToViewport)
+      .mock.calls.map(([instance]) => instance);
+    expect((fittedInstances[0] as { $el: Element }).$el).toBe(
+      wrapper.get('[data-testid="time-entry-started-at"]').element,
+    );
+    expect((fittedInstances[1] as { $el: Element }).$el).toBe(
+      wrapper.get('[data-testid="time-entry-ended-at"]').element,
+    );
+
+    for (const pickerStub of [startedAtPickerStub!, endedAtPickerStub!]) {
+      const pt = pickerStub.props("pt") as {
+        hour?: unknown;
+        minute?: unknown;
+        second?: unknown;
+        panel?: { class?: string; style?: Record<string, string> };
+        buttonbar?: { class?: string };
+      };
+
+      expect(pt.panel?.style).toEqual(PANEL_OVERFLOW_STYLE);
+      expect(pt.panel?.class).toContain("border-divider");
+      expect(pt.panel?.class).toContain("bg-surface-primary");
+      expect(pt.panel?.class).toContain("shadow-popover");
+      expect(pt.buttonbar?.class).toContain("border-divider border-t pt-3");
+      expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
+      expect(pt.hour).toBeTypeOf("function");
+      expect(pt.minute).toBeTypeOf("function");
+      expect(pt.second).toBeTypeOf("function");
+    }
   });
 
   it("renders edit date picker values as browser-local wall-clock times", () => {

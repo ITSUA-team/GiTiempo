@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { type TimeEntryResponse } from '@gitiempo/shared';
 import { giTiempoAnchorWidthOverlayClass, giTiempoAutoCompleteDropdownPt, giTiempoDatePickerPt, giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
-import { AppDialog, DatePickerButtonBar, filterAutocompleteOptions, getErrorMessage, useDatePickerConfirmCancel, useTimePickerKeyboard } from '@gitiempo/web-shared';
+import { AppDialog, DatePickerButtonBar, datePickerPanelFitPt, filterAutocompleteOptions, fitDatePickerPanelToViewport, getErrorMessage, useDatePickerConfirmCancel, useTimePickerKeyboard } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
@@ -90,6 +90,7 @@ const taskAutoCompletePt = {
   listContainer: { class: '-mr-9 overflow-x-hidden' },
   list: { class: 'px-0' },
 };
+const panelFitPt = datePickerPanelFitPt(giTiempoDatePickerPt);
 const description = ref(entry?.description ?? '');
 const isBillable = ref(entry?.isBillable ?? false);
 const tasks = shallowRef<ManagementTask[]>([]);
@@ -150,6 +151,16 @@ function requiredFieldPt<T extends typeof giTiempoDatePickerPt | typeof giTiempo
       root: { ...base.pcInputText?.root, 'aria-required': true, 'aria-describedby': describedBy },
     },
   };
+}
+
+function handleStartPickerShow(): void {
+  startPicker.handleShow();
+  fitDatePickerPanelToViewport(startPicker.datePickerRef.value);
+}
+
+function handleEndPickerShow(): void {
+  endPicker.handleShow();
+  fitDatePickerPanelToViewport(endPicker.datePickerRef.value);
 }
 
 async function loadTasks() {
@@ -441,7 +452,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-start"
             placeholder="Start date and time"
             date-format="dd M yy"
-            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, startError ? 'managed-entry-start-error' : undefined), ...startKeyboard.timePickerPt }"
+            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, startError ? 'managed-entry-start-error' : undefined), ...startKeyboard.timePickerPt, ...panelFitPt }"
             :manual-input="false"
             show-button-bar
             show-icon
@@ -452,7 +463,7 @@ async function submit(event: SubmitEvent) {
             :disabled="fieldsDisabled"
             :invalid="Boolean(startError)"
             fluid
-            @show="startPicker.handleShow"
+            @show="handleStartPickerShow"
           >
             <template #buttonbar>
               <DatePickerButtonBar
@@ -480,7 +491,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-end"
             placeholder="End date and time"
             date-format="dd M yy"
-            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, endError ? 'managed-entry-end-error' : undefined), ...endKeyboard.timePickerPt }"
+            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, endError ? 'managed-entry-end-error' : undefined), ...endKeyboard.timePickerPt, ...panelFitPt }"
             :manual-input="false"
             show-button-bar
             show-icon
@@ -491,7 +502,7 @@ async function submit(event: SubmitEvent) {
             :disabled="fieldsDisabled"
             :invalid="Boolean(endError)"
             fluid
-            @show="endPicker.handleShow"
+            @show="handleEndPickerShow"
           >
             <template #buttonbar>
               <DatePickerButtonBar

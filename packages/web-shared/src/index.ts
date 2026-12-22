@@ -8,6 +8,7 @@ export * from "./firebase-errors";
 export * from "./feedback";
 export * from "./components";
 export * from "./date-picker-button-bar";
+export * from "./date-picker-panel-fit";
 export * from "./date-range-periods";
 export * from "./query";
 export * from "./router";
