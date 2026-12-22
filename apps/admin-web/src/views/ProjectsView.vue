@@ -389,6 +389,8 @@ const {
   collapseRow: collapseProjectRow,
   expandedRows: projectTableExpandedRows,
   filters: projectTableFilters,
+  hasActiveFilters,
+  clearFilters,
   hoursFilterOptions,
   memberFilterOptions,
   rows: projectTableRows,
@@ -481,6 +483,10 @@ const { handleProjectEditSubmitted, savingProjectEditId } =
     openProjectBackfillDialogIfNeeded,
     refreshProjects,
   });
+
+function handleClearFilters(): void {
+  if (savingProjectEditId.value === null) clearFilters();
+}
 
 // A save in flight must not lose its open form: expansion updates that
 // would drop the saving row are ignored until the mutation settles.
@@ -845,6 +851,7 @@ onScopeDispose(() => {
         <SurfaceCard
           body-class="flex min-w-0 flex-col gap-3"
           class="projects-list-panel min-w-0"
+          data-filter-surface
           padding-class="p-0 sm:p-4"
         >
           <ProjectsTable
@@ -853,6 +860,7 @@ onScopeDispose(() => {
             :empty-description="projectTableEmptyDescription"
             :expanded-rows="projectTableExpandedRows"
             :filters="projectTableFilters"
+            :has-active-filters="hasActiveFilters"
             :hours-filter-options="hoursFilterOptions"
             :is-mobile-viewport="mobile"
             :loading="projectsLoading"
@@ -865,6 +873,7 @@ onScopeDispose(() => {
             :title="selectedPanelTitle"
             :visibility-filter-options="visibilityFilterOptions"
             @archive-project="handleArchive"
+            @clear-filters="handleClearFilters"
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
             @unarchive-project="handleUnarchive"

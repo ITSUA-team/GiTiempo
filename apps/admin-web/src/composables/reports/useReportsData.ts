@@ -140,6 +140,21 @@ export function useReportsData({
     ),
   );
 
+  let requestRevision = 0;
+  watch(
+    () => JSON.stringify([
+      enabled.value,
+      scope.value.workspaceId,
+      scope.value.userId,
+      scope.value.role,
+      filters.dateRange.value?.map((date) => date?.getTime()) ?? null,
+      selectedOrganizationIds?.() ?? [],
+      selectedProjectIds?.() ?? [],
+    ]),
+    () => { requestRevision++; },
+    { flush: 'sync' },
+  );
+
   useReportRefresh({
     applyCurrentFilters: filters.applyCurrentFilters,
     dateRange: filters.dateRange,
@@ -174,6 +189,7 @@ export function useReportsData({
     }
 
     currentAction.value = rowsData.initialLoaded.value ? 'refresh-reports' : 'load-reports';
+    const revisionBeforeDependencies = requestRevision;
     const keyBeforeDependencies = JSON.stringify(rowsData.key.value);
     const fetchBeforeDependencies = rowsData.lastStartedFetch.value;
     await Promise.all([
@@ -182,6 +198,9 @@ export function useReportsData({
       isAdminScope.value ? organizationsQuery.refetch() : Promise.resolve(),
     ]);
     await nextTick();
+    // A newer selection owns the read even when its query is already warm.
+    if (requestRevision !== revisionBeforeDependencies) return;
+
     const currentKey = JSON.stringify(rowsData.key.value);
     const fetchAfterDependencies = rowsData.lastStartedFetch.value;
     // A completed automatic read still satisfies this wave; an idle warm cache does not.
@@ -201,6 +220,9 @@ export function useReportsData({
     // the on-screen document the view builds.
     exportReportPdf: reportExport.exportReportPdf,
     grouping: filters.grouping,
+    hasRetainedResultsAfterReportError: computed(() =>
+      rowsData.rowsError.value !== null && rowsData.rows.value.length > 0,
+    ),
     hasRetainedRows: rowsData.hasRetainedRows,
     initialLoaded: rowsData.initialLoaded,
     isEmpty: rowsData.isEmpty,

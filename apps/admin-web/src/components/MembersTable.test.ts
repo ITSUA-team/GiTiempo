@@ -27,6 +27,7 @@ describe('MembersTable', () => {
           projectIds: [],
           role: null,
         },
+        hasActiveFilters: false,
         isMobileViewport: true,
         lastActiveFilterOptions: [{ label: 'Any activity', value: 'any' }],
         loading: false,
