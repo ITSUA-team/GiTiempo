@@ -56,7 +56,9 @@ const {
   dateRange,
   exportReportPdf,
   grouping,
+  hasRetainedResultsAfterReportError,
   hasRetainedRows,
+  initialLoaded,
   isInitialLoading,
   isDateRangeChangePending,
   isShowingPreviousRows,
@@ -294,6 +296,11 @@ watch(
 );
 onScopeDispose(savedReports.reset);
 
+function clearTableFilters(): void {
+  pendingIdentityCheck.value = null;
+  tableFilters.value = createDefaultReportTableFilters();
+}
+
 /**
  * Clears the loaded preset and resets grouping, scope, and column filters.
  * The date window is deliberately preserved — resetting it mid-analysis is
@@ -301,9 +308,8 @@ onScopeDispose(savedReports.reset);
  */
 function startNewReport(): void {
   savedReports.clearActive();
-  pendingIdentityCheck.value = null;
   grouping.value = [...defaultReportGrouping];
-  tableFilters.value = createDefaultReportTableFilters();
+  clearTableFilters();
 }
 
 async function handleSaveReport(): Promise<void> {
@@ -333,6 +339,10 @@ const tableRows = computed(() =>
 const reportDateRangeError = computed(() =>
   getReportDateRangeError(dateRange.value),
 );
+const resultsUnavailable = computed(
+  () => loadError.value !== null && (!hasRetainedRows.value || rows.value.length === 0),
+);
+
 // The export is generated from the on-screen tree (CSV client-side, PDF as a
 // document the server only styles), so every filter and grouping is reflected
 // and there is nothing to block — the file always matches the screen.
@@ -341,6 +351,7 @@ const exportDisabled = computed(
     loading.value ||
     isDateRangeChangePending.value ||
     isShowingPreviousRows.value ||
+    resultsUnavailable.value ||
     exporting.value ||
     reportDateRangeError.value !== null,
 );
@@ -495,13 +506,13 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
 <template>
   <div
     :aria-busy="loading || isDateRangeChangePending"
-    class="flex flex-col gap-4 sm:gap-6"
+    class="reports-view flex flex-col gap-4 sm:gap-6"
   >
     <template v-if="isInitialLoading">
       <ManagementPageSkeleton variant="reports" />
     </template>
 
-    <template v-else-if="loadError && !loading && !hasRetainedRows">
+    <template v-else-if="loadError && resultsUnavailable && !loading && !initialLoaded">
       <RequestErrorCard
         title="Failed to load reports"
         :message="loadError"
@@ -511,11 +522,17 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
 
     <template v-else>
       <Message
-        v-if="loadError && hasRetainedRows"
+        v-if="loadError && (hasRetainedRows || initialLoaded)"
         severity="error"
         class="flex items-center justify-between"
       >
-        <span>{{ loadError }}</span>
+        <span>
+          {{ loadError }}
+          <span
+            v-if="hasRetainedResultsAfterReportError"
+            class="block"
+          >Showing previous report results.</span>
+        </span>
         <Button
           label="Retry"
           size="small"
@@ -539,7 +556,10 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
         @select="savedReports.selectPreset"
       />
 
-      <div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+      <div
+        v-if="hasRetainedRows && !resultsUnavailable"
+        class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4"
+      >
         <StatCard
           label="Tracked Hours"
           :value="totalHoursLabel"
@@ -570,10 +590,12 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
           v-model:grouping="grouping"
           :rows="tableRows"
           :loading="loading || isDateRangeChangePending"
+          :results-unavailable="loadError !== null && tableRows.length === 0"
           :organization-options="organizationOptions"
           :project-options="projectOptions"
           :project-organization-by-id="projectOrganizationById"
           :member-options="memberOptions"
+          @clear-filters="clearTableFilters"
         >
           <template #actions>
             <Button
@@ -636,3 +658,11 @@ async function handleExport(format: TimeReportExportFormat): Promise<void> {
     </template>
   </div>
 </template>
+
+<style>
+@media (width < 640px) {
+  body:has(.reports-toast .p-toast-message) .reports-view {
+    padding-bottom: 12rem;
+  }
+}
+</style>

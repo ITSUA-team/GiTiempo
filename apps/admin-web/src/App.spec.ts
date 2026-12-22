@@ -4,10 +4,10 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
+import { nextTick } from "vue";
 import type { CurrentUserWorkspaceMembershipListResponse, TokenPairResponse, UserResponse } from "@gitiempo/shared";
 import PrimeVue from "primevue/config";
 import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
-
 import { clearRefreshToken, getRefreshToken, setRefreshToken } from "@gitiempo/web-shared/session-storage";
 import { ApiError } from "@gitiempo/web-shared/http";
 import App from "./App.vue";
@@ -29,7 +29,7 @@ vi.mock("@/services/admin-settings-client", () => ({
 const ToastHostStub = {
   props: ["position", "pt"],
   template:
-    '<div data-testid="toast-host" :data-position="position" :data-root-class="pt && pt.root" />',
+    '<div data-testid="toast-host" :data-position="position" :data-root-class="pt?.root?.class ?? pt?.root" :data-bottom="pt?.root?.style?.bottom" :data-close-class="pt?.closeButton" />',
 };
 
 const ConfirmDialogHostStub = {
@@ -148,9 +148,49 @@ describe("admin App", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     toastMocks.errorToast.mockReset();
   });
+
+  it("positions the single interactive toast away from Reports actions on both layouts", async () => {
+    const viewport = Object.assign(new EventTarget(), { matches: true });
+    const matchMedia = vi.fn(() => viewport);
+    vi.stubGlobal("matchMedia", matchMedia);
+    const { router, wrapper } = await mountAppAt("/reports", (store) => {
+      store.accessToken = "admin-access-token";
+      store.bootstrapComplete = true;
+      store.profile = createProfile("admin");
+    });
+    const toast = () => wrapper.get('[data-testid="toast-host"]');
+    try {
+      expect(toast().attributes("data-position")).toBe("bottom-center");
+      expect(matchMedia).toHaveBeenCalledWith("(max-width: 639px)");
+      expect(toast().attributes("data-root-class")).toContain("reports-toast");
+      expect(toast().attributes("data-root-class")).not.toContain("pointer-events-none");
+      expect(toast().attributes("data-bottom")).toBe("5rem");
+      expect(toast().attributes("data-close-class")).toBeUndefined();
+      expect(wrapper.findAll('[data-testid="toast-host"]')).toHaveLength(1);
+      expect(wrapper.findAll('[data-testid="confirm-dialog-host"]')).toHaveLength(1);
+
+      viewport.dispatchEvent(Object.assign(new Event("change"), { matches: false }));
+      await nextTick();
+      expect(toast().attributes("data-position")).toBe("bottom-right");
+      expect(toast().attributes("data-root-class")).toContain("reports-toast");
+      expect(toast().attributes("data-bottom")).toBeUndefined();
+
+      viewport.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+      await nextTick();
+      expect(toast().attributes("data-position")).toBe("bottom-center");
+
+      await router.push("/invoices");
+      expect(toast().attributes("data-position")).toBe("top-right");
+      expect(toast().attributes("data-root-class")).toBe("w-80");
+      expect(toast().attributes("data-close-class")).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+  }, 30000);
 
   it("renders one root overlay host pair around the login route", async () => {
     const { router, wrapper } = await mountAppAt("/login");

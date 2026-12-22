@@ -139,10 +139,15 @@ const MANUAL_ORG_ID = '33333333-3333-4333-8333-333333333333';
 const ARCHIVED_ORG_ID = '44444444-4444-4444-8444-444444444444';
 
 function createDeferred<T>() {
-  const deferred = {} as { promise: Promise<T>; resolve: (..._args: [T]) => void };
+  const deferred = {} as {
+    promise: Promise<T>;
+    resolve: (..._args: [T]) => void;
+    reject: (reason: Error) => void;
+  };
 
-  deferred.promise = new Promise<T>((res) => {
+  deferred.promise = new Promise<T>((res, reject) => {
     deferred.resolve = res;
+    deferred.reject = reject;
   });
 
   return deferred;
@@ -325,6 +330,7 @@ const ProjectsTableStub = {
     'edit-project',
     'new-project',
     'update:expandedRows',
+    'clear-filters',
     'update:filters',
     'update:page',
   ],
@@ -333,6 +339,7 @@ const ProjectsTableStub = {
     busyProjectId: { type: String, default: null },
     emptyDescription: { type: String, required: true },
     expandedRows: { type: Object, required: true },
+    hasActiveFilters: Boolean,
     filters: { type: Object, required: true },
     hoursFilterOptions: { type: Array, required: true },
     isMobileViewport: { type: Boolean, required: true },
@@ -578,7 +585,7 @@ function workspaceToken(workspaceId: string, nonce = 0): string {
 
 function mountProjectsView(
   token = workspaceToken('A'),
-  options: { mobile?: boolean } = {},
+  options: { mobile?: boolean; realProjectEditor?: boolean } = {},
 ) {
   mockMatchMedia(options.mobile ?? false);
 
@@ -589,6 +596,7 @@ function mountProjectsView(
   authStore.accessToken = token;
 
   return mount(ProjectsView, {
+    attachTo: options.realProjectEditor ? document.body : undefined,
     global: {
       directives: {
         tooltip: tooltipDirective,
@@ -608,8 +616,8 @@ function mountProjectsView(
         OrganizationInstallStatus: OrganizationInstallStatusStub,
         OrganizationRenameDialog: OrganizationRenameDialogStub,
         OrganizationUnlinkConfirm: OrganizationUnlinkConfirmStub,
-        ProjectEditForm: ProjectEditFormStub,
-        ProjectsTable: ProjectsTableStub,
+        ProjectEditForm: options.realProjectEditor ? false : ProjectEditFormStub,
+        ProjectsTable: options.realProjectEditor ? false : ProjectsTableStub,
         Skeleton: SkeletonStub,
       },
     },
@@ -870,7 +878,7 @@ describe('ProjectsView', () => {
     });
   });
 
-  it('swaps the right panel to the selected organization and keeps filters applied', async () => {
+  it('keeps filters on organization switch and resets them within that organization', async () => {
     const organizationProject = createProject({
       name: 'Project Orion',
       organization: {
@@ -879,7 +887,15 @@ describe('ProjectsView', () => {
         id: ALLOWED_ORG_ID,
       },
     });
-    scopeProjectDataByOrganization([organizationProject], [organizationProject]);
+    const matchingProjects = Array.from({ length: 21 }, (_, index) => ({
+      ...organizationProject,
+      id: `orion-${index}`,
+    }));
+    const organizationProjects = [
+      ...matchingProjects,
+      { ...organizationProject, id: 'billing', name: 'Billing' },
+    ];
+    scopeProjectDataByOrganization(organizationProjects, organizationProjects);
 
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -912,7 +928,7 @@ describe('ProjectsView', () => {
       '12',
     );
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
-      '1 rows',
+      '21 rows',
     );
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
       'search=orion',
@@ -923,6 +939,23 @@ describe('ProjectsView', () => {
     expect(testMocks.getManagementSummary).toHaveBeenLastCalledWith({
       organizationId: ALLOWED_ORG_ID,
     });
+
+    const table = wrapper.getComponent(ProjectsTableStub);
+    table.vm.$emit('update:page', 2);
+    await flushPromises();
+    expect(table.props('page')).toBe(2);
+    table.vm.$emit('clear-filters');
+    await flushPromises();
+
+    expect(table.props('page')).toBe(1);
+    expect(table.props('hasActiveFilters')).toBe(false);
+    expect(table.props('rows')).toHaveLength(22);
+    expect(table.props('title')).toBe('Acme Corp');
+    expect(
+      wrapper.get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`).attributes('aria-pressed'),
+    ).toBe('true');
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
+    expect(testMocks.getManagementSummary).toHaveBeenCalledTimes(2);
   });
 
   it('renders the tag bar on mobile and switches selection from it', async () => {
@@ -2074,6 +2107,17 @@ describe('ProjectsView', () => {
     expect(wrapper.get('[data-testid="projects-table"]').text()).toContain(
       '1 rows | page=1 of 20 | 0 member filters | loading=false | search=orion',
     );
+    const table = wrapper.getComponent(ProjectsTableStub);
+    expect(table.props('hasActiveFilters')).toBe(true);
+    table.vm.$emit('clear-filters');
+    await flushPromises();
+    expect(table.props('hasActiveFilters')).toBe(false);
+    expect(table.props('rows')).toHaveLength(2);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(table.props('hoursFilterOptions')).toContainEqual({ label: 'Tracked', value: 'tracked' });
   });
 
   it('confirms project archive, stays quiet, and refreshes projects', async () => {
@@ -2653,6 +2697,59 @@ describe('ProjectsView', () => {
     expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     wrapper.unmount();
+  });
+
+  it.each([false, true])('keeps the page-two project draft when reset is attempted during a failed save (mobile %s)', async (mobile) => {
+    const saveRequest = createDeferred<unknown>();
+    testMocks.updateProject.mockReturnValueOnce(saveRequest.promise);
+    testMocks.listProjects.mockResolvedValue(Array.from({ length: 21 }, (_, index) => {
+      const number = String(index + 1).padStart(2, '0');
+      return { ...createProject({ name: `Project ${number}` }), id: `project-${number}` };
+    }));
+    const wrapper = mountProjectsView(undefined, { mobile, realProjectEditor: true });
+
+    try {
+      await flushPromises();
+      const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
+      await search.setValue('Project');
+      await wrapper.get('button[aria-label="Next page"]').trigger('click');
+      await wrapper.get('button[aria-label="Edit project Project 21"]').trigger('click');
+      const getForm = () => wrapper.get('form:has([data-testid="project-edit-form-layout"])');
+      const form = getForm();
+      const draft = () => getForm().get<HTMLInputElement>('[data-testid="edit-project-name"]');
+      const reset = () => wrapper.getComponent({ name: 'ClearFiltersButton' }).get<HTMLButtonElement>('button');
+      const table = wrapper.getComponent({ name: 'ProjectsTable' });
+      const reads = testMocks.listProjects.mock.calls.length;
+
+      await draft().setValue('Unsaved project name');
+      await form.trigger('submit');
+      await flushPromises();
+      expect(testMocks.updateProject).toHaveBeenCalledWith('project-21', expect.objectContaining({
+        name: 'Unsaved project name',
+      }));
+
+      const resetWasDisabled = reset().element.disabled;
+      await reset().trigger('click');
+      table.vm.$emit('clear-filters');
+      await wrapper.vm.$nextTick();
+      saveRequest.reject(new Error('Project save failed'));
+      await flushPromises();
+      expect(testMocks.errorToast).toHaveBeenCalledWith('Project save failed', expect.anything());
+      expect(table.props('page')).toBe(2);
+      expect(resetWasDisabled).toBe(true);
+      expect(search.element.value).toBe('Project');
+      expect(getForm().element).toBe(form.element);
+      expect(draft().element.value).toBe('Unsaved project name');
+      expect(draft().element.disabled).toBe(false);
+      expect(reset().element.disabled).toBe(false);
+
+      await reset().trigger('click');
+      expect(table.props('page')).toBe(1);
+      expect(search.element.value).toBe('');
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it('keeps project rows loaded when unarchive fails', async () => {

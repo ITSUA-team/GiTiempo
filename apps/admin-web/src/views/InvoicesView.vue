@@ -11,7 +11,6 @@ import {
   SurfaceCard,
   useIsMobileViewport,
 } from '@gitiempo/web-shared';
-import Button from 'primevue/button';
 
 import InvoiceMoveToolbar from '@/components/invoices/InvoiceMoveToolbar.vue';
 import InvoiceGroups from '@/components/invoices/InvoiceGroups.vue';
@@ -82,7 +81,7 @@ const listQuery = computed(() => ({
   limit: ROWS_PER_PAGE,
   page: currentPage.value,
   projectId: filters.value.projectId ?? undefined,
-  search: filters.value.search || undefined,
+  search: filters.value.search.trim() || undefined,
   status: filters.value.status ?? undefined,
 }));
 
@@ -160,7 +159,7 @@ const loadErrorMessage = computed(() =>
 
 const hasActiveFilters = computed(() => {
   const f = filters.value;
-  return Boolean(f.search || f.projectId || f.status || f.dateFrom || f.dateTo);
+  return Boolean(f.search.trim() || f.projectId || f.status || f.dateFrom || f.dateTo);
 });
 
 const emptyStateDescription = computed(() =>
@@ -308,6 +307,7 @@ function handleCreateSuccess(): void {
           @retry="refetchProjects"
         />
         <SurfaceCard
+          data-filter-surface
           class="invoice-list-panel min-w-0"
           body-class="@container/invoice-list"
           padding-class="p-0 sm:p-4"
@@ -353,14 +353,6 @@ function handleCreateSuccess(): void {
                 retry-label="Retry"
                 data-testid="invoices-load-error"
                 @retry="fetchAll"
-              />
-              <Button
-                v-if="hasActiveFilters"
-                label="Clear filters"
-                severity="secondary"
-                variant="text"
-                data-testid="invoices-clear-filters"
-                @click="clearFilters"
               />
             </template>
           </InvoicesTable>

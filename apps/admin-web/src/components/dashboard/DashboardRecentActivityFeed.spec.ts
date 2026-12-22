@@ -535,6 +535,7 @@ describe('DashboardRecentActivityFeed', () => {
       createFeedProps({ hasActiveFilters: true, matchingCount: 0, rows: [] }),
     );
 
+    expect(wrapper.findAll('button').filter(button => button.text() === 'Clear filters')).toHaveLength(1);
     expect(wrapper.text()).toContain('0 of 5 activities');
     expect(wrapper.text()).toContain('No activities match your filters.');
     expect(wrapper.text()).not.toContain('No recent activity');

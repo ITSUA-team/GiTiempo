@@ -9,6 +9,7 @@ import { formatLocalTime, formatPaddedHoursMinutesDuration, getLocalDateKey } fr
 import { useIntervalFn } from '@vueuse/core';
 import { useQueryClient } from '@tanstack/vue-query';
 import Button from 'primevue/button';
+import ClearFiltersButton from '@/components/ClearFiltersButton.vue';
 import Column from 'primevue/column';
 import DataTable from 'primevue/datatable';
 import IconField from 'primevue/iconfield';
@@ -118,7 +119,12 @@ function duration(entry: TimeEntryResponse) {
   return formatPaddedHoursMinutesDuration(seconds);
 }
 
+const filterReset = ref(0);
+
 function clearFilters() {
+  memberSearch.value = { query: '' };
+  // Replace the controls so their pending autocomplete and date drafts cannot reapply.
+  filterReset.value++;
   search.value = '';
   selectMember(null);
   dates.value = null;
@@ -331,7 +337,10 @@ function confirmDelete(entry: TimeEntryResponse) {
         class="managed-time-entries-list min-w-0"
         :aria-busy="checkingProjectAccess || undefined"
       >
-        <div class="flex min-w-0 flex-col gap-3">
+        <div
+          data-filter-surface
+          class="flex min-w-0 flex-col gap-3"
+        >
           <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
             <div :class="mobile && project.isActive ? 'sr-only' : 'min-w-0'">
               <h2 class="text-text-dark text-lg font-semibold wrap-break-word">
@@ -350,6 +359,7 @@ function confirmDelete(entry: TimeEntryResponse) {
                 <InputText
                   id="managed-time-entries-search"
                   v-model="search"
+                  data-filter-search
                   aria-label="Search entries"
                   placeholder="Search entries"
                   maxlength="200"
@@ -369,6 +379,7 @@ function confirmDelete(entry: TimeEntryResponse) {
 
           <div class="grid items-center gap-2 sm:flex sm:flex-wrap">
             <FilterAutoComplete
+              :key="`member-${filterReset}`"
               :model-value="selectedMember"
               aria-label="Filter by member"
               :suggestions="memberSuggestions"
@@ -381,19 +392,16 @@ function confirmDelete(entry: TimeEntryResponse) {
               @update:model-value="selectMember"
             />
             <DateRangePicker
+              :key="`dates-${filterReset}`"
               v-model="dates"
               aria-label="Filter by date range"
               placeholder="Date range"
               class="min-h-[38px] w-full min-w-0 sm:w-72"
             />
-            <Button
+            <ClearFiltersButton
               v-if="hasFilters"
-              label="Clear filters"
-              class="justify-self-start"
-              text
-              severity="secondary"
-              size="small"
-              @click="clearFilters"
+              class="justify-self-end sm:ml-auto"
+              @clear="clearFilters"
             />
           </div>
         </div>
