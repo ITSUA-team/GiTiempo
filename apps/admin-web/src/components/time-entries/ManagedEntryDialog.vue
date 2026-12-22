@@ -153,6 +153,23 @@ function requiredFieldPt<T extends typeof giTiempoDatePickerPt | typeof giTiempo
   };
 }
 
+// The shallow theme spread replaces whole pt sections, so the picker pt is
+// re-merged here: theme classes survive while the keyboard and panel-fit
+// overrides layer on top. The error toggle stays in a computed so dialog
+// re-renders reuse the same pt object instead of recreating it per keystroke.
+function buildTimePickerPt(
+  describedBy: string | undefined,
+  timePickerPt: ReturnType<typeof useTimePickerKeyboard>['timePickerPt'],
+) {
+  return {
+    ...requiredFieldPt(giTiempoDatePickerPt, describedBy),
+    ...timePickerPt,
+    ...panelFitPt,
+  };
+}
+const startPickerPt = computed(() => buildTimePickerPt(startError.value ? 'managed-entry-start-error' : undefined, startKeyboard.timePickerPt));
+const endPickerPt = computed(() => buildTimePickerPt(endError.value ? 'managed-entry-end-error' : undefined, endKeyboard.timePickerPt));
+
 function handleStartPickerShow(): void {
   startPicker.handleShow();
   fitDatePickerPanelToViewport(startPicker.datePickerRef.value);
@@ -452,7 +469,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-start"
             placeholder="Start date and time"
             date-format="dd M yy"
-            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, startError ? 'managed-entry-start-error' : undefined), ...startKeyboard.timePickerPt, ...panelFitPt }"
+            :pt="startPickerPt"
             :manual-input="false"
             show-button-bar
             show-icon
@@ -491,7 +508,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-end"
             placeholder="End date and time"
             date-format="dd M yy"
-            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, endError ? 'managed-entry-end-error' : undefined), ...endKeyboard.timePickerPt, ...panelFitPt }"
+            :pt="endPickerPt"
             :manual-input="false"
             show-button-bar
             show-icon

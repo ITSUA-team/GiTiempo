@@ -1,7 +1,10 @@
 /* eslint-disable vue/one-component-per-file */
 
 import { mount } from "@vue/test-utils";
-import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
+import {
+  giTiempoDatePickerPt,
+  giTiempoPrimeVueOptions,
+} from "@gitiempo/web-config/theme";
 import PrimeVue from "primevue/config";
 import DatePicker from "primevue/datepicker";
 import { defineComponent, nextTick, ref, watch } from "vue";
@@ -99,9 +102,10 @@ const ButtonStub = {
   name: "ButtonStub",
   props: {
     label: { type: String, default: undefined },
+    rounded: { type: Boolean, default: false },
   },
   template: `
-    <button type="button" v-bind="$attrs">
+    <button type="button" :rounded="rounded || undefined" v-bind="$attrs">
       <span v-if="label">{{ label }}</span>
       <slot />
     </button>
@@ -801,9 +805,8 @@ describe("DateRangePicker", () => {
     it("sizes the clear button border-box inside the field bounds", () => {
       const wrapper = mountPicker([JAN_5, FEB_2]);
 
-      const classes = wrapper
-        .get('[aria-label="Clear date range"]')
-        .classes();
+      const clearButton = wrapper.get('[aria-label="Clear date range"]');
+      const classes = clearButton.classes();
 
       expect(classes).toEqual(
         expect.arrayContaining([
@@ -819,6 +822,8 @@ describe("DateRangePicker", () => {
       // The theme's content-box class would measure 28px plus the button
       // paddings, overflowing the 38px field on every viewport.
       expect(classes).not.toContain("box-content");
+      // The circle shape is driven by the rounded prop, not a class.
+      expect(clearButton.element.hasAttribute("rounded")).toBe(true);
     });
   });
 
@@ -865,6 +870,8 @@ describe("DateRangePicker", () => {
       // readonly, so tapping opens the panel with no OS keyboard over it.
       expect(stubProps(wrapper).manualInput).toBe(false);
       expect(inputPtRoot(wrapper).inputmode).toBe("none");
+
+      wrapper.unmount();
     });
 
     it("keeps manual input with inputmode text on the desktop viewport", () => {
@@ -873,6 +880,8 @@ describe("DateRangePicker", () => {
 
       expect(stubProps(wrapper).manualInput).toBe(true);
       expect(inputPtRoot(wrapper).inputmode).toBe("text");
+
+      wrapper.unmount();
     });
 
     it("flips manual input and inputmode with the live viewport change", async () => {
@@ -1303,24 +1312,25 @@ describe("DateRangePicker", () => {
     expect(pt.header?.class).toContain("bg-surface-primary");
 
     // The panel fits the viewport: fallback cap plus scrollable contents.
-    expect(pt.panel?.class).toContain("shadow-popover");
-    expect(pt.panel?.class).toContain("border-divider");
+    expect(pt.panel?.class).toContain(giTiempoDatePickerPt.panel.class);
     expect(pt.panel?.style?.overflowY).toBe("auto");
     expect(pt.panel?.style?.maxHeight).toContain("100dvh");
 
     // The buttonbar keeps the theme's divider styling and pins
     // Confirm/Cancel above the scroll fold of a scrolling panel.
-    expect(pt.buttonbar?.class).toContain("border-divider");
-    expect(pt.buttonbar?.class).toContain("border-t");
-    expect(pt.buttonbar?.class).toContain("pt-3");
+    expect(pt.buttonbar?.class).toContain(giTiempoDatePickerPt.buttonbar.class);
     expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
 
     // The on-screen keyboard is allowed for manual input.
     expect(pt.pcInputText?.root?.inputmode).toBe("text");
     expect(pt.pcInputText?.root?.["aria-required"]).toBeUndefined();
 
-    expect(JSON.stringify(props.pt)).toContain("shadow-popover");
-    expect(JSON.stringify(props.pt)).toContain("border-divider");
+    expect(JSON.stringify(props.pt)).toContain(
+      giTiempoDatePickerPt.panel.class,
+    );
+    expect(JSON.stringify(props.pt)).toContain(
+      giTiempoDatePickerPt.buttonbar.class,
+    );
   });
 
   it("forwards invalid state and aria-describedby to the DatePicker", () => {

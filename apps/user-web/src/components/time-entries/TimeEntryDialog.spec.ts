@@ -5,6 +5,7 @@ import {
   PANEL_OVERFLOW_STYLE,
 } from "@gitiempo/web-shared";
 import type * as WebShared from "@gitiempo/web-shared";
+import { giTiempoDatePickerPt } from "@gitiempo/web-config/theme";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createNewTaskLookupOption } from "@/composables/time-entries/time-entry-task-lookup";
@@ -355,10 +356,10 @@ describe("TimeEntryDialog", () => {
       };
 
       expect(pt.panel?.style).toEqual(PANEL_OVERFLOW_STYLE);
-      expect(pt.panel?.class).toContain("border-divider");
-      expect(pt.panel?.class).toContain("bg-surface-primary");
-      expect(pt.panel?.class).toContain("shadow-popover");
-      expect(pt.buttonbar?.class).toContain("border-divider border-t pt-3");
+      expect(pt.panel?.class).toContain(giTiempoDatePickerPt.panel.class);
+      expect(pt.buttonbar?.class).toContain(
+        giTiempoDatePickerPt.buttonbar.class,
+      );
       expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
       expect(pt.hour).toBeTypeOf("function");
       expect(pt.minute).toBeTypeOf("function");

@@ -110,11 +110,13 @@ const invalidMessageId = computed(() =>
     : FALLBACK_INVALID_MESSAGE_ID,
 );
 
-// Slot-rendered clear action: the anchor + positioning classes are
-// self-contained here because the clearicon slot receives no class worth
-// forwarding. Border-box sizing makes h-7/w-7 the total 28px circle, which
-// stays inside the 38px field — a content-box reading paddings on top would
-// render a 42px circle overflowing it on every viewport.
+// Slot-rendered clear action: the clearicon slot receives no class worth
+// forwarding, so the button styles itself. The offset classes work only
+// because PrimeVue's .p-button base ships position:relative — with it they
+// shift the button into the field's 38px end zone; on a static element they
+// would be inert. Border-box sizing makes h-7/w-7 the total 28px circle,
+// which stays inside the 38px field — a content-box reading paddings on top
+// would render a 42px circle overflowing it on every viewport.
 const clearIconClasses =
   "bg-surface-primary end-[38px] mt-0 h-7 w-7 top-1/2 -translate-y-1/2";
 
@@ -604,7 +606,7 @@ function getPresetButtonClass(period: QuickPeriod): string {
   >
     <template #clearicon>
       <Button
-        v-if="hasRangeSelected"
+        v-if="hasRangeSelected && !disabled"
         :aria-label="CLEAR_BUTTON_LABEL"
         :class="clearIconClasses"
         icon="pi pi-times"

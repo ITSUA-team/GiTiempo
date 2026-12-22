@@ -46,6 +46,10 @@ const PANEL_FIT_GUTTER_PX = 8;
 const PANEL_FIT_REFIT_SETTLE_MS = 150;
 const PANEL_FIT_REFIT_AFTER_ANIMATION_MS = 350;
 
+// The v-if portal recreates the panel node on every open, so a key here can
+// never outlive the opening it was registered for.
+const openPanelsWithViewportListeners = new WeakSet<HTMLElement>();
+
 /**
  * Caps the body-appended DatePicker panel to the viewport on each open.
  *
@@ -56,6 +60,13 @@ const PANEL_FIT_REFIT_AFTER_ANIMATION_MS = 350;
  * overflow inside the panel then handles the rest, and consumers merge
  * PANEL_FIT_BUTTONBAR_CLASS into their buttonbar so primary actions survive
  * the scroll.
+ *
+ * While the panel stays connected, a single guarded resize/orientationchange
+ * listener pair keeps re-fitting it from live geometry: on touch devices
+ * PrimeVue leaves the overlay open across resizes and re-aligns it without
+ * the clamp on orientation changes. The listeners remove themselves on the
+ * first event that finds the panel disconnected, cancelling the remaining
+ * deferred passes at the same time.
  *
  * @param instance - the mounted DatePicker public instance (template ref
  * value); a no-op when the instance, panel, or anchor input is unavailable.
@@ -78,8 +89,23 @@ export function fitDatePickerPanelToViewport(
     return;
   }
 
-  const applyFit = (): void => {
-    const anchorRect = input.getBoundingClientRect();
+  const frameIds: number[] = [];
+  const timeoutIds: number[] = [];
+  // Everything the fit consumes besides the panel rect. A pass whose
+  // signature and externally untouched style strings are unchanged would
+  // rewrite the same values, so it is skipped instead of forcing another
+  // read/write layout round trip.
+  let lastFitSignature: string | null = null;
+  let appliedMaxHeight = panel.style.maxHeight;
+  let appliedTop = panel.style.top;
+
+  const setIfChanged = (key: "maxHeight" | "top", value: string): void => {
+    if (panel.style[key] !== value) {
+      panel.style[key] = value;
+    }
+  };
+
+  const applyFit = (anchorRect: DOMRect): void => {
     // Layout engines without real measurements (jsdom) report zeroed rects;
     // skip the cap rather than force a meaningless one.
     if (
@@ -90,14 +116,13 @@ export function fitDatePickerPanelToViewport(
       return;
     }
 
-    const gutter = PANEL_FIT_GUTTER_PX;
-    const aboveSpace = Math.floor(anchorRect.top - gutter);
+    const aboveSpace = Math.floor(anchorRect.top - PANEL_FIT_GUTTER_PX);
     const belowSpace = Math.floor(
-      window.innerHeight - anchorRect.bottom - gutter,
+      window.innerHeight - anchorRect.bottom - PANEL_FIT_GUTTER_PX,
     );
     const fittedHeight = Math.max(aboveSpace, belowSpace);
     if (fittedHeight > 0) {
-      panel.style.maxHeight = `${fittedHeight}px`;
+      setIfChanged("maxHeight", `${fittedHeight}px`);
     }
 
     // After capping, PrimeVue may have left the panel starting above the
@@ -105,37 +130,99 @@ export function fitDatePickerPanelToViewport(
     // the height). Clamp the panel into the viewport so the sticky preset
     // header stays reachable on small screens.
     const panelRect = panel.getBoundingClientRect();
-    if (panelRect.top < gutter) {
-      panel.style.top = `${window.scrollY + gutter}px`;
-    } else if (panelRect.bottom > window.innerHeight - gutter) {
+    if (panelRect.top < PANEL_FIT_GUTTER_PX) {
+      setIfChanged("top", `${window.scrollY + PANEL_FIT_GUTTER_PX}px`);
+    } else if (panelRect.bottom > window.innerHeight - PANEL_FIT_GUTTER_PX) {
       const clampedTop =
-        window.scrollY + window.innerHeight - panelRect.height - gutter;
-      if (clampedTop > window.scrollY + gutter) {
-        panel.style.top = `${clampedTop}px`;
+        window.scrollY +
+        window.innerHeight -
+        panelRect.height -
+        PANEL_FIT_GUTTER_PX;
+      if (clampedTop > window.scrollY + PANEL_FIT_GUTTER_PX) {
+        setIfChanged("top", `${clampedTop}px`);
       }
     }
   };
 
-  applyFit();
+  const cancelPendingPasses = (): void => {
+    for (const frameId of frameIds) {
+      cancelAnimationFrame(frameId);
+    }
+    frameIds.length = 0;
+    for (const timeoutId of timeoutIds) {
+      clearTimeout(timeoutId);
+    }
+    timeoutIds.length = 0;
+  };
+
+  const unbindViewportListeners = (): void => {
+    window.removeEventListener("resize", refitPass);
+    window.removeEventListener("orientationchange", refitPass);
+    openPanelsWithViewportListeners.delete(panel);
+  };
+
+  const fitPass = (): void => {
+    const anchorRect = input.getBoundingClientRect();
+    // Recorded even when the fit below no-ops, so identical later passes stay
+    // no-ops too.
+    const signature = `${anchorRect.top}|${anchorRect.bottom}|${window.innerHeight}|${window.scrollY}`;
+    if (
+      signature === lastFitSignature &&
+      panel.style.maxHeight === appliedMaxHeight &&
+      panel.style.top === appliedTop
+    ) {
+      return;
+    }
+    lastFitSignature = signature;
+    applyFit(anchorRect);
+    appliedMaxHeight = panel.style.maxHeight;
+    appliedTop = panel.style.top;
+  };
+
+  const refitPass = (): void => {
+    if (teardownIfDisconnected()) {
+      return;
+    }
+    fitPass();
+  };
+
+  const teardownIfDisconnected = (): boolean => {
+    if (panel.isConnected) {
+      return false;
+    }
+    cancelPendingPasses();
+    unbindViewportListeners();
+    return true;
+  };
+
+  // A panel closed without a resize keeps these on a detached node until the
+  // first event finds and self-removes them, which is cheaper than a
+  // disconnect observer.
+  if (panel.isConnected && !openPanelsWithViewportListeners.has(panel)) {
+    openPanelsWithViewportListeners.add(panel);
+    window.addEventListener("resize", refitPass);
+    window.addEventListener("orientationchange", refitPass);
+  }
+
+  fitPass();
 
   // The fit runs while the overlay is still settling: focusing the input can
   // queue a scroll-into-view, the freshly written max-height can lag the
   // first forced layout read, and the enter transition scales the panel for
   // 300 ms. The panel lives in document coordinates, so any late shift
-  // displaces it. Re-apply the fit after the next frames, after the short
-  // timers settle, and once more past the animation end; the connectivity
-  // guard leaves a closed overlay untouched.
-  const refit = (): void => {
-    if (panel.isConnected) {
-      applyFit();
-    }
-  };
+  // displaces it. Re-apply the fit after the next frames and after the short
+  // timers, but only when the live geometry or the applied strings moved;
+  // a pass run on a disconnected panel tears down and cancels the rest.
   if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(refit);
-    requestAnimationFrame(() => requestAnimationFrame(refit));
+    frameIds.push(requestAnimationFrame(refitPass));
+    frameIds.push(
+      requestAnimationFrame(() => {
+        frameIds.push(requestAnimationFrame(refitPass));
+      }),
+    );
   }
   if (typeof setTimeout === "function") {
-    setTimeout(refit, PANEL_FIT_REFIT_SETTLE_MS);
-    setTimeout(refit, PANEL_FIT_REFIT_AFTER_ANIMATION_MS);
+    timeoutIds.push(setTimeout(refitPass, PANEL_FIT_REFIT_SETTLE_MS));
+    timeoutIds.push(setTimeout(refitPass, PANEL_FIT_REFIT_AFTER_ANIMATION_MS));
   }
 }
