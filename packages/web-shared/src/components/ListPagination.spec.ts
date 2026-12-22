@@ -300,10 +300,11 @@ describe("ListPagination", () => {
   it("renders the desktop layout contract: counter left, controls right in one full-width row", () => {
     const wrapper = mountListPagination();
     const container = wrapper.get("[data-testid='list-pagination']");
-    const containerClasses = String(container.attributes("class"));
-    const counterClasses = String(container.get("span").attributes("class"));
-    const controlsRowClasses = String(container.get("div").attributes("class"));
+    const containerClasses = container.classes();
+    const counterClasses = container.get("span").classes();
+    const controlsRowClasses = container.get("div").classes();
 
+    expect(containerClasses).toContain("flex");
     expect(containerClasses).toContain("w-full");
     expect(containerClasses).toContain("sm:flex-row");
     expect(containerClasses).toContain("sm:justify-between");
@@ -320,15 +321,15 @@ describe("ListPagination", () => {
   it("renders the mobile layout contract: counter stacked and centered above the controls", () => {
     const wrapper = mountListPagination();
     const container = wrapper.get("[data-testid='list-pagination']");
-    const containerClasses = String(container.attributes("class"));
-    const counterClasses = String(container.get("span").attributes("class"));
+    const containerClasses = container.classes();
+    const counterClasses = container.get("span").classes();
+    const controlsRowClasses = container.get("div").classes();
 
     expect(containerClasses).toContain("flex-col");
     expect(counterClasses).toContain("text-center");
     expect(counterClasses).toContain("pb-1");
-    expect(String(container.get("div").attributes("class"))).toContain(
-      "[justify-content:safe_center]",
-    );
+    expect(controlsRowClasses).toContain("flex");
+    expect(controlsRowClasses).toContain("[justify-content:safe_center]");
   });
 
   it("renders compact page items on mobile for 20 pages", () => {
