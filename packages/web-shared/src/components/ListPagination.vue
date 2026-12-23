@@ -108,20 +108,21 @@ function onPageChange(event: PageState): void {
     <template #container="slotProps">
       <div
         v-if="totalRecords > 0"
+        class="flex w-full flex-col sm:flex-row sm:items-center sm:justify-between"
         data-testid="list-pagination"
       >
         <span
-          class="text-text-muted block pb-1 text-center text-xs sm:mr-auto sm:inline sm:pb-0 sm:text-left"
+          class="text-text-muted pb-1 text-center text-xs sm:pb-0 sm:text-left sm:whitespace-nowrap"
         >
           Showing {{ slotProps.first }}–{{ slotProps.last }} of {{ totalRecords }}
         </span>
 
         <div
-          class="flex [scrollbar-width:none] flex-nowrap items-center justify-center gap-0.5 overflow-x-auto pb-1 sm:justify-end sm:gap-1 sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden"
+          class="flex [scrollbar-width:none] flex-nowrap items-center [justify-content:safe_center] gap-0.5 overflow-x-auto pb-1 sm:min-w-0 sm:[justify-content:safe_end] sm:gap-1 sm:pb-0 [&::-webkit-scrollbar]:hidden"
         >
           <button
             type="button"
-            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            class="text-text-muted inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
             :disabled="slotProps.page === 0 || disabled"
             aria-label="First page"
             @click="slotProps.firstPageCallback($event)"
@@ -133,7 +134,7 @@ function onPageChange(event: PageState): void {
           </button>
           <button
             type="button"
-            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            class="text-text-muted inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
             :disabled="slotProps.page === 0 || disabled"
             aria-label="Previous page"
             @click="slotProps.prevPageCallback($event)"
@@ -151,7 +152,7 @@ function onPageChange(event: PageState): void {
             <button
               v-if="item !== null"
               type="button"
-              class="text-text-muted aria-[current=page]:bg-brand aria-[current=page]:text-text-inverse inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+              class="text-text-muted aria-[current=page]:bg-brand aria-[current=page]:text-text-inverse inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
               data-testid="page-button"
               :aria-current="item === slotProps.page + 1 ? 'page' : undefined"
               :disabled="disabled"
@@ -161,7 +162,7 @@ function onPageChange(event: PageState): void {
             </button>
             <span
               v-else
-              class="text-text-muted inline-flex h-11 w-9 items-center justify-center sm:w-11"
+              class="text-text-muted inline-flex h-11 w-9 shrink-0 items-center justify-center sm:w-11"
               aria-hidden="true"
             >
               …
@@ -170,7 +171,7 @@ function onPageChange(event: PageState): void {
 
           <button
             type="button"
-            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            class="text-text-muted inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
             :disabled="slotProps.page >= (slotProps.pageCount ?? 1) - 1 || disabled"
             aria-label="Next page"
             @click="slotProps.nextPageCallback($event)"
@@ -182,7 +183,7 @@ function onPageChange(event: PageState): void {
           </button>
           <button
             type="button"
-            class="text-text-muted inline-flex h-11 w-9 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
+            class="text-text-muted inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-black/5 disabled:pointer-events-none disabled:opacity-50 sm:w-11"
             :disabled="slotProps.page >= (slotProps.pageCount ?? 1) - 1 || disabled"
             aria-label="Last page"
             @click="slotProps.lastPageCallback($event)"

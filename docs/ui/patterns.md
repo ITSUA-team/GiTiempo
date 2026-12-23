@@ -364,9 +364,9 @@ Use `<MultiSelect>` with `filter`, `display="chip"`, and the shared
 - It wraps PrimeVue `<Paginator>` with a fixed template, 44px height touch targets, and no card/container background.
 - Place it below the primary list or grouped results region, directly on the page background.
 - The template includes `CurrentPageReport FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink` — current-page report, all four navigation arrows, and page links with ellipsis truncation.
-- The CurrentPageReport summary text stacks above the controls on mobile and sits inline on the left on larger screens.
+- The CurrentPageReport summary text stacks above the controls on mobile. On larger screens the paginator fills the list width in a single row: the summary sits inline on the left edge and the controls anchor to the right edge.
 - Page items use a MUI-style truncation algorithm via the shared `useIsMobileViewport` helper: on mobile (below `640px`) it renders at most 5 items (`siblingCount=0`, `boundaryCount=1`, `maxDisplay=5`), on larger screens at most 7 items (`siblingCount=1`, `boundaryCount=1`, `maxDisplay=7`). A single hidden page is shown as a page number instead of an ellipsis.
-- The controls row always uses `flex-nowrap` so pagination stays in one row; on mobile the row is horizontally scrollable with the scrollbar hidden as a safety net for very narrow viewports.
+- The controls row always uses `flex-nowrap` so pagination stays in one row, and the summary never wraps on larger screens. The row is horizontally scrollable with the scrollbar hidden as a safety net for narrow viewports, including narrow larger-screen containers.
 - Buttons are 44px tall, 36px wide on mobile and 44px wide on larger screens; the controls row gap is 2px on mobile and 4px on larger screens.
 - Keep the current-page report in muted body text.
 - Use the active page as the primary brand-filled state.

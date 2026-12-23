@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { users } from '../users/schemas/users.schema';
 import { workspaces } from '../workspaces/schemas/workspaces.schema';
 import { workspaceSettings } from '../workspaces/schemas/workspace-settings.schema';
@@ -27,9 +27,9 @@ interface SeedUser {
   assignToClientProject?: boolean;
 }
 
-const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
+export const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 const DEFAULT_SETTINGS_ID = '00000000-0000-4000-8000-000000000002';
-const DEV_INVITE_ID = '00000000-0000-4000-8000-000000000003';
+export const DEV_INVITE_ID = '00000000-0000-4000-8000-000000000003';
 const PLATFORM_PROJECT_ID = '00000000-0000-4000-8000-000000000004';
 const CLIENT_PROJECT_ID = '00000000-0000-4000-8000-000000000005';
 const ARCHIVED_PROJECT_ID = '00000000-0000-4000-8000-000000000006';
@@ -39,7 +39,7 @@ const CLIENT_ONBOARDING_TASK_ID = '00000000-0000-4000-8000-000000000103';
 const ARCHIVED_TASK_ID = '00000000-0000-4000-8000-000000000104';
 const DEV_INVITE_EMAIL = 'new.member@example.com';
 const DEV_INVITE_TOKEN = 'dev-invite-token';
-const DEV_INVITE_TOKEN_DIGEST = createHash('sha256')
+export const DEV_INVITE_TOKEN_DIGEST = createHash('sha256')
   .update(DEV_INVITE_TOKEN)
   .digest('hex');
 
@@ -298,7 +298,7 @@ function getSeedUsers(): SeedUser[] {
   ].filter((user): user is SeedUser => user !== null);
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
     throw new Error(
@@ -590,35 +590,44 @@ async function main(): Promise<void> {
         },
       });
 
-    await db
-      .insert(invites)
-      .values({
-        id: DEV_INVITE_ID,
+    // ON CONFLICT (id) cannot repair a foreign row holding the dev token under a
+    // different id, so clear it before upserting the canonical invite. Both
+    // statements run atomically so a failure cannot leave the canonical invite
+    // deleted or half-restored.
+    await db.transaction(async (tx) => {
+      await tx
+        .delete(invites)
+        .where(
+          and(
+            eq(invites.token, DEV_INVITE_TOKEN_DIGEST),
+            ne(invites.id, DEV_INVITE_ID),
+          ),
+        );
+
+      const devInvite = {
         workspaceId: DEFAULT_WORKSPACE_ID,
         email: DEV_INVITE_EMAIL,
         token: DEV_INVITE_TOKEN_DIGEST,
         invitedBy: adminUserId,
-        role: 'member',
-        status: 'pending',
+        role: 'member' as const,
+        status: 'pending' as const,
         expiresAt: new Date('2099-01-01T00:00:00.000Z'),
-      })
-      // A dev database seeded before the token hashing rollout still holds the
-      // pre-conversion plaintext token, so conflict on the token column never
-      // fires, the upsert degrades to a plain insert and dies on the
-      // invites_pkey conflict for this id. Conflict on the primary key
-      // instead and normalize the token to its digest in the update set, so
-      // legacy-plaintext and already-digest rows converge to the same state.
-      .onConflictDoUpdate({
-        target: invites.id,
-        set: {
-          token: DEV_INVITE_TOKEN_DIGEST,
-          email: DEV_INVITE_EMAIL,
-          invitedBy: adminUserId,
-          role: 'member',
-          status: 'pending',
-          expiresAt: new Date('2099-01-01T00:00:00.000Z'),
-        },
-      });
+      };
+
+      await tx
+        .insert(invites)
+        .values({ id: DEV_INVITE_ID, ...devInvite })
+        // A dev database seeded before the token hashing rollout still holds the
+        // pre-conversion plaintext token, so conflict on the token column never
+        // fires, the upsert degrades to a plain insert and dies on the
+        // invites_pkey conflict for this id. Conflict on the primary key
+        // instead and normalize the token to its digest in the update set, so
+        // legacy-plaintext and already-digest rows converge to the same state.
+        .onConflictDoUpdate({
+          target: invites.id,
+          set: devInvite,
+        });
+    });
 
     console.log(
       `Seeded default workspace, settings, ${seedUsers.length} users, memberships, projects, tasks, ${DEV_SEED_TIME_ENTRIES.length} time entries, and 1 dev invite.`,
@@ -628,7 +637,15 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err) => {
-  console.error('[seed] failed:', err);
-  process.exit(1);
-});
+// Auto-run only when executed as a program: db:seed (tsx src/db/seed.ts) and
+// db:seed:runtime (node dist/src/db/seed.js). Importing the module — e.g. from
+// the e2e regression spec — must not trigger a seed run.
+if (
+  process.argv[1]?.endsWith('seed.ts') ||
+  process.argv[1]?.endsWith('seed.js')
+) {
+  main().catch((err) => {
+    console.error('[seed] failed:', err);
+    process.exit(1);
+  });
+}
