@@ -38,7 +38,7 @@ export function useProjectsSearch(
     return selectedSearchValue.value?.label ?? "";
   });
   const allProjectGroups = computed(() =>
-    buildProjectTaskGroups(visibleProjects.value, tasksByProjectId.value),
+    buildProjectTaskGroups(visibleProjects.value.filter((project) => Object.hasOwn(tasksByProjectId.value, project.id)), tasksByProjectId.value),
   );
   const filteredProjectGroups = computed(() =>
     filterProjectTaskGroups(allProjectGroups.value, searchText.value, {

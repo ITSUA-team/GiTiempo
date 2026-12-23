@@ -1,0 +1,39 @@
+meta {
+  name: Read project task batch
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/tasks/batch-read
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "projectIds": ["{{projectId}}"]
+  }
+}
+
+tests {
+  test("status is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("one outcome for the requested project", function() {
+    expect(res.body.results).to.have.lengthOf(1);
+    expect(res.body.results[0].projectId).to.equal(bru.getVar("projectId"));
+  });
+}
+
+docs {
+  Sign in and set projectId to a project UUID returned by GET /projects.
+  Add more distinct UUIDs to the array to read several default task lists.
+  Each result contains an authorized task list or an unavailable marker.
+  This request does not mutate any project or task.
+}

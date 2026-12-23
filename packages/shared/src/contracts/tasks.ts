@@ -33,6 +33,82 @@ export const taskResponseSchema = z.object({
 
 export const taskListResponseSchema = z.array(taskResponseSchema);
 
+export const batchProjectTasksRequestSchema = z
+  .object({
+    projectIds: z.array(z.uuid()).min(1),
+  })
+  .strict()
+  .superRefine(({ projectIds }, ctx) => {
+    const seen = new Set<string>();
+    projectIds.forEach((id, index) => {
+      const normalized = id.toLowerCase();
+      if (seen.has(normalized)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Duplicate project ID',
+          path: ['projectIds', index],
+        });
+      }
+      seen.add(normalized);
+    });
+  });
+
+export const batchProjectTasksResultSchema = z.union([
+  z.object({
+    projectId: z.uuid(),
+    accessScope: projectAccessScopeSchema,
+    tasks: taskListResponseSchema,
+  }).strict(),
+  z.object({
+    projectId: z.uuid(),
+    unavailable: z.literal(true),
+  }).strict(),
+]);
+
+export const batchProjectTasksResponseSchema = z
+  .object({
+    results: z.array(batchProjectTasksResultSchema).min(1),
+  })
+  .strict()
+  .superRefine(({ results }, ctx) => {
+    const projects = new Set<string>();
+    const tasks = new Set<string>();
+    let workspaceId: string | undefined;
+
+    results.forEach((result, groupIndex) => {
+      const projectId = result.projectId.toLowerCase();
+      if (projects.has(projectId)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Duplicate project result',
+          path: ['results', groupIndex, 'projectId'],
+        });
+      }
+      projects.add(projectId);
+      if ('unavailable' in result) return;
+
+      result.tasks.forEach((task, taskIndex) => {
+        const taskId = task.id.toLowerCase();
+        const taskWorkspaceId = task.workspaceId.toLowerCase();
+        workspaceId ??= taskWorkspaceId;
+        if (
+          tasks.has(taskId) ||
+          !task.isActive ||
+          task.projectId.toLowerCase() !== projectId ||
+          taskWorkspaceId !== workspaceId ||
+          task.accessScope !== result.accessScope
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Duplicate or inconsistent task in batch result',
+            path: ['results', groupIndex, 'tasks', taskIndex],
+          });
+        }
+        tasks.add(taskId);
+      });
+    });
+  });
+
 export const taskListQuerySchema = z
   .object({
     includeInactive: z
@@ -93,6 +169,9 @@ export const taskBillableDefaultBackfillResponseSchema = z.object({
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 export type TaskResponse = z.infer<typeof taskResponseSchema>;
 export type TaskListResponse = z.infer<typeof taskListResponseSchema>;
+export type BatchProjectTasksRequest = z.infer<typeof batchProjectTasksRequestSchema>;
+export type BatchProjectTasksResult = z.infer<typeof batchProjectTasksResultSchema>;
+export type BatchProjectTasksResponse = z.infer<typeof batchProjectTasksResponseSchema>;
 export type TaskListQuery = z.infer<typeof taskListQuerySchema>;
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type EnsureGitHubIssueTaskInput = z.infer<

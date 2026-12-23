@@ -1,3 +1,4 @@
+import { refreshProjectTaskPage } from "@/lib/project-task-batch";
 import { useMutation, useQuery, useQueryClient, type PlaceholderDataFunction } from "@tanstack/vue-query";
 import type {
   CreateManualTimeEntryInput,
@@ -35,6 +36,20 @@ type QueryKey = readonly unknown[];
 
 interface UserMutationContext {
   scope: UserServerStateScope;
+}
+
+function captureTaskMutationContext(
+  client: ReturnType<typeof useQueryClient>,
+  readScope: () => UserServerStateScope,
+) {
+  const scope = readScope();
+  const key = userProjectsKeys.visibleProjects(scope);
+  const visible = client.getQueryCache().find({ queryKey: key, exact: true });
+  return {
+    scope,
+    isCurrent: () => getScopeKey(readScope()) === getScopeKey(scope) &&
+      (!visible || client.getQueryCache().find({ queryKey: key, exact: true }) === visible),
+  };
 }
 
 interface TimeEntryMutationContext extends UserMutationContext {
@@ -653,8 +668,9 @@ export const useCreateTaskMutation = (
       projectId: string;
       input: CreateTaskInput;
     }) => options.client.createTask(projectId, input),
-    onMutate: (): UserMutationContext => ({ scope: toValue(options.scope) }),
+    onMutate: () => captureTaskMutationContext(queryClient, () => toValue(options.scope)),
     onSuccess: async (_task, variables, context) => {
+      if (!context.isCurrent()) return;
       await invalidateEligibilityDependencies(queryClient, context.scope, [
         ...userMutationInvalidationKeys.afterTaskMutation(
           context.scope,
@@ -662,6 +678,7 @@ export const useCreateTaskMutation = (
         ),
         timerKeys.eligibleLastEntryAll(context.scope),
       ]);
+      if (context.isCurrent()) await refreshProjectTaskPage(queryClient, context.scope, [variables.projectId]);
     },
   });
 };
@@ -674,8 +691,9 @@ export const useDeleteTaskMutation = (
   return useMutation({
     mutationFn: ({ taskId }: { projectId: string; taskId: string }) =>
       options.client.deleteTask(taskId),
-    onMutate: (): UserMutationContext => ({ scope: toValue(options.scope) }),
+    onMutate: () => captureTaskMutationContext(queryClient, () => toValue(options.scope)),
     onSuccess: async (_result, variables, context) => {
+      if (!context.isCurrent()) return;
       await invalidateEligibilityDependencies(queryClient, context.scope, [
         ...userMutationInvalidationKeys.afterTaskMutation(
           context.scope,
@@ -683,6 +701,7 @@ export const useDeleteTaskMutation = (
         ),
         timerKeys.eligibleLastEntryAll(context.scope),
       ]);
+      if (context.isCurrent()) await refreshProjectTaskPage(queryClient, context.scope, [variables.projectId]);
     },
   });
 };
@@ -800,8 +819,11 @@ export const useUpdateTaskMutation = (
       taskId: string;
       input: UpdateTaskInput;
     }) => options.client.updateTask(taskId, input),
-    onMutate: (): UserMutationContext => ({ scope: toValue(options.scope) }),
+    onMutate: () => captureTaskMutationContext(queryClient, () => toValue(options.scope)),
     onSuccess: async (task, variables, context) => {
+      if (!context.isCurrent()) return;
+      await queryClient.cancelQueries({ queryKey: userProjectsKeys.projectTasksAll(context.scope, variables.projectId) });
+      if (!context.isCurrent()) return;
       reconcileTimerTaskCachesAfterTaskMutation(
         queryClient,
         context.scope,
@@ -815,6 +837,7 @@ export const useUpdateTaskMutation = (
           false,
         ),
       );
+      if (context.isCurrent()) await refreshProjectTaskPage(queryClient, context.scope, [variables.projectId]);
     },
   });
 };

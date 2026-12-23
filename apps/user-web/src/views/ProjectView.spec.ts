@@ -12,6 +12,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TimeEntriesClient } from "@/services/time-entries-client";
+import { batchResultsFromTaskFixtures } from "@/test/project-task-batch-fixtures";
 import { createTestQueryPlugin } from "@/test/query-client";
 import { useAuthStore } from "@/stores/auth";
 import { topBarTimerDialogControllerKey } from "@/composables/timer/useTopBarTimerDialogController";
@@ -115,20 +116,21 @@ function createClientMock(): TimeEntriesClient & {
   listOwnEntries: ReturnType<typeof vi.fn<TimeEntriesClient["listOwnEntries"]>>;
   listProjectTimeEntries: ReturnType<typeof vi.fn<TimeEntriesClient["listProjectTimeEntries"]>>;
   listProjectTasks: ReturnType<typeof vi.fn<TimeEntriesClient["listProjectTasks"]>>;
+  listProjectTasksBatch: ReturnType<typeof vi.fn<TimeEntriesClient["listProjectTasksBatch"]>>;
   listVisibleProjects: ReturnType<typeof vi.fn<TimeEntriesClient["listVisibleProjects"]>>;
   startTimer: ReturnType<typeof vi.fn<TimeEntriesClient["startTimer"]>>;
   stopTimer: ReturnType<typeof vi.fn<TimeEntriesClient["stopTimer"]>>;
   updateEntry: ReturnType<typeof vi.fn<TimeEntriesClient["updateEntry"]>>;
   updateTask: ReturnType<typeof vi.fn<TimeEntriesClient["updateTask"]>>;
 } {
-  return {
+  const client = {
     backfillTaskBillableDefault: vi.fn(async () => ({
       timeEntriesUpdated: 0,
     })),
     createManualEntry: vi.fn(async () => {
       throw new Error("unused");
     }),
-    createTask: vi.fn(async (projectId, input) =>
+    createTask: vi.fn<TimeEntriesClient["createTask"]>(async (projectId, input) =>
       createTask("task-new", projectId, input.title, {
         defaultBillableForTimeEntries:
           input.defaultBillableForTimeEntries ?? true,
@@ -156,8 +158,8 @@ function createClientMock(): TimeEntriesClient & {
       items: [],
       meta: { limit: 1, page: 1, total: 0, totalPages: 0 },
     })),
-    listProjectTasks: vi.fn(async () => []),
-    listVisibleProjects: vi.fn(async () => []),
+    listProjectTasks: vi.fn<TimeEntriesClient["listProjectTasks"]>(async () => []),
+    listVisibleProjects: vi.fn<TimeEntriesClient["listVisibleProjects"]>(async () => []),
     startTimerFromGitHub: vi.fn(),
     startTimer: vi.fn(async () => {
       throw new Error("unused");
@@ -168,13 +170,17 @@ function createClientMock(): TimeEntriesClient & {
     updateEntry: vi.fn(async () => {
       throw new Error("unused");
     }),
-    updateTask: vi.fn(async (taskId, input) =>
+    updateTask: vi.fn<TimeEntriesClient["updateTask"]>(async (taskId, input) =>
       createTask(taskId, "project-1", input.title ?? "Updated task", {
         defaultBillableForTimeEntries:
           input.defaultBillableForTimeEntries ?? true,
         status: input.status ?? "open",
       }),
     ),
+  };
+  return {
+    ...client,
+    listProjectTasksBatch: batchResultsFromTaskFixtures(client.listProjectTasks, client.listVisibleProjects),
   };
 }
 
@@ -313,7 +319,7 @@ async function mountView(client = createClientMock()) {
           emits: ["addTask", "editTask", "openActiveTimer", "startTimer", "stopTimer"],
           props: ["activeTimerTaskId", "project", "tasks"],
           template: `
-            <section>
+            <section data-testid="project-section" :data-task-count="tasks.length">
               <p>{{ project.name }}</p>
               <p v-for="task in tasks" :key="task.id">{{ task.title }}</p>
               <button data-testid="project-section-add" type="button" @click="$emit('addTask', project.id)">Add</button>
@@ -360,6 +366,46 @@ describe("ProjectView", () => {
     while (mountedWrappers.length > 0) {
       mountedWrappers.pop()?.unmount();
     }
+  });
+
+  it("renders eleven active project sections after one task batch", async () => {
+    const client = createClientMock();
+    const projects = Array.from({ length: 11 }, (_, index) => createProject(
+      `project-${index + 1}`, `Project ${String(index + 1).padStart(2, "0")}`,
+    ));
+    client.listVisibleProjects.mockResolvedValueOnce([
+      ...projects, createProject("inactive-project", "Inactive project", false),
+    ]);
+    client.listProjectTasksBatch.mockResolvedValueOnce({
+      results: [...projects].reverse().map((project, index) => ({
+        projectId: project.id,
+        accessScope: "project",
+        tasks: index === 0 ? [] : [
+          createTask(`${project.id}-z`, project.id, `Zulu ${project.name}`),
+          createTask(`${project.id}-a`, project.id, `Alpha ${project.name}`),
+        ],
+      })),
+    });
+    const { wrapper } = await mountView(client);
+    await waitForProjectsReady(wrapper);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Alpha Project 10"));
+
+    const viewText = wrapper.text();
+    expect(viewText).not.toContain("Inactive project");
+    const sections = wrapper.findAll('[data-testid="project-section"]');
+    expect(sections).toHaveLength(11);
+    expect(sections.map((section) => section.attributes("data-task-count"))).toEqual([...Array<string>(10).fill("2"), "0"]);
+    expect(viewText.indexOf("Alpha Project 01")).toBeLessThan(viewText.indexOf("Zulu Project 01"));
+    for (let index = 0; index < projects.length - 1; index++) {
+      expect(viewText.indexOf(projects[index]!.name)).toBeLessThan(viewText.indexOf(projects[index + 1]!.name));
+    }
+    expect(client.listProjectTasksBatch).toHaveBeenCalledTimes(1);
+    expect(client.listProjectTasksBatch.mock.calls[0]?.[0]).toEqual(projects.map(({ id }) => id));
+    expect(client.listProjectTasks).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="projects-status-filter-option-open"]').trigger("click");
+    await flushPromises();
+    expect(client.listProjectTasksBatch).toHaveBeenCalledTimes(1);
+    expect(client.listProjectTasks).not.toHaveBeenCalled();
   });
 
   it("renders the lightweight filters, grouped sections, and task actions", async () => {
@@ -638,6 +684,40 @@ describe("ProjectView", () => {
     expect(wrapper.find('[data-testid="projects-groups"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="projects-skeleton"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("Project Orion");
+  });
+
+  it("does not present an empty task count for a new project until its successful retry", async () => {
+    const client = createClientMock();
+    const projectA = createProject("project-1", "Project Orion");
+    const projectB = createProject("project-2", "Billing API");
+    const task = createTask("task-1", projectA.id, "Existing task");
+    let rejectBatch!: (error: Error) => void;
+    client.listVisibleProjects
+      .mockResolvedValueOnce([projectA])
+      .mockResolvedValue([projectA, projectB]);
+    client.listProjectTasksBatch
+      .mockResolvedValueOnce({ results: [{ projectId: projectA.id, accessScope: "project", tasks: [task] }] })
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectBatch = reject; }))
+      .mockResolvedValueOnce({ results: [
+        { projectId: projectA.id, accessScope: "project", tasks: [task] },
+        { projectId: projectB.id, accessScope: "project", tasks: [] },
+      ] });
+    const { wrapper } = await mountView(client);
+    await waitForProjectsReady(wrapper);
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await vi.waitFor(() => expect(client.listProjectTasksBatch).toHaveBeenCalledTimes(2));
+    const sections = () => wrapper.findAll('[data-testid="project-section"]');
+    expect(sections().map((section) => section.attributes("data-task-count"))).toEqual(["1"]);
+    rejectBatch(new Error("New collection failed"));
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="projects-refresh-error"]').exists()).toBe(true));
+    expect(sections().map((section) => section.attributes("data-task-count"))).toEqual(["1"]);
+    await wrapper.get('[data-testid="projects-refresh-error"] button').trigger("click");
+    await vi.waitFor(() => expect(sections().map((section) => section.attributes("data-task-count"))).toEqual(["1", "0"]));
+    expect(client.listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([
+      [projectA.id], [projectB.id], [projectA.id, projectB.id],
+    ]);
+    expect(client.listProjectTasks).not.toHaveBeenCalled();
   });
 
   it("opens the top-bar timer dialog when a project task start is blocked", async () => {

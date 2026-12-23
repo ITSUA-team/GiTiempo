@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient, type VueQueryPluginOptions } from "@tanstack/vue-query";
-import { isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { trackAuthoritativeReads } from "@/lib/authoritative-query-read";
+import { isProjectTaskCollectionDenied } from "@/lib/project-task-batch";
 import { trackProjectVisibility } from "@/lib/project-visibility-cache";
 import { trackTaskLookupAccess } from "@/lib/task-lookup-access";
 import { readProjectTasksQueryKey, readVisibleProjectsQueryKey, timerGithubKeys, timerKeys, userProjectsKeys } from "@/lib/query-keys";
@@ -9,7 +9,7 @@ export function createAppQueryClient(): QueryClient {
   const client = new QueryClient({
     queryCache: new QueryCache({
       onError(error, query) {
-        if (!isApiErrorStatus(error, [403, 404])) return;
+        if (!isProjectTaskCollectionDenied(error)) return;
         const scope = readVisibleProjectsQueryKey(query.queryKey);
         if (scope) {
           // A denied collection cannot authorize any of its cached child lookups.

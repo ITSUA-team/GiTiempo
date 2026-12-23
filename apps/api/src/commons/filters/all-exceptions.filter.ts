@@ -194,6 +194,25 @@ export class AllExceptionsFilter implements ExceptionFilter {
       };
     }
 
+    // Express's body parser rejects oversized bodies before route validation.
+    // Recognize that specific parser error without exposing arbitrary errors.
+    if (
+      exception instanceof Error &&
+      'type' in exception &&
+      exception.type === 'entity.too.large' &&
+      'status' in exception &&
+      exception.status === HttpStatus.PAYLOAD_TOO_LARGE &&
+      'statusCode' in exception &&
+      exception.statusCode === HttpStatus.PAYLOAD_TOO_LARGE
+    ) {
+      return {
+        statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+        error: 'Payload Too Large',
+        message: 'Request body is too large',
+        requestId,
+      };
+    }
+
     // 3) Anything else → 500
     const payload: ApiErrorResponse = {
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,

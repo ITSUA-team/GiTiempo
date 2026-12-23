@@ -1,3 +1,4 @@
+import { refreshProjectTaskPage } from "@/lib/project-task-batch";
 import {
   createAppToast,
   getErrorMessage,
@@ -145,11 +146,13 @@ export function useTopBarTimerSelectionUpdate({
     const requestScope = scope.value;
     const description = picker.getNormalizedDescription();
     let materializedTaskKey: QueryKey | null = null;
+    let materializedProjectId: string | null = null;
     currentAction.value = isCurrentScope;
 
     try {
       const context = await ensureLocalSelectedContext(picker.getSelectedTaskContext(), async (projectId) => {
         if (!isCurrentScope()) return;
+        materializedProjectId = projectId;
         materializedTaskKey = userProjectsKeys.projectTasksAll(requestScope, projectId);
         await queryClient.cancelQueries({ queryKey: materializedTaskKey });
         if (!isCurrentScope()) return;
@@ -212,6 +215,7 @@ export function useTopBarTimerSelectionUpdate({
             type: 'active',
             predicate: (query) => query.state.isInvalidated,
           }, { cancelRefetch: false });
+          if (materializedProjectId) await refreshProjectTaskPage(queryClient, requestScope, [materializedProjectId]);
         }
       } finally {
         if (currentAction.value === isCurrentScope) currentAction.value = null;

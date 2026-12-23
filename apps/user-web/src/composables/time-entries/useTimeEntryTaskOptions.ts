@@ -6,6 +6,7 @@ import { focusManager, isCancelledError, useQueryClient, type Query, type QueryK
 import { onScopeDispose, ref, shallowRef, watch, type ComputedRef } from "vue";
 
 import { captureAuthoritativeReadRevision, getAuthoritativeRead } from "@/lib/authoritative-query-read";
+import { pendingProjectTaskBatch, readScopedProjectTasks } from "@/lib/project-task-batch";
 import {
   appendUnsyncedProjectGitHubIssueOptions,
   fetchCachedProjectGitHubIssuePage,
@@ -171,7 +172,7 @@ export function useTimeEntryTaskOptions({
         try {
           const tasks = await queryClient.fetchQuery({
             queryKey: context.queryKey,
-            queryFn: () => client.listProjectTasks(projectId),
+            queryFn: () => readScopedProjectTasks(() => client.listProjectTasks(projectId), context.queryKey),
             staleTime: 0,
           });
           if (!isCurrent()) throw new SessionContextChangedError();
@@ -302,7 +303,8 @@ export function useTimeEntryTaskOptions({
         if (!isCurrent()) throw new SessionContextChangedError();
       };
 
-      if (!needsReplacement && cached?.metadataKey === context.metadataKey &&
+      const batchRead = pendingProjectTaskBatch(queryClient, context.queryKey);
+      if (!batchRead && !needsReplacement && cached?.metadataKey === context.metadataKey &&
           cached.localTasks === getCurrentProjectTasks(context.queryKey)) {
         return {
           errorMessage: null,
@@ -315,13 +317,13 @@ export function useTimeEntryTaskOptions({
       }
 
       try {
-        const localTasks = await queryClient.fetchQuery({
+        const localTasks = await (batchRead ?? queryClient.fetchQuery({
           queryKey: context.queryKey,
           // Other consumers may refetch this scoped query after the dialog
           // closes, so keep its query function independent of the opener.
-          queryFn: () => client.listProjectTasks(projectId),
+          queryFn: () => readScopedProjectTasks(() => client.listProjectTasks(projectId), context.queryKey),
           staleTime: needsReplacement ? 0 : TIMER_OPTIONS_STALE_TIME,
-        });
+        }));
         assertCurrent();
         cancelledRead = null;
 
@@ -388,13 +390,18 @@ export function useTimeEntryTaskOptions({
     const githubIssueOptions = cachedTasksAreCurrent
       ? cached.githubIssueOptions
       : [];
-    const nextLocalTasks = [
-      ...localTasks.filter((cachedTask) => cachedTask.id !== task.id),
-      task,
-    ];
+    let nextLocalTasks = localTasks.some((cachedTask) => cachedTask.id === task.id)
+      ? localTasks.map((cachedTask) => cachedTask.id === task.id ? task : cachedTask)
+      : [...localTasks, task];
 
     if (currentLocalTasks !== null) {
-      queryClient.setQueryData(context.queryKey, nextLocalTasks);
+      if (JSON.stringify(nextLocalTasks) === JSON.stringify(currentLocalTasks)) {
+        nextLocalTasks = currentLocalTasks;
+      } else {
+        nextLocalTasks = queryClient.setQueryData<TaskResponse[]>(context.queryKey, nextLocalTasks, {
+          updatedAt: queryClient.getQueryState(context.queryKey)?.dataUpdatedAt,
+        }) ?? nextLocalTasks;
+      }
     }
 
     taskCache.set(context.cacheKey, {

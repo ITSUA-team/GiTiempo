@@ -3,11 +3,14 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { and, eq, exists, isNull, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm';
 import type {
   BackfillTaskBillableDefaultInput,
+  BatchProjectTasksRequest,
+  BatchProjectTasksResponse,
   CreateTaskInput,
   EnsureGitHubIssueTaskInput,
   GitHubIssueListQuery,
@@ -28,6 +31,9 @@ import { DomainError } from '../../commons/errors/domain-error';
 import { parseGitHubIssueExternalKey } from '../../github/github-issue-external-key';
 import { parseGitHubRepoKey } from '../../github/github-repo-key';
 import { GithubService } from '../../github/services/github.service';
+import { workspaceMembers } from '../../members/schemas/workspace-members.schema';
+import { projectAssignments } from '../../projects/schemas/project-assignments.schema';
+import { projects } from '../../projects/schemas/projects.schema';
 import type { ProjectRow } from '../../projects/services/projects.service';
 import { ProjectsService } from '../../projects/services/projects.service';
 import { timeEntries } from '../../time-entries/schemas/time-entries.schema';
@@ -54,6 +60,139 @@ export class TasksService {
     private readonly githubTasks: GithubTaskMaterializationService,
     private readonly projects: ProjectsService,
   ) {}
+
+  async batchReadProjectTasks(
+    user: AuthUser,
+    input: BatchProjectTasksRequest,
+  ): Promise<BatchProjectTasksResponse> {
+    const projectIds = input.projectIds.map((id) => id.toLowerCase());
+    const fullAccess = or(
+      eq(workspaceMembers.role, 'admin'),
+      eq(projects.visibility, 'public'),
+      exists(
+        this.db
+          .select({ id: projectAssignments.id })
+          .from(projectAssignments)
+          .where(
+            and(
+              eq(projectAssignments.workspaceId, user.workspaceId),
+              eq(projectAssignments.projectId, projects.id),
+              eq(projectAssignments.userId, user.sub),
+            ),
+          ),
+      ),
+    );
+    const ownTimeAccess = and(
+      eq(projects.trackingMode, 'external-reference'),
+      exists(
+        this.db
+          .select({ id: timeEntries.id })
+          .from(timeEntries)
+          .innerJoin(tasks, eq(tasks.id, timeEntries.taskId))
+          .where(
+            and(
+              eq(timeEntries.workspaceId, user.workspaceId),
+              eq(timeEntries.userId, user.sub),
+              eq(tasks.projectId, projects.id),
+            ),
+          ),
+      ),
+    );
+
+    // Anchor the left joins on the current membership so missing membership
+    // is distinct from an authorized request containing only unavailable IDs.
+    const rows = await this.db
+      .select({
+        projectId: projects.id,
+        scope: sql<
+          'project' | 'own-time'
+        >`case when ${fullAccess} then 'project' else 'own-time' end`,
+        task: taskRowSelection,
+        githubIssueExternalKey: taskExternalRefs.externalKey,
+      })
+      .from(workspaceMembers)
+      .leftJoin(
+        projects,
+        and(
+          eq(projects.workspaceId, user.workspaceId),
+          eq(projects.isActive, true),
+          inArray(projects.id, projectIds),
+          or(fullAccess, ownTimeAccess),
+        ),
+      )
+      .leftJoin(
+        tasks,
+        and(
+          eq(tasks.workspaceId, user.workspaceId),
+          eq(tasks.projectId, projects.id),
+          eq(tasks.isActive, true),
+          or(
+            fullAccess,
+            exists(
+              this.db
+                .select({ id: timeEntries.id })
+                .from(timeEntries)
+                .where(
+                  ownTaskTimeCondition(user.workspaceId, user.sub, tasks.id),
+                ),
+            ),
+          ),
+        ),
+      )
+      .leftJoin(
+        taskExternalRefs,
+        and(
+          eq(taskExternalRefs.workspaceId, user.workspaceId),
+          eq(taskExternalRefs.projectId, projects.id),
+          eq(taskExternalRefs.taskId, tasks.id),
+          eq(taskExternalRefs.provider, 'github'),
+          eq(taskExternalRefs.externalType, 'issue'),
+        ),
+      )
+      .where(
+        and(
+          eq(workspaceMembers.userId, user.sub),
+          eq(workspaceMembers.workspaceId, user.workspaceId),
+        ),
+      );
+
+    if (rows.length === 0) throw new UnauthorizedException('Unauthorized');
+
+    const available = new Map<
+      string,
+      { accessScope: 'project' | 'own-time'; tasks: Map<string, TaskResponse> }
+    >();
+    for (const row of rows) {
+      if (!row.projectId) continue;
+      let group = available.get(row.projectId);
+      if (!group) {
+        group = { accessScope: row.scope, tasks: new Map() };
+        available.set(row.projectId, group);
+      }
+      if (row.task && !group.tasks.has(row.task.id)) {
+        group.tasks.set(
+          row.task.id,
+          this.toResponse(row.task, row.githubIssueExternalKey, {
+            scope: row.scope,
+            canManageTasks: row.scope === 'project',
+          }),
+        );
+      }
+    }
+
+    return {
+      results: projectIds.map((projectId) => {
+        const group = available.get(projectId);
+        return group
+          ? {
+              projectId,
+              accessScope: group.accessScope,
+              tasks: [...group.tasks.values()],
+            }
+          : { projectId, unavailable: true };
+      }),
+    };
+  }
 
   async listProjectTasks(
     user: AuthUser,
