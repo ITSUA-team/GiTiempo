@@ -75,7 +75,14 @@ describe('batchProjectTasksResponseSchema', () => {
     { ...availableGroup, tasks: [availableGroup.tasks[0], availableGroup.tasks[0]] },
     { ...availableGroup, tasks: [{ ...availableGroup.tasks[0], isActive: false }] },
     { ...availableGroup, tasks: [{ ...availableGroup.tasks[0], projectId: secondProjectId }] },
-    { ...availableGroup, tasks: [{ ...availableGroup.tasks[0], accessScope: 'own-time' }] },
+    {
+      ...availableGroup,
+      tasks: [{
+        ...availableGroup.tasks[0],
+        accessScope: 'own-time',
+        capabilities: { canManageTasks: false },
+      }],
+    },
     { ...availableGroup, accessScope: 'own-time', tasks: [{ ...availableGroup.tasks[0], accessScope: 'own-time' }] },
     { ...availableGroup, tasks: [availableGroup.tasks[0], { ...availableGroup.tasks[0], id: thirdProjectId, workspaceId: secondProjectId }] },
   ])('rejects inconsistent group %j', (group) => {

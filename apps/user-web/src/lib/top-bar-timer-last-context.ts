@@ -162,6 +162,8 @@ export async function loadIdleTimerContexts({
   scope,
   signal,
 }: LoadEligibleLastTrackedContextOptions): Promise<IdleTimerContexts> {
+  // Keep one freshness boundary across the initial timer and Projects reads.
+  const startedAt = Date.now();
   const emptyResult: IdleTimerContexts = {
     lastTrackedContext: null,
     explicitSelectionEligible: null,
@@ -201,7 +203,7 @@ export async function loadIdleTimerContexts({
   }
 
   const initialPageRead = !wave && (!currentQuery || currentQuery.state.dataUpdateCount <= 1);
-  const visibleProjects = (initialPageRead ? await joinInitialProjectsVisibility(queryClient, scope) : undefined) ?? await fetchAuthoritativeResource({
+  const visibleProjects = (initialPageRead ? await joinInitialProjectsVisibility(queryClient, scope, startedAt) : undefined) ?? await fetchAuthoritativeResource({
     queryClient,
     queryKey: userProjectsKeys.visibleProjects(scope),
     queryFn: () => readTaskVisibleProjects(queryClient, scope, () => client.listVisibleProjects()),
@@ -222,7 +224,7 @@ export async function loadIdleTimerContexts({
       tasks = (async () => {
         const key = userProjectsKeys.projectTasks(scope, project.id, project.accessScope);
         const shared = initialPageRead || isCurrentWave(queryClient, scope, wave)
-          ? await joinInitialProjectTaskBatch(queryClient, key, wave) : undefined;
+          ? await joinInitialProjectTaskBatch(queryClient, key, wave, startedAt) : undefined;
         throwIfAborted(signal);
         if (shared !== undefined) return shared;
         return fetchAuthoritativeResource({

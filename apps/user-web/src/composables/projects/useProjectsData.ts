@@ -26,6 +26,7 @@ interface ProjectTasksSelection {
 interface RefreshCycle {
   revision: number;
   preexisting: Map<Query, Promise<unknown>>;
+  freshAtFocus?: WeakSet<Query>;
   manual: boolean;
   corrective: boolean;
   focus: boolean;
@@ -70,16 +71,20 @@ export function useProjectsData({
   let generation = 0;
   let discoveryRevision = 0;
   let suppressManualVisibility = false;
-  let cycle: RefreshCycle | null = null;
+  let cycle: RefreshCycle | null = projectsQuery.isFetching.value ? beginCycle() : null;
   let manualRefreshPromise: Promise<void> | null = null;
   let completeManual: (() => void) | null = null;
   let pendingInvalidations = new Set<string>();
   let invalidationScheduled = false;
 
   function beginCycle(manual = false, corrective = false, focus = false): RefreshCycle {
+    const queries = queryClient.getQueryCache().findAll({ queryKey: userProjectsKeys.all(scope.value) });
     return {
       revision: captureAuthoritativeReadRevision(queryClient),
-      preexisting: new Map(queryClient.getQueryCache().findAll({ queryKey: userProjectsKeys.all(scope.value) })
+      freshAtFocus: focus ? new WeakSet(queries.filter((query) =>
+        readProjectTasksQueryKey(query.queryKey)?.accessScope === "project" &&
+        !query.isStaleByTime(USER_LIST_QUERY_POLICY.staleTime))) : undefined,
+      preexisting: new Map(queries
         .filter((query) => query.state.fetchStatus !== "idle" && query.promise)
         .map((query) => [query, query.promise!])),
       manual,
@@ -97,7 +102,12 @@ export function useProjectsData({
 
   function cancelPreexistingReads(refresh: RefreshCycle, includeVisibility = false) {
     for (const query of refresh.preexisting.keys()) {
-      if (readProjectTasksQueryKey(query.queryKey) || (includeVisibility && readVisibleProjectsQueryKey(query.queryKey))) {
+      const task = readProjectTasksQueryKey(query.queryKey);
+      if (refresh.freshAtFocus?.has(query) && !refresh.manual && !page.ownsPending(query)) {
+        refresh.preexisting.delete(query);
+        continue;
+      }
+      if (task || (includeVisibility && readVisibleProjectsQueryKey(query.queryKey))) {
         void queryClient.cancelQueries({ exact: true, queryKey: query.queryKey });
       }
     }
@@ -140,16 +150,18 @@ export function useProjectsData({
     // Remove the denied visibility from the shared cache as well. A failed
     // corrective discovery must never restore this project's picker options.
     suppressManualVisibility = true;
-    queryClient.setQueryData<ProjectResponse[]>(userProjectsKeys.visibleProjects(scope.value), (projects) =>
-      projects?.filter((project) => !ids.includes(project.id)),
-    );
-    suppressManualVisibility = false;
+    try {
+      page.excludeDeniedProjects(ids);
+    } finally {
+      suppressManualVisibility = false;
+    }
   }
 
   function startCorrection(ids: Set<string>) {
-    const next = beginCycle(false, true);
+    const next = beginCycle(cycle?.manual, true, cycle?.focus);
     // Unchanged sibling reads still belong to the same visibility wave.
     next.preexisting = cycle?.preexisting ?? new Map();
+    next.freshAtFocus = cycle?.freshAtFocus;
     next.revision = cycle?.revision ?? next.revision;
     next.visibilityRetry = ids;
     setCycle(next);
@@ -161,9 +173,11 @@ export function useProjectsData({
     }, 0);
   }
 
-  function handleAccessChange(projectId: string) {
+  function handleAccessChange(projectId: string, error: ProjectTaskAccessChangedError) {
     hideDeniedProjects([projectId]);
     batchError.value = "Project task access changed. Please retry.";
+    // A corrective request can outlive the page instance that started it.
+    if (error.corrective) return;
     if (cycle?.discovering) {
       if (cycle.corrective) {
         cycle.visibilityRetry?.add(projectId);
@@ -178,7 +192,8 @@ export function useProjectsData({
   async function schedule(refresh: RefreshCycle | null, onlyIds?: Set<string>): Promise<void> {
     const requestScope = scope.value;
     const requestGeneration = generation;
-    const isCurrent = () => requestGeneration === generation && enabled.value;
+    const requestRevision = discoveryRevision;
+    const isCurrent = () => requestGeneration === generation && requestRevision === discoveryRevision && enabled.value;
     const projects = discoveredProjects.value.filter((project) => !blocked.value.has(project.id));
     reconcileProjects(discoveredProjects.value);
     const required: ProjectResponse[] = [];
@@ -189,7 +204,7 @@ export function useProjectsData({
       const previous = refresh && query && refresh.preexisting.get(query);
       const settled = query && refresh && getAuthoritativeRead(queryClient, query);
       const fresh = query && !query.isStaleByTime(USER_LIST_QUERY_POLICY.staleTime);
-      const force = Boolean(refresh?.manual || (refresh?.focus && project.accessScope === "own-time"));
+      const force = Boolean(refresh?.manual || (refresh?.focus && (!query || !refresh.freshAtFocus?.has(query))));
       if (settled && settled.revision > refresh!.revision && (!previous || settled.promise !== previous) &&
           !(refresh?.corrective && query!.state.error instanceof ProjectTaskAccessChangedError)) continue;
       if (query?.state.fetchStatus !== "idle" && query?.promise) {
@@ -202,7 +217,7 @@ export function useProjectsData({
       if (!force && fresh) continue;
       required.push(project);
     }
-    const batch = runProjectTaskBatch(queryClient, client, requestScope, required);
+    const batch = runProjectTaskBatch(queryClient, client, requestScope, required, refresh?.corrective);
     required.forEach((project, index) => reads.push({ project, promise: batch[index]! }));
     page.ready();
     await Promise.allSettled(reads.map((read) => read.promise));
@@ -250,6 +265,7 @@ export function useProjectsData({
     const task = readProjectTasksQueryKey(event.query.queryKey);
     if (task && getScopeKey(task.scope) === scopeKey.value && event.type === "updated") {
       if (event.action.type === "invalidate") {
+        cycle?.freshAtFocus?.delete(event.query);
         if (event.query.state.fetchStatus !== "idle") {
           void queryClient.cancelQueries({ exact: true, queryKey: event.query.queryKey });
           // Cancellation reverts the fetch snapshot, which predates this invalidation.
@@ -260,7 +276,7 @@ export function useProjectsData({
       if (event.action.type === "error" && enabled.value &&
           queryClient.getQueryData<ProjectResponse[]>(userProjectsKeys.visibleProjects(scope.value))?.some((project) =>
             project.id === task.projectId && project.accessScope === task.accessScope && project.isActive)) {
-        if (event.action.error instanceof ProjectTaskAccessChangedError) handleAccessChange(task.projectId);
+        if (event.action.error instanceof ProjectTaskAccessChangedError) handleAccessChange(task.projectId, event.action.error);
         if (event.action.error instanceof ProjectTaskBatchError && event.action.error.denied) {
           blocked.value = new Set([...blocked.value, task.projectId]);
           batchError.value = "Could not load project tasks. Please retry.";
@@ -284,6 +300,13 @@ export function useProjectsData({
       return;
     }
     if (event.type !== "updated") return;
+    if (event.action.type === "invalidate" || (event.action.type === "error" && !cycle?.corrective)) {
+      page.clearFilteredVisibility();
+    }
+    if (event.action.type === "fetch" && !cycle) {
+      setCycle(beginCycle());
+      return;
+    }
     if (event.action.type === "error") {
       setCycle(null);
       page.ready();
@@ -292,9 +315,10 @@ export function useProjectsData({
     }
     if (event.action.type !== "success" || (event.action.manual && suppressManualVisibility)) return;
     const manual = event.action.manual;
-    if (manual && cycle) return;
-    const refresh = manual ? null : cycle ?? beginCycle();
-    if (refresh) {
+    // Cache patches cannot replace discovery, but can change the groups of an active batch.
+    if (manual && cycle?.discovering) return;
+    const refresh = cycle ?? (manual ? null : beginCycle());
+    if (refresh && !manual) {
       refresh.discovering = false;
       if (refresh.visibilityRetry) {
         updateTaskProjectBlocks(queryClient, scope.value,
@@ -339,12 +363,15 @@ export function useProjectsData({
     unsubscribeFocus();
     unsubscribeProjects();
   });
-  // Cached route returns do not necessarily emit a visibility success.
-  void nextTick().then(() => {
-    if (!cycle && enabled.value && projectsQuery.data.value !== undefined && !projectsQuery.isFetching.value) {
-      void schedule(null);
-    }
-  });
+  // Fresh visibility can be reused without a success event on mount or a scope change.
+  watch([scopeKey, enabled], () => {
+    const startedGeneration = generation;
+    const revision = discoveryRevision;
+    void nextTick().then(() => {
+      if (generation !== startedGeneration || revision !== discoveryRevision || cycle || !enabled.value) return;
+      if (projectsQuery.data.value !== undefined && !projectsQuery.isFetching.value) void schedule(null);
+    });
+  }, { immediate: true, flush: "post" });
   const tasksByProjectId = computed(() => {
     const nextTasksByProjectId: Record<string, TaskResponse[]> = {};
 

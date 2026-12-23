@@ -3,14 +3,14 @@ import { getErrorMessage } from "@gitiempo/web-shared";
 import { ApiError, isApiErrorStatus } from "@gitiempo/web-shared/http";
 import { type Query, type QueryClient, type QueryKey } from "@tanstack/vue-query";
 
-import { getAuthoritativeRead } from "./authoritative-query-read";
+import { getAuthoritativeRead, getAuthoritativeWaveRead } from "./authoritative-query-read";
 import { getScopeKey, readProjectTasksQueryKey, userProjectsKeys, type UserServerStateScope, type EligibleLastEntryRefreshWave } from "./query-keys";
 import { USER_LIST_QUERY_POLICY } from "./query-policy";
 import type { TaskLookupAccess } from "./task-lookup-access";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
 
 export class ProjectTaskAccessChangedError extends ApiError {
-  constructor(readonly batch = false) {
+  constructor(readonly batch = false, readonly corrective = false) {
     super("Project task access has changed. Please retry.", { status: 404 });
   }
 }
@@ -37,9 +37,10 @@ interface Read {
 interface PageLoad {
   ready: Promise<void>;
   finish: () => void;
-  reads: Map<string, Read>;
+  reads: WeakMap<Query, Read>;
   refresh?: (ids: Set<string>) => Promise<void>;
   visibilityRetry?: ReadonlySet<string>;
+  filteredVisibility?: { version: number; confirmedAt: number; failure: number };
 }
 
 const pages = new WeakMap<QueryClient, Map<string, PageLoad>>();
@@ -56,20 +57,44 @@ function getPage(client: QueryClient, scope: UserServerStateScope) {
 export function registerProjectTaskPage(client: QueryClient, scope: UserServerStateScope) {
   let finish!: () => void;
   const ready = new Promise<void>((resolve) => { finish = resolve; });
-  const page: PageLoad = { ready, finish, reads: new Map<string, Read>() };
+  const page: PageLoad = { ready, finish, reads: new WeakMap<Query, Read>() };
   const key = getScopeKey(scope);
   const byScope = getPages(client);
   byScope.get(key)?.finish();
   byScope.set(key, page);
   return {
     ready: finish,
+    clearFilteredVisibility() { page.filteredVisibility = undefined; },
+    excludeDeniedProjects(ids: string[]) {
+      const key = userProjectsKeys.visibleProjects(scope);
+      const query = client.getQueryCache().find({ exact: true, queryKey: key });
+      if (!query) return;
+      // Only our own removals preserve proof of access for the remaining rows.
+      const previous = page.filteredVisibility;
+      const confirmedAt = getAuthoritativeRead(client, query)?.type === "success"
+        ? query.state.dataUpdatedAt
+        : previous?.version === query.state.dataUpdateCount ? previous.confirmedAt : undefined;
+      client.setQueryData<ProjectResponse[]>(key, (projects) =>
+        projects?.filter((project) => !ids.includes(project.id)),
+      );
+      page.filteredVisibility = confirmedAt === undefined ? undefined : {
+        version: query.state.dataUpdateCount,
+        confirmedAt,
+        failure: query.state.errorUpdateCount + 1,
+      };
+    },
+    ownsPending(query: Query) {
+      const read = page.reads.get(query);
+      return read?.pending && read.queryPromise === query.promise;
+    },
     setRefresh(refresh: PageLoad["refresh"]) { page.refresh = refresh; },
     setVisibilityRetry(ids: PageLoad["visibilityRetry"]) { page.visibilityRetry = ids; },
     dispose(cancelPending = false) {
       if (cancelPending) {
-        for (const read of page.reads.values()) {
-          if (read.pending && read.query?.promise === read.queryPromise) {
-            void read.query?.cancel({ revert: true, silent: true });
+        for (const query of client.getQueryCache().findAll({ queryKey: userProjectsKeys.all(scope) })) {
+          const read = page.reads.get(query);
+          if (read?.pending && query.promise === read.queryPromise) {
+            void query.cancel({ revert: true, silent: true });
           }
         }
       }
@@ -113,8 +138,6 @@ export async function readTaskVisibleProjects(
   return blocked.size ? projects.filter((project) => !blocked.has(project.id) || retry?.has(project.id)) : projects;
 }
 
-const keyOf = (key: QueryKey) => JSON.stringify(key);
-
 export async function readScopedProjectTasks(
   fetch: () => Promise<TaskResponse[]>, key: QueryKey,
 ): Promise<TaskResponse[]> {
@@ -137,10 +160,10 @@ export async function readScopedProjectTasks(
 function getRead(client: QueryClient, key: QueryKey, completed = false): Read | undefined {
   const parsed = readProjectTasksQueryKey(key);
   if (!parsed) return undefined;
-  const read = getPage(client, parsed.scope)?.reads.get(keyOf(key));
-  if (!read?.query) return undefined;
   const query = client.getQueryCache().find({ exact: true, queryKey: key });
-  if (query !== read.query) return undefined;
+  if (!query) return undefined;
+  const read = getPage(client, parsed.scope)?.reads.get(query);
+  if (!read) return undefined;
   if (read.pending) return query.promise === read.queryPromise ? read : undefined;
   const result = completed && getAuthoritativeRead(client, query);
   if (!result || read.outcome !== result.type || read.acceptedVersion !== result.version) return undefined;
@@ -154,7 +177,7 @@ export function pendingProjectTaskBatch(client: QueryClient, key: QueryKey): Pro
   return query?.state.fetchStatus !== "idle" ? query?.promise as Promise<TaskResponse[]> | undefined : undefined;
 }
 
-export async function joinInitialProjectTaskBatch(client: QueryClient, key: QueryKey, wave?: EligibleLastEntryRefreshWave | null): Promise<TaskResponse[] | undefined> {
+export async function joinInitialProjectTaskBatch(client: QueryClient, key: QueryKey, wave?: EligibleLastEntryRefreshWave | null, startedAt = Date.now()): Promise<TaskResponse[] | undefined> {
   const parsed = readProjectTasksQueryKey(key);
   if (!parsed) return undefined;
   const page = getPage(client, parsed.scope);
@@ -166,21 +189,31 @@ export async function joinInitialProjectTaskBatch(client: QueryClient, key: Quer
   const query = read.query!;
   const previous = wave?.preexistingFetches?.[query.queryHash];
   if (previous && read.pending && previous === read.queryPromise) return undefined;
-  if (wave && !read.pending && (getAuthoritativeRead(client, query)?.revision ?? 0) <= wave.authoritativeReadRevision) return undefined;
-  if (!wave && !read.pending && Date.now() - (read.outcome === "error" ? query.state.errorUpdatedAt : query.state.dataUpdatedAt) >= USER_LIST_QUERY_POLICY.staleTime) return undefined;
+  if (wave && !read.pending && !getAuthoritativeWaveRead(client, query, wave)) return undefined;
+  if (!wave && !read.pending && startedAt - (read.outcome === "error" ? query.state.errorUpdatedAt : query.state.dataUpdatedAt) >= USER_LIST_QUERY_POLICY.staleTime) return undefined;
   if (read.pending) return read.promise;
   if (read.outcome === "error") throw read.query!.state.error;
   return read.query!.state.data as TaskResponse[];
 }
 
-export async function joinInitialProjectsVisibility(client: QueryClient, scope: UserServerStateScope): Promise<ProjectResponse[] | undefined> {
+export async function joinInitialProjectsVisibility(client: QueryClient, scope: UserServerStateScope, startedAt = Date.now()): Promise<ProjectResponse[] | undefined> {
   const page = getPage(client, scope);
   if (!page) return undefined;
   await page.ready;
   if (getPage(client, scope) !== page) return undefined;
   const query = client.getQueryCache().find({ exact: true, queryKey: userProjectsKeys.visibleProjects(scope) });
-  if (query?.state.status === "error") throw query.state.error;
-  return query && !query.isStaleByTime(USER_LIST_QUERY_POLICY.staleTime) ? query.state.data as ProjectResponse[] : undefined;
+  if (query?.state.status === "error") {
+    const filtered = page.filteredVisibility;
+    if (filtered?.version === query.state.dataUpdateCount && filtered.failure === query.state.errorUpdateCount &&
+        !isApiErrorStatus(query.state.error, [401, 403, 404]) &&
+        startedAt - filtered.confirmedAt < USER_LIST_QUERY_POLICY.staleTime) {
+      return query.state.data as ProjectResponse[] | undefined;
+    }
+    throw query.state.error;
+  }
+  if (!query || getAuthoritativeRead(client, query)?.type !== "success" ||
+      startedAt - query.state.dataUpdatedAt >= USER_LIST_QUERY_POLICY.staleTime) return undefined;
+  return query.state.data as ProjectResponse[] | undefined;
 }
 
 export async function refreshProjectTaskPage(client: QueryClient, scope: UserServerStateScope, ids: readonly string[]): Promise<void> {
@@ -192,20 +225,22 @@ export function runProjectTaskBatch(
   api: TimeEntriesClient,
   scope: UserServerStateScope,
   projects: ProjectResponse[],
+  corrective = false,
 ): Promise<TaskResponse[]>[] {
   if (projects.length === 0) return [];
   const page = getPage(client, scope);
-  const transport = Promise.resolve().then(() => api.listProjectTasksBatch(
-    projects.map((project) => project.id), scope.workspaceId ?? "",
-  )).catch((error: unknown) => {
-    throw new ProjectTaskBatchError(error, error instanceof ApiError && [403, 404].includes(error.status));
-  });
+  const resultsById = Promise.resolve()
+    .then(() => api.listProjectTasksBatch(projects.map((project) => project.id), scope.workspaceId ?? ""))
+    .then(({ results }) => new Map(results.map((result) => [result.projectId.toLowerCase(), result])))
+    .catch((error: unknown) => {
+      throw new ProjectTaskBatchError(error, error instanceof ApiError && [403, 404].includes(error.status));
+    });
   return projects.map((project) => {
     const key = userProjectsKeys.projectTasks(scope, project.id, project.accessScope);
-    const slice = transport.then(({ results }) => {
-      const result = results.find((item) => item.projectId.toLowerCase() === project.id.toLowerCase());
+    const slice = resultsById.then((results) => {
+      const result = results.get(project.id.toLowerCase());
       if (!result || "unavailable" in result || result.accessScope !== project.accessScope) {
-        throw new ProjectTaskAccessChangedError(true);
+        throw new ProjectTaskAccessChangedError(true, corrective);
       }
       return result.tasks;
     });
@@ -213,7 +248,7 @@ export function runProjectTaskBatch(
     const promise = client.fetchQuery({ ...USER_LIST_QUERY_POLICY, queryKey: key, queryFn, staleTime: 0 });
     const query = client.getQueryCache().find({ exact: true, queryKey: key });
     const read: Read = { query, promise, pending: true, queryPromise: query?.promise };
-    page?.reads.set(keyOf(key), read);
+    if (query) page?.reads.set(query, read);
     void promise.then(() => {
       read.acceptedVersion = query?.state.dataUpdateCount;
       read.outcome = "success";

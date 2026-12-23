@@ -735,6 +735,13 @@ describe('Projects and tasks (e2e)', () => {
         .set('Authorization', bearer(adminToken))
         .send(body);
       expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({
+        statusCode: 400,
+        error: 'BadRequest',
+        message: 'Validation failed',
+        details: expect.any(Array),
+      });
+      expect(response.body).not.toHaveProperty('results');
     }
     for (const token of [undefined, 'invalid']) {
       const req = request(app.getHttpServer()).post('/tasks/batch-read');
@@ -868,11 +875,20 @@ describe('Projects and tasks (e2e)', () => {
       ).toBe(true);
       expect(query).toHaveBeenCalledTimes(1);
     }
-    query.mockRejectedValueOnce(new Error('test database failure'));
+    const actual = service.batchReadProjectTasks.bind(service);
+    const batch = vi
+      .spyOn(service, 'batchReadProjectTasks')
+      .mockImplementationOnce((actor, input) => {
+        query.mockClear();
+        query.mockRejectedValueOnce(new Error('test database failure'));
+        return actual(actor, input);
+      });
     const response = await request(app.getHttpServer())
       .post('/tasks/batch-read')
       .set('Authorization', bearer(adminToken))
       .send({ projectIds: seeds.map(({ id }) => id) });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(1);
     expect(response.status).toBe(500);
     expect(response.body).not.toHaveProperty('results');
   });
