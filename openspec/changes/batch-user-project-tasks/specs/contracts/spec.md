@@ -18,7 +18,7 @@ The shared request contract for `POST /tasks/batch-read` SHALL accept a strict J
 
 ### Requirement: Complete project task batch response
 
-A successful response SHALL contain a `results` array with one outcome per requested project ID and no other IDs. An available outcome MUST include `projectId`, `accessScope` and `tasks` matching the shared task list contract. An unavailable outcome MUST contain only `projectId` and `unavailable: true`.
+A successful response SHALL contain only a `results` array with exactly one item per requested UUID (case-insensitive) and no extra IDs. Each item MUST match exactly one strict variant, either `{ projectId, accessScope, tasks }` with the shared task list or `{ projectId, unavailable: true }`. Different IDs MAY use different variants. Each task MUST match its group, workspace and group scope.
 
 #### Scenario: Empty and unavailable results are distinct
 - **GIVEN** a visible active project with zero active tasks and a second project outside the caller's access
@@ -28,6 +28,12 @@ A successful response SHALL contain a `results` array with one outcome per reque
 
 #### Scenario: Validate the entire response before use
 - **GIVEN** the original request and current workspace
-- **WHEN** a response omits, repeats or adds a project, mixes result variants, or includes a duplicate, inactive, wrong-workspace, wrong-project or wrong-scope task
+- **WHEN** a response omits, repeats or adds a project, combines available fields and an unavailable marker in the same item, includes unknown envelope or group fields, or includes a duplicate, inactive, wrong-workspace, wrong-project or wrong-scope task
 - **THEN** the client rejects the response before applying any result
-- **AND** reordering valid project results does not change their meaning
+- **AND** no partial collection or access verdict is published
+
+#### Scenario: Mixed results in arbitrary order
+- **GIVEN** a request for A, B and C
+- **WHEN** a valid response lists unavailable C, populated A and authorized empty B in that order
+- **THEN** the client accepts all three outcomes and maps them by ID
+- **AND** A and B remain usable while C is excluded

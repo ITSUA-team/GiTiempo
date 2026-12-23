@@ -24,6 +24,25 @@ Projects SHALL determine the required task collections from the latest applicabl
 - **THEN** they share one visibility refresh and one task batch covering all current active projects
 - **AND** a later focus check requiring newer authorization supersedes any older pending own-time read
 
+#### Scenario: Focus supersedes a manual refresh
+- **GIVEN** overlapping explicit refreshes with fresh project-wide A and fresh own-time B
+- **WHEN** focus replaces their pending discovery or an unfinished manual batch and confirms both
+- **THEN** the replacement cycle inherits the explicit request for both A and B, even if both are still fresh
+- **AND** absent other current reads it issues one A/B batch, ignores superseded results and settles both waiters only after current results or terminal failure
+
+#### Scenario: Share a current read across consumers
+- **GIVEN** focus starts visibility discovery and a timer or Time Entries consumer reads own-time B during that check
+- **WHEN** discovery confirms the same B and a stale C while the B request is pending or has already succeeded
+- **THEN** Projects uses the same B result and batches only C, skipping the batch if C is already fresh
+- **AND** a transient same-cycle failure for B retains authorized data and remains retryable without an automatic second read
+- **AND** a pre-focus request, a manual cache write or a result for a different access scope cannot replace the required check
+
+#### Scenario: A consumer joins an active batch
+- **GIVEN** Projects is already reading A and B for the current scope
+- **WHEN** a timer or Time Entries consumer needs B before the response arrives
+- **THEN** it receives B from the shared read without a second request, including when the batch fails
+- **AND** the accepted result updates task lookup permissions just as an individual server read would, including omission of previously selectable tasks
+
 ### Requirement: Reconcile batch results with scoped task state
 
 A batch SHALL populate the existing per-project task collections used by Projects, Time Entries and timer consumers only while each result is current for its session, workspace, user, role, project and access scope. Mutations MUST reconcile affected resources without broad refetches.
@@ -34,6 +53,13 @@ A batch SHALL populate the existing per-project task collections used by Project
 - **THEN** A retains the new task values, sort order and dependent labels, and B can accept its current result
 - **AND** if A still needs a complete read only A is refreshed
 - **AND** returning to Projects cannot replay the older batch over the edit
+
+#### Scenario: A replacement read starts before an obsolete batch settles
+- **GIVEN** a batch for A and B and a newer invalidation or successful mutation for A
+- **WHEN** A needs a full list and is requested again while the first batch is pending
+- **THEN** A starts one new read independent of the old promise
+- **AND** a late per-project success or failure for the old A cannot overwrite, remove, settle or report an error for the replacement in either completion order
+- **AND** B keeps its own valid result without a duplicate request
 
 #### Scenario: Create, delete and conflict
 - **GIVEN** a loaded project task collection
@@ -51,4 +77,4 @@ A batch SHALL populate the existing per-project task collections used by Project
 #### Scenario: An obsolete response arrives
 - **GIVEN** the session, workspace, user, role or refresh generation has changed
 - **WHEN** a superseded request succeeds or fails late
-- **THEN** it cannot populate, evict or report errors in the new scope or trigger a refresh there
+- **THEN** Projects ignores its result and error without changing the new scope’s cached collections, access or refresh state
