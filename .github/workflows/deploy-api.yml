@@ -200,6 +200,7 @@ jobs:
           GITHUB_SIGNIN_EXTENSION_REDIRECT_URL: ${{ vars.SIGNIN_GITHUB_EXTENSION_REDIRECT_URL }}
           GITHUB_SIGNIN_EXTENSION_FIREFOX_REDIRECT_URL: ${{ vars.SIGNIN_GITHUB_EXTENSION_FIREFOX_REDIRECT_URL }}
           ADMIN_SPA_URL: ${{ vars.ADMIN_SPA_URL }}
+          OAUTH_STATE_SECRET: ${{ secrets.OAUTH_STATE_SECRET }}
         run: |
           set -euo pipefail
 
@@ -218,6 +219,7 @@ jobs:
           remote_signin_redirect_url="$(remote_quote "$GITHUB_SIGNIN_EXTENSION_REDIRECT_URL")"
           remote_signin_firefox_redirect_url="$(remote_quote "$GITHUB_SIGNIN_EXTENSION_FIREFOX_REDIRECT_URL")"
           remote_admin_spa_url="$(remote_quote "$ADMIN_SPA_URL")"
+          remote_oauth_state_secret="$(remote_quote "$OAUTH_STATE_SECRET")"
 
           ssh -i ~/.ssh/gitiempo_api_deploy "$VPS_USER@$VPS_HOST" \
             "set -eu
@@ -231,7 +233,8 @@ jobs:
                  -v signin_client_secret=$remote_signin_client_secret \
                  -v signin_redirect_url=$remote_signin_redirect_url \
                  -v signin_firefox_redirect_url=$remote_signin_firefox_redirect_url \
-                 -v admin_spa_url=$remote_admin_spa_url '
+                 -v admin_spa_url=$remote_admin_spa_url \
+                 -v oauth_state_secret=$remote_oauth_state_secret '
                function manage(name, value) {
                  if (value != \"\") {
                    names[++count] = name
@@ -246,6 +249,7 @@ jobs:
                  manage(\"GITHUB_SIGNIN_EXTENSION_REDIRECT_URL\", signin_redirect_url)
                  manage(\"GITHUB_SIGNIN_EXTENSION_FIREFOX_REDIRECT_URL\", signin_firefox_redirect_url)
                  manage(\"ADMIN_SPA_URL\", admin_spa_url)
+                 manage(\"OAUTH_STATE_SECRET\", oauth_state_secret)
                }
                {
                  eq = index(\$0, \"=\")
