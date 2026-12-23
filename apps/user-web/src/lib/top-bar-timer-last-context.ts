@@ -8,6 +8,7 @@ import type { QueryClient } from '@tanstack/vue-query';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
 import { getAuthoritativeRead, getAuthoritativeWaveRead } from '@/lib/authoritative-query-read';
+import { joinInitialProjectTaskBatch, joinInitialProjectsVisibility, readScopedProjectTasks, readTaskVisibleProjects } from '@/lib/project-task-batch';
 import {
   timeEntriesKeys,
   timerKeys,
@@ -161,6 +162,8 @@ export async function loadIdleTimerContexts({
   scope,
   signal,
 }: LoadEligibleLastTrackedContextOptions): Promise<IdleTimerContexts> {
+  // Keep one freshness boundary across the initial timer and Projects reads.
+  const startedAt = Date.now();
   const emptyResult: IdleTimerContexts = {
     lastTrackedContext: null,
     explicitSelectionEligible: null,
@@ -199,10 +202,11 @@ export async function loadIdleTimerContexts({
     return emptyResult;
   }
 
-  const visibleProjects = await fetchAuthoritativeResource({
+  const initialPageRead = !wave && (!currentQuery || currentQuery.state.dataUpdateCount <= 1);
+  const visibleProjects = (initialPageRead ? await joinInitialProjectsVisibility(queryClient, scope, startedAt) : undefined) ?? await fetchAuthoritativeResource({
     queryClient,
     queryKey: userProjectsKeys.visibleProjects(scope),
-    queryFn: () => client.listVisibleProjects(),
+    queryFn: () => readTaskVisibleProjects(queryClient, scope, () => client.listVisibleProjects()),
     scope,
     signal,
     wave,
@@ -217,18 +221,21 @@ export async function loadIdleTimerContexts({
   const getProjectTasks = (project: ProjectResponse) => {
     let tasks = tasksByProject.get(project.id);
     if (!tasks) {
-      tasks = fetchAuthoritativeResource({
-        queryClient,
-        queryKey: userProjectsKeys.projectTasks(
+      tasks = (async () => {
+        const key = userProjectsKeys.projectTasks(scope, project.id, project.accessScope);
+        const shared = initialPageRead || isCurrentWave(queryClient, scope, wave)
+          ? await joinInitialProjectTaskBatch(queryClient, key, wave, startedAt) : undefined;
+        throwIfAborted(signal);
+        if (shared !== undefined) return shared;
+        return fetchAuthoritativeResource({
+          queryClient,
+          queryKey: key,
+          queryFn: () => readScopedProjectTasks(() => client.listProjectTasks(project.id), key),
           scope,
-          project.id,
-          project.accessScope,
-        ),
-        queryFn: () => client.listProjectTasks(project.id),
-        scope,
-        signal,
-        wave,
-      }).catch((error: unknown) => {
+          signal,
+          wave,
+        });
+      })().catch((error: unknown) => {
         if (isApiErrorStatus(error, [403, 404])) {
           return [];
         }

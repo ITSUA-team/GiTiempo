@@ -1,5 +1,6 @@
 import type { ProjectResponse, TaskResponse, TimeEntryListResponse } from "@gitiempo/shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
+import { ProjectTaskBatchError } from "./project-task-batch";
 import type { QueryClient } from "@tanstack/vue-query";
 
 import { readProjectTaskDetailQueryKey, readProjectTasksQueryKey, readTimeEntryListQueryKey, timeEntriesKeys, userProjectsKeys, type UserServerStateScope } from "./query-keys";
@@ -13,6 +14,8 @@ interface ProjectTaskLookupAccess {
 export interface TaskLookupAccess {
   projects: Record<string, ProjectTaskLookupAccess>;
   deniedTaskIds: Record<string, true>;
+  temporarilyUnavailable?: Record<string, true>;
+  blockedProjects?: Record<string, true>;
 }
 
 function projectAccessKey(projectId: string, accessScope: unknown): string {
@@ -25,7 +28,7 @@ export function maySuggestHistoricalTask(
   taskId: string,
   entryCreatedAt?: string,
 ): boolean {
-  if (access?.deniedTaskIds[taskId]) return false;
+  if (access?.blockedProjects?.[project.id] || access?.deniedTaskIds[taskId] || access?.temporarilyUnavailable?.[projectAccessKey(project.id, project.accessScope)]) return false;
   const verdict = access?.projects[projectAccessKey(project.id, project.accessScope)];
   if (!verdict) return true;
   if (verdict.taskIds === null) return false;
@@ -71,7 +74,8 @@ export function trackTaskLookupAccess(client: QueryClient): void {
     // A local cache patch can contain other, obsolete tasks. Only a real
     // server result establishes current lookup permission.
     if (event.action.type === "success" && event.action.manual) return;
-    if (!success && !(event.action.type === "error" && isApiErrorStatus(state.error, [403, 404]))) return;
+    const batchDenied = event.action.type === "error" && state.error instanceof ProjectTaskBatchError && state.error.denied;
+    if (!success && !batchDenied && !(event.action.type === "error" && isApiErrorStatus(state.error, [403, 404]))) return;
 
     const project = readProjectTasksQueryKey(queryKey);
     const taskDetail = readProjectTaskDetailQueryKey(queryKey);
@@ -83,9 +87,15 @@ export function trackTaskLookupAccess(client: QueryClient): void {
     client.setQueryData<TaskLookupAccess>(key, (previous) => {
       const projects = { ...previous?.projects };
       const deniedTaskIds = { ...previous?.deniedTaskIds };
+      const temporarilyUnavailable = { ...previous?.temporarilyUnavailable };
 
       if (project) {
         const accessKey = projectAccessKey(project.projectId, project.accessScope);
+        if (batchDenied) {
+          temporarilyUnavailable[accessKey] = true;
+          return { ...previous, projects, deniedTaskIds, temporarilyUnavailable };
+        }
+        delete temporarilyUnavailable[accessKey];
         const ids = success ? (state.data as TaskResponse[]).map((task) => task.id) : null;
         const before = projects[accessKey];
         const omitted = new Set(before?.omittedTaskIds ?? []);
@@ -122,7 +132,9 @@ export function trackTaskLookupAccess(client: QueryClient): void {
         else deniedTaskIds[taskDetail.taskId] = true;
       }
 
-      return { projects, deniedTaskIds };
+      const next: TaskLookupAccess = { ...previous, projects, deniedTaskIds, temporarilyUnavailable };
+      if (!Object.keys(temporarilyUnavailable).length) delete next.temporarilyUnavailable;
+      return next;
     });
   });
 }

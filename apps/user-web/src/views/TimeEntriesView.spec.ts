@@ -295,6 +295,7 @@ function createClientMock(options: {
     })),
     listProjectTimeEntries: vi.fn(async () => createEntryListResponse([])),
     listProjectTasks: vi.fn(async (projectId) => tasksByProject[projectId] ?? []),
+    listProjectTasksBatch: vi.fn(),
     listVisibleProjects: vi.fn(async () => options.visibleProjects ?? [
       createProject(),
       createProject({
@@ -2890,8 +2891,8 @@ describe("TimeEntriesView", () => {
 
   it("revalidates an own-time edit replacement when the visible-project response is structurally unchanged", async () => {
     const project = createProject({ id: TEST_IDS.projectAdmin, name: "Admin Web", accessScope: "own-time", capabilities: { canManageTasks: false } });
-    const original = createTask({ projectId: project.id, title: "Original own task" });
-    const replacement = createTask({ id: TEST_IDS.taskAdmin, projectId: project.id, title: "Ship admin polish" });
+    const original = createTask({ projectId: project.id, title: "Original own task", accessScope: project.accessScope, capabilities: project.capabilities });
+    const replacement = createTask({ id: TEST_IDS.taskAdmin, projectId: project.id, title: "Ship admin polish", accessScope: project.accessScope, capabilities: project.capabilities });
     const entry = createEntry({ projectId: project.id, project: { id: project.id, name: project.name }, taskId: original.id, task: { id: original.id, title: original.title } });
     const client = createClientMock({ entriesResponse: createEntryListResponse([entry]), visibleProjects: [project], tasksByProject: { [project.id]: [original, replacement] } });
     const { queryClient, wrapper } = await mountView(client);
@@ -3108,14 +3109,14 @@ describe("TimeEntriesView", () => {
     expect(wrapper.get('[data-testid="dialog-request-error"]').text()).toContain("Task access could not be verified");
 
     if (retry === "refresh") {
-      client.listProjectTasks.mockResolvedValueOnce([original]);
+      client.listProjectTasks.mockResolvedValueOnce([{ ...original, accessScope: narrowed.accessScope, capabilities: narrowed.capabilities }]);
       await wrapper.get('[data-testid="dialog-refresh-projects"]').trigger("click");
       await flushPromises();
       expect(wrapper.get('[data-testid="dialog-task-value"]').text()).toBe("");
       expect(client.listProjectTasks).toHaveBeenCalledTimes(3);
     }
     if (retry === "project") {
-      client.listProjectTasks.mockResolvedValueOnce([original, replacement]);
+      client.listProjectTasks.mockResolvedValueOnce([original, replacement].map((task) => ({ ...task, accessScope: narrowed.accessScope, capabilities: narrowed.capabilities })));
       await wrapper.get('[data-testid="dialog-project-admin"]').trigger("click");
       await flushPromises();
       await wrapper.get('[data-testid="dialog-task-admin"]').trigger("click");

@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/vue-query";
 
+import { readTaskVisibleProjects } from "@/lib/project-task-batch";
 import { loadOrganizationGitHubProjects } from "@/lib/timer-github-projects";
 import {
   timerGithubKeys,
@@ -25,7 +26,7 @@ export async function prefetchTimerOptions({
 }: PrefetchTimerOptionsInput): Promise<void> {
   const projects = queryClient.prefetchQuery({
     queryKey: userProjectsKeys.visibleProjects(scope),
-    queryFn: () => client.listVisibleProjects(),
+    queryFn: () => readTaskVisibleProjects(queryClient, scope, () => client.listVisibleProjects()),
     staleTime: TIMER_OPTIONS_STALE_TIME,
   });
 

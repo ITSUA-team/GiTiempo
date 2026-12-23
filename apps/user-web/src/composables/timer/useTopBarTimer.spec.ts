@@ -24,6 +24,7 @@ import {
 } from '@/lib/query-keys';
 import { TOP_BAR_TIMER_NEW_TASK_ID } from '@/lib/top-bar-timer-helpers';
 import type { TimeEntriesClient } from '@/services/time-entries-client';
+import { batchResultsFromTaskFixtures } from "@/test/project-task-batch-fixtures";
 import { useAuthStore } from '@/stores/auth';
 import {
   createTestQueryClient,
@@ -239,12 +240,12 @@ function createClientMock(): TimeEntriesClient & {
   updateEntry: ReturnType<typeof vi.fn<TimeEntriesClient['updateEntry']>>;
   updateTask: ReturnType<typeof vi.fn<TimeEntriesClient['updateTask']>>;
 } {
-  return {
+  const client = {
     backfillTaskBillableDefault: vi.fn(async () => ({
       timeEntriesUpdated: 0,
     })),
     createManualEntry: vi.fn(async () => createCompletedEntry()),
-    createTask: vi.fn(async (projectId, input) =>
+    createTask: vi.fn<TimeEntriesClient['createTask']>(async (projectId, input) =>
       createTask(
         TEST_IDS.taskNew,
         projectId,
@@ -270,8 +271,8 @@ function createClientMock(): TimeEntriesClient & {
     })),
     listOwnEntries: vi.fn(async () => createOwnEntriesResponse([])),
     listProjectTimeEntries: vi.fn(async () => createOwnEntriesResponse([])),
-    listProjectTasks: vi.fn(async () => []),
-    listVisibleProjects: vi.fn(async () => []),
+    listProjectTasks: vi.fn<TimeEntriesClient['listProjectTasks']>(async () => []),
+    listVisibleProjects: vi.fn<TimeEntriesClient['listVisibleProjects']>(async () => []),
     startTimerFromGitHub: vi.fn(),
     startTimer: vi.fn(async () => createRunningEntry()),
     stopTimer: vi.fn(async () => createCompletedEntry()),
@@ -279,6 +280,10 @@ function createClientMock(): TimeEntriesClient & {
     updateTask: vi.fn(async () =>
       createTask(TEST_IDS.task, TEST_IDS.project, 'Updated task'),
     ),
+  };
+  return {
+    ...client,
+    listProjectTasksBatch: batchResultsFromTaskFixtures(client.listProjectTasks, client.listVisibleProjects),
   };
 }
 

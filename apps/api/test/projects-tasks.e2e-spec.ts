@@ -11,11 +11,20 @@ import {
   vi,
 } from 'vitest';
 import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
+import {
+  batchProjectTasksResponseSchema,
+  type BatchProjectTasksResult,
+  type TaskResponse,
+} from '@gitiempo/shared';
+import type { Pool } from 'pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
-import { DRIZZLE } from '../src/db/db.constants';
+import { TokenService } from '../src/auth/services/token.service';
+import type { AuthUser } from '../src/auth/types/auth-user';
+import { DRIZZLE, PG_POOL } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
 import { GithubService } from '../src/github/services/github.service';
+import { TasksService } from '../src/tasks/services/tasks.service';
 import {
   projectAssignments,
   projectExternalRefs,
@@ -24,6 +33,8 @@ import {
   taskExternalRefs,
   timeEntries,
   users,
+  workspaceMembers,
+  workspaces,
 } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
@@ -53,6 +64,7 @@ const TEST_PROJECT_NAME_PREFIXES = [
   'Rounding Update ',
   'Rounding Clear ',
   'Rounding Invalid ',
+  'Batch Task Read ',
 ] as const;
 
 const TEST_TASK_TITLE_PREFIXES = [
@@ -270,6 +282,616 @@ describe('Projects and tasks (e2e)', () => {
 
     return { projectId: project.id, repoKey };
   }
+
+  async function createBatchProject(
+    options: Partial<typeof projects.$inferInsert> = {},
+  ) {
+    const [project] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        name: `Batch Task Read ${randomUUID()}`,
+        ...options,
+      })
+      .returning();
+    if (!project) throw new Error('Expected batch test project');
+    return project;
+  }
+
+  async function createBatchTask(
+    projectId: string,
+    options: Partial<typeof tasks.$inferInsert> = {},
+  ) {
+    const [task] = await db
+      .insert(tasks)
+      .values({
+        workspaceId,
+        projectId,
+        title: `Batch task ${randomUUID()}`,
+        ...options,
+      })
+      .returning();
+    if (!task) throw new Error('Expected batch test task');
+    return task;
+  }
+
+  async function batchRead(token: string, projectIds: string[]) {
+    const response = await request(app.getHttpServer())
+      .post('/tasks/batch-read')
+      .set('Authorization', bearer(token))
+      .send({ projectIds });
+    expect(response.status).toBe(200);
+    return batchProjectTasksResponseSchema.parse(response.body).results;
+  }
+
+  async function expectIndividualParity(
+    result: BatchProjectTasksResult,
+    token: string,
+  ) {
+    const response = await request(app.getHttpServer())
+      .get(`/projects/${result.projectId}/tasks`)
+      .set('Authorization', bearer(token));
+    if ('unavailable' in result) {
+      expect(response.status).toBe(404);
+      return;
+    }
+    expect(response.status).toBe(200);
+    expect(result.tasks).toHaveLength((response.body as TaskResponse[]).length);
+    expect(result.tasks).toEqual(expect.arrayContaining(response.body));
+  }
+
+  it('batch-reads mixed available, empty and unavailable projects with individual-read parity', async () => {
+    const managed = await createBatchProject({ visibility: 'public' });
+    const empty = await createBatchProject({ visibility: 'public' });
+    const assigned = await createBatchProject({
+      trackingMode: 'external-reference',
+    });
+    const ownTime = await createBatchProject({
+      trackingMode: 'external-reference',
+    });
+    const peerOnly = await createBatchProject({
+      trackingMode: 'external-reference',
+    });
+    const regularPrivate = await createBatchProject();
+    const inactive = await createBatchProject({
+      visibility: 'public',
+      isActive: false,
+    });
+    const inactiveOwnTimeTaskProject = await createBatchProject({
+      trackingMode: 'external-reference',
+    });
+    const visible = await createBatchTask(managed.id);
+    const assignedSibling = await createBatchTask(assigned.id);
+    const closed = await createBatchTask(ownTime.id, { status: 'closed' });
+    const running = await createBatchTask(ownTime.id);
+    const hidden = await createBatchTask(ownTime.id);
+    const inactiveTask = await createBatchTask(ownTime.id, { isActive: false });
+    const peer = await createBatchTask(peerOnly.id);
+    const privateTask = await createBatchTask(regularPrivate.id);
+    const archived = await createBatchTask(inactiveOwnTimeTaskProject.id, {
+      isActive: false,
+    });
+    await db.insert(projectAssignments).values({
+      workspaceId,
+      projectId: assigned.id,
+      userId: bobUserId,
+      assignedBy: adminUserId,
+    });
+    await db.insert(taskExternalRefs).values({
+      workspaceId,
+      projectId: ownTime.id,
+      taskId: closed.id,
+      provider: 'github',
+      externalType: 'issue',
+      externalKey: `batch-owner/repo-${randomUUID()}#42`,
+    });
+    const completed = (taskId: string, userId: string) => ({
+      workspaceId,
+      taskId,
+      userId,
+      startedAt: new Date('2026-03-01T09:00:00Z'),
+      endedAt: new Date('2026-03-01T10:00:00Z'),
+      durationSeconds: 3600,
+    });
+    await db.insert(timeEntries).values([
+      completed(visible.id, bobUserId),
+      completed(closed.id, bobUserId),
+      {
+        ...completed(closed.id, bobUserId),
+        startedAt: new Date('2026-03-01T08:00:00Z'),
+        durationSeconds: 7200,
+      },
+      completed(inactiveTask.id, bobUserId),
+      completed(hidden.id, carolUserId),
+      completed(peer.id, carolUserId),
+      completed(privateTask.id, bobUserId),
+      completed(archived.id, bobUserId),
+    ]);
+    await db.insert(timeEntries).values({
+      workspaceId,
+      taskId: running.id,
+      userId: bobUserId,
+      startedAt: new Date('2026-03-02T09:00:00Z'),
+    });
+    const [foreignWorkspace] = await db
+      .insert(workspaces)
+      .values({
+        name: `Batch Task Read foreign ${randomUUID()}`,
+      })
+      .returning();
+    if (!foreignWorkspace) throw new Error('Expected foreign workspace');
+    const foreignProject = await createBatchProject({
+      workspaceId: foreignWorkspace.id,
+      visibility: 'public',
+    });
+    try {
+      const missing = randomUUID();
+      const projectIds = [
+        foreignProject.id,
+        ownTime.id,
+        missing,
+        empty.id.toUpperCase(),
+        managed.id,
+        assigned.id,
+        peerOnly.id,
+        regularPrivate.id,
+        inactive.id,
+        inactiveOwnTimeTaskProject.id,
+      ];
+      const results = await batchRead(memberToken, projectIds);
+      const byId = new Map(results.map((group) => [group.projectId, group]));
+      expect(byId.size).toBe(projectIds.length);
+      expect(byId.get(ownTime.id)).toEqual({
+        projectId: ownTime.id,
+        accessScope: 'own-time',
+        tasks: expect.arrayContaining([
+          expect.objectContaining({
+            id: closed.id,
+            status: 'closed',
+            capabilities: { canManageTasks: false },
+            githubIssue: expect.objectContaining({ issueNumber: 42 }),
+          }),
+          expect.objectContaining({ id: running.id }),
+        ]),
+      });
+      const ownResult = byId.get(ownTime.id);
+      expect(
+        ownResult && 'tasks' in ownResult ? ownResult.tasks : [],
+      ).toHaveLength(2);
+      expect(byId.get(empty.id)).toEqual({
+        projectId: empty.id,
+        accessScope: 'project',
+        tasks: [],
+      });
+      expect(byId.get(inactiveOwnTimeTaskProject.id)).toEqual({
+        projectId: inactiveOwnTimeTaskProject.id,
+        accessScope: 'own-time',
+        tasks: [],
+      });
+      expect(byId.get(assigned.id)).toMatchObject({
+        projectId: assigned.id,
+        accessScope: 'project',
+        tasks: [
+          { id: assignedSibling.id, capabilities: { canManageTasks: true } },
+        ],
+      });
+      for (const id of [
+        foreignProject.id,
+        missing,
+        peerOnly.id,
+        regularPrivate.id,
+        inactive.id,
+      ]) {
+        expect(byId.get(id)).toEqual({ projectId: id, unavailable: true });
+      }
+      for (const result of results) {
+        await expectIndividualParity(result, memberToken);
+      }
+
+      // A current admin needs no assignment or personal time.
+      const adminResults = await batchRead(adminToken, [
+        ownTime.id,
+        inactive.id,
+        foreignProject.id,
+        missing,
+      ]);
+      for (const result of adminResults) {
+        await expectIndividualParity(result, adminToken);
+      }
+      expect(adminResults[0]).toMatchObject({
+        accessScope: 'project',
+        tasks: expect.arrayContaining([
+          expect.objectContaining({ id: hidden.id }),
+        ]),
+      });
+
+      // Personal history becomes a grant only for external-reference projects.
+      await db.insert(projectAssignments).values({
+        workspaceId,
+        projectId: regularPrivate.id,
+        userId: bobUserId,
+        assignedBy: adminUserId,
+      });
+      await db
+        .insert(timeEntries)
+        .values(completed(assignedSibling.id, bobUserId));
+      for (const result of await batchRead(memberToken, [
+        assigned.id,
+        regularPrivate.id,
+      ])) {
+        expect(result).toMatchObject({ accessScope: 'project' });
+      }
+      await db
+        .delete(projectAssignments)
+        .where(
+          and(
+            eq(projectAssignments.userId, bobUserId),
+            inArray(projectAssignments.projectId, [
+              assigned.id,
+              regularPrivate.id,
+            ]),
+          ),
+        );
+      expect(
+        await batchRead(memberToken, [assigned.id, regularPrivate.id]),
+      ).toEqual([
+        {
+          projectId: assigned.id,
+          accessScope: 'own-time',
+          tasks: [
+            expect.objectContaining({
+              id: assignedSibling.id,
+              capabilities: { canManageTasks: false },
+            }),
+          ],
+        },
+        { projectId: regularPrivate.id, unavailable: true },
+      ]);
+      await db.insert(timeEntries).values(completed(peer.id, bobUserId));
+      expect(await batchRead(memberToken, [peerOnly.id])).toEqual([
+        {
+          projectId: peerOnly.id,
+          accessScope: 'own-time',
+          tasks: [expect.objectContaining({ id: peer.id })],
+        },
+      ]);
+    } finally {
+      await db.delete(projects).where(eq(projects.id, foreignProject.id));
+      await db.delete(workspaces).where(eq(workspaces.id, foreignWorkspace.id));
+    }
+  });
+
+  it.each(['admin', 'assignment', 'public'] as const)(
+    'preserves the independent %s full-access grant when personal time exists',
+    async (grant) => {
+      const project = await createBatchProject({
+        visibility: grant === 'public' ? 'public' : 'private',
+        trackingMode: grant === 'public' ? 'managed' : 'external-reference',
+      });
+      const personalTask = await createBatchTask(project.id);
+      const sibling = await createBatchTask(project.id, { status: 'closed' });
+      const archived = await createBatchTask(project.id, { isActive: false });
+      const userId = grant === 'admin' ? adminUserId : bobUserId;
+      const token = grant === 'admin' ? adminToken : memberToken;
+      if (grant === 'assignment') {
+        await db.insert(projectAssignments).values({
+          workspaceId,
+          projectId: project.id,
+          userId,
+          assignedBy: adminUserId,
+        });
+      }
+      await db.insert(timeEntries).values({
+        workspaceId,
+        taskId: personalTask.id,
+        userId,
+        startedAt: new Date('2026-03-01T09:00:00Z'),
+        endedAt: new Date('2026-03-01T10:00:00Z'),
+        durationSeconds: 3600,
+      });
+
+      const results = await batchRead(token, [project.id]);
+      expect(results).toEqual([
+        {
+          projectId: project.id,
+          accessScope: 'project',
+          tasks: expect.arrayContaining([
+            expect.objectContaining({
+              id: personalTask.id,
+              accessScope: 'project',
+              capabilities: { canManageTasks: true },
+            }),
+            expect.objectContaining({
+              id: sibling.id,
+              status: 'closed',
+              accessScope: 'project',
+              capabilities: { canManageTasks: true },
+            }),
+          ]),
+        },
+      ]);
+      const result = results[0]!;
+      if ('unavailable' in result) throw new Error('Expected full access');
+      expect(result.tasks).toHaveLength(2);
+      expect(result.tasks.map((task) => task.id)).not.toContain(archived.id);
+      await expectIndividualParity(result, token);
+    },
+  );
+
+  it('preserves the HTTP individual list defaults and includeInactive behavior with full and own-time access', async () => {
+    const publicProject = await createBatchProject({ visibility: 'public' });
+    const ownTimeProject = await createBatchProject({
+      visibility: 'private',
+      trackingMode: 'external-reference',
+    });
+    const inactiveProject = await createBatchProject({
+      visibility: 'public',
+      isActive: false,
+    });
+    const inaccessibleProject = await createBatchProject({
+      visibility: 'private',
+      trackingMode: 'managed',
+    });
+    const publicActive = await createBatchTask(publicProject.id);
+    const publicInactive = await createBatchTask(publicProject.id, {
+      isActive: false,
+    });
+    const ownActive = await createBatchTask(ownTimeProject.id);
+    const ownInactive = await createBatchTask(ownTimeProject.id, {
+      isActive: false,
+    });
+    const peerInactive = await createBatchTask(ownTimeProject.id, {
+      isActive: false,
+    });
+    const completed = (taskId: string, userId: string) => ({
+      workspaceId,
+      taskId,
+      userId,
+      startedAt: new Date('2026-03-01T09:00:00Z'),
+      endedAt: new Date('2026-03-01T10:00:00Z'),
+      durationSeconds: 3600,
+    });
+    await db
+      .insert(timeEntries)
+      .values([
+        completed(ownActive.id, bobUserId),
+        completed(ownInactive.id, bobUserId),
+        completed(peerInactive.id, carolUserId),
+      ]);
+
+    for (const { project, active, archived, accessScope } of [
+      {
+        project: publicProject,
+        active: publicActive,
+        archived: publicInactive,
+        accessScope: 'project',
+      },
+      {
+        project: ownTimeProject,
+        active: ownActive,
+        archived: ownInactive,
+        accessScope: 'own-time',
+      },
+    ]) {
+      const endpoint = `/projects/${project.id}/tasks`;
+      const read = (query = '') =>
+        request(app.getHttpServer())
+          .get(endpoint + query)
+          .set('Authorization', bearer(memberToken));
+      const defaults = await read();
+      const explicitFalse = await read('?includeInactive=false');
+      const includeInactive = await read('?includeInactive=true');
+      for (const response of [defaults, explicitFalse, includeInactive]) {
+        expect(response.status).toBe(200);
+        expect(Array.isArray(response.body)).toBe(true);
+      }
+      expect(defaults.body).toEqual([
+        expect.objectContaining({ id: active.id, isActive: true, accessScope }),
+      ]);
+      expect(explicitFalse.body).toEqual(defaults.body);
+      expect(includeInactive.body).toHaveLength(2);
+      expect(includeInactive.body).toEqual(
+        expect.arrayContaining([
+          ...defaults.body,
+          expect.objectContaining({
+            id: archived.id,
+            isActive: false,
+            accessScope,
+            capabilities: { canManageTasks: accessScope === 'project' },
+          }),
+        ]),
+      );
+      expect(await batchRead(memberToken, [project.id])).toEqual([
+        { projectId: project.id, accessScope, tasks: defaults.body },
+      ]);
+    }
+
+    for (const projectId of [
+      inactiveProject.id,
+      inaccessibleProject.id,
+      randomUUID(),
+    ]) {
+      const response = await request(app.getHttpServer())
+        .get(`/projects/${projectId}/tasks?includeInactive=true`)
+        .set('Authorization', bearer(memberToken));
+      expect(response.status).toBe(404);
+      expect(await batchRead(memberToken, [projectId])).toEqual([
+        { projectId, unavailable: true },
+      ]);
+    }
+  });
+
+  it('rejects malformed batch input and invalid credentials', async () => {
+    const valid = { projectIds: [platformProjectId] };
+    for (const body of [
+      {},
+      { projectIds: [] },
+      { projectIds: ['invalid'] },
+      { projectIds: [platformProjectId, platformProjectId.toUpperCase()] },
+      { ...valid, includeInactive: true },
+    ]) {
+      const response = await request(app.getHttpServer())
+        .post('/tasks/batch-read')
+        .set('Authorization', bearer(adminToken))
+        .send(body);
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({
+        statusCode: 400,
+        error: 'BadRequest',
+        message: 'Validation failed',
+        details: expect.any(Array),
+      });
+      expect(response.body).not.toHaveProperty('results');
+    }
+    for (const token of [undefined, 'invalid']) {
+      const req = request(app.getHttpServer()).post('/tasks/batch-read');
+      if (token) req.set('Authorization', bearer(token));
+      expect((await req.send(valid)).status).toBe(401);
+    }
+  });
+
+  it('rejects an oversized batch body with 413 before reading task lists', async () => {
+    const batch = vi.spyOn(app.get(TasksService), 'batchReadProjectTasks');
+    const response = await request(app.getHttpServer())
+      .post('/tasks/batch-read')
+      .set('Authorization', bearer(adminToken))
+      .send({ projectIds: Array.from({ length: 30_000 }, () => randomUUID()) });
+
+    expect(response.status).toBe(413);
+    expect(response.body).toMatchObject({
+      statusCode: 413,
+      error: 'Payload Too Large',
+      message: 'Request body is too large',
+    });
+    expect(response.body).not.toHaveProperty('results');
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('reads membership at the data snapshot even after authentication', async () => {
+    const uid = `batch-reader-${randomUUID()}`;
+    const [reader] = await db
+      .insert(users)
+      .values({
+        firebaseUid: uid,
+        email: `${uid}@example.com`,
+      })
+      .returning();
+    if (!reader) throw new Error('Expected reader user');
+    const user: AuthUser = {
+      sub: reader.id,
+      email: reader.email,
+      firebaseUid: uid,
+      workspaceId,
+      role: 'admin',
+    };
+    const token = app.get(TokenService).signAccess(user);
+    const project = await createBatchProject();
+    await createBatchTask(project.id);
+    const service = app.get(TasksService);
+    const actual = service.batchReadProjectTasks.bind(service);
+    try {
+      await db
+        .insert(workspaceMembers)
+        .values({ workspaceId, userId: reader.id, role: 'admin' });
+      expect(await batchRead(token, [project.id])).toMatchObject([
+        { accessScope: 'project' },
+      ]);
+
+      vi.spyOn(service, 'batchReadProjectTasks').mockImplementationOnce(
+        async (actor, input) => {
+          await db
+            .update(workspaceMembers)
+            .set({ role: 'member' })
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                eq(workspaceMembers.userId, actor.sub),
+              ),
+            );
+          return actual(actor, input);
+        },
+      );
+      expect(await batchRead(token, [project.id])).toEqual([
+        { projectId: project.id, unavailable: true },
+      ]);
+      vi.spyOn(service, 'batchReadProjectTasks').mockImplementationOnce(
+        async (actor, input) => {
+          await db
+            .delete(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                eq(workspaceMembers.userId, actor.sub),
+              ),
+            );
+          return actual(actor, input);
+        },
+      );
+      const response = await request(app.getHttpServer())
+        .post('/tasks/batch-read')
+        .set('Authorization', bearer(token))
+        .send({ projectIds: [project.id] });
+      expect(response.status).toBe(401);
+      expect(response.body).not.toHaveProperty('results');
+    } finally {
+      await db
+        .delete(workspaceMembers)
+        .where(eq(workspaceMembers.userId, reader.id));
+      await db.delete(users).where(eq(users.id, reader.id));
+    }
+  });
+
+  it('uses one database statement for 1, 11 and 50 projects and fails the whole batch on query error', async () => {
+    const seeds = await db
+      .insert(projects)
+      .values(
+        Array.from({ length: 50 }, () => ({
+          workspaceId,
+          name: `Batch Task Read ${randomUUID()}`,
+        })),
+      )
+      .returning({ id: projects.id });
+    await db.insert(tasks).values(
+      seeds.map(({ id }) => ({
+        workspaceId,
+        projectId: id,
+        title: `Batch task ${randomUUID()}`,
+      })),
+    );
+    const pool = app.get<Pool>(PG_POOL);
+    const query = vi.spyOn(pool, 'query');
+    const service = app.get(TasksService);
+    const user = app.get(TokenService).verifyAccess(adminToken);
+    for (const count of [1, 11, 50]) {
+      query.mockClear();
+      const results = batchProjectTasksResponseSchema.parse(
+        await service.batchReadProjectTasks(user, {
+          projectIds: seeds.slice(0, count).map(({ id }) => id),
+        }),
+      ).results;
+      expect(results).toHaveLength(count);
+      expect(
+        results.every((group) => 'tasks' in group && group.tasks.length === 1),
+      ).toBe(true);
+      expect(query).toHaveBeenCalledTimes(1);
+    }
+    const actual = service.batchReadProjectTasks.bind(service);
+    const batch = vi
+      .spyOn(service, 'batchReadProjectTasks')
+      .mockImplementationOnce((actor, input) => {
+        query.mockClear();
+        query.mockRejectedValueOnce(new Error('test database failure'));
+        return actual(actor, input);
+      });
+    const response = await request(app.getHttpServer())
+      .post('/tasks/batch-read')
+      .set('Authorization', bearer(adminToken))
+      .send({ projectIds: seeds.map(({ id }) => id) });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(500);
+    expect(response.body).not.toHaveProperty('results');
+  });
 
   it('lists all projects for admin and only assigned active projects for members', async () => {
     const adminRes = await request(app.getHttpServer())

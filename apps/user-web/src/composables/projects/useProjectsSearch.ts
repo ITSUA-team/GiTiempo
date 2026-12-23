@@ -38,7 +38,7 @@ export function useProjectsSearch(
     return selectedSearchValue.value?.label ?? "";
   });
   const allProjectGroups = computed(() =>
-    buildProjectTaskGroups(visibleProjects.value, tasksByProjectId.value),
+    buildProjectTaskGroups(visibleProjects.value.filter((project) => Object.hasOwn(tasksByProjectId.value, project.id)), tasksByProjectId.value),
   );
   const filteredProjectGroups = computed(() =>
     filterProjectTaskGroups(allProjectGroups.value, searchText.value, {
@@ -47,26 +47,19 @@ export function useProjectsSearch(
     }),
   );
 
-  watch(allProjectGroups, (nextGroups, previousGroups) => {
-    const nextSuggestions = buildProjectSearchSuggestions(nextGroups, "");
-    const nextSuggestionIds = new Set(nextSuggestions.map((suggestion) => suggestion.id));
-    const previousSuggestionIds = new Set(
-      buildProjectSearchSuggestions(previousGroups, "").map(
-        (suggestion) => suggestion.id,
+  watch(allProjectGroups, (nextGroups) => {
+    const authorized = new Map(
+      buildProjectSearchSuggestions(nextGroups, "", Infinity).map(
+        (suggestion) => [suggestion.id, suggestion],
       ),
     );
-
-    searchSuggestions.value = searchSuggestions.value.filter((suggestion) =>
-      nextSuggestionIds.has(suggestion.id),
-    );
-
-    if (
-      typeof selectedSearchValue.value !== "string" &&
-      selectedSearchValue.value !== null &&
-      previousSuggestionIds.has(selectedSearchValue.value.id) &&
-      !nextSuggestionIds.has(selectedSearchValue.value.id)
-    ) {
-      selectedSearchValue.value = null;
+    searchSuggestions.value = searchSuggestions.value.flatMap((suggestion) => {
+      const current = authorized.get(suggestion.id);
+      return current ? [current] : [];
+    });
+    const selected = selectedSearchValue.value;
+    if (selected && typeof selected !== "string") {
+      selectedSearchValue.value = authorized.get(selected.id) ?? null;
     }
   });
 

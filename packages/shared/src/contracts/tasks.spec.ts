@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   backfillTaskBillableDefaultSchema,
+  batchProjectTasksRequestSchema,
+  batchProjectTasksResponseSchema,
   createTaskSchema,
   ensureGitHubIssueTaskSchema,
   taskListQuerySchema,
@@ -23,6 +25,77 @@ const baseTaskResponse = {
   createdAt: '2026-04-21T09:00:00.000Z',
   updatedAt: '2026-04-21T09:00:00.000Z',
 } as const;
+
+const secondProjectId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003';
+const thirdProjectId = '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9004';
+const availableGroup = {
+  projectId: baseTaskResponse.projectId,
+  accessScope: 'project',
+  tasks: [{ ...baseTaskResponse, githubIssue: null }],
+} as const;
+
+describe('batchProjectTasksRequestSchema', () => {
+  it('accepts a nonempty UUID selection in any order', () => {
+    for (const projectIds of [
+      [baseTaskResponse.projectId],
+      [secondProjectId, baseTaskResponse.projectId],
+      [baseTaskResponse.projectId, secondProjectId],
+    ]) {
+      expect(batchProjectTasksRequestSchema.parse({ projectIds })).toEqual({ projectIds });
+    }
+  });
+
+  it.each([
+    {},
+    { projectIds: [] },
+    { projectIds: ['invalid'] },
+    { projectIds: [baseTaskResponse.projectId, baseTaskResponse.projectId] },
+    { projectIds: [baseTaskResponse.projectId, baseTaskResponse.projectId.toUpperCase()] },
+    { projectIds: [baseTaskResponse.projectId], includeInactive: true },
+  ])('rejects invalid batch input %j', (input) => {
+    expect(batchProjectTasksRequestSchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe('batchProjectTasksResponseSchema', () => {
+  it('accepts reordered populated, empty and unavailable groups', () => {
+    const response = {
+      results: [
+        { projectId: thirdProjectId, unavailable: true },
+        availableGroup,
+        { projectId: secondProjectId, accessScope: 'own-time', tasks: [] },
+      ],
+    };
+    expect(batchProjectTasksResponseSchema.parse(response)).toEqual(response);
+  });
+
+  it.each([
+    { ...availableGroup, unavailable: true },
+    { ...availableGroup, unexpected: true },
+    { ...availableGroup, tasks: [availableGroup.tasks[0], availableGroup.tasks[0]] },
+    { ...availableGroup, tasks: [{ ...availableGroup.tasks[0], isActive: false }] },
+    { ...availableGroup, tasks: [{ ...availableGroup.tasks[0], projectId: secondProjectId }] },
+    {
+      ...availableGroup,
+      tasks: [{
+        ...availableGroup.tasks[0],
+        accessScope: 'own-time',
+        capabilities: { canManageTasks: false },
+      }],
+    },
+    { ...availableGroup, accessScope: 'own-time', tasks: [{ ...availableGroup.tasks[0], accessScope: 'own-time' }] },
+    { ...availableGroup, tasks: [availableGroup.tasks[0], { ...availableGroup.tasks[0], id: thirdProjectId, workspaceId: secondProjectId }] },
+  ])('rejects inconsistent group %j', (group) => {
+    expect(batchProjectTasksResponseSchema.safeParse({ results: [group] }).success).toBe(false);
+  });
+
+  it('rejects extra envelope fields and repeated result IDs', () => {
+    expect(batchProjectTasksResponseSchema.safeParse({ results: [availableGroup], other: true }).success).toBe(false);
+    expect(batchProjectTasksResponseSchema.safeParse({
+      results: [availableGroup, { projectId: availableGroup.projectId.toUpperCase(), unavailable: true }],
+    }).success).toBe(false);
+  });
+});
 
 describe('taskResponseSchema', () => {
   it('accepts synced github issue linkage on task responses', () => {

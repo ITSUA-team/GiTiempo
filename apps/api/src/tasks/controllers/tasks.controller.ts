@@ -12,15 +12,18 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiPayloadTooLargeResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnprocessableEntityResponse,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { ZodSerializerDto } from 'nestjs-zod';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -30,6 +33,10 @@ import {
   GithubRepositoryIssueListResponseDto,
 } from '../../github/dto/github-browsing.dto';
 import { BackfillTaskBillableDefaultDto } from '../dto/backfill-task-billable-default.dto';
+import {
+  BatchProjectTasksRequestDto,
+  BatchProjectTasksResponseDto,
+} from '../dto/batch-project-tasks.dto';
 import { CreateTaskDto } from '../dto/create-task.dto';
 import { EnsureGitHubIssueTaskDto } from '../dto/ensure-github-issue-task.dto';
 import { TaskBillableDefaultBackfillResponseDto } from '../dto/task-billable-default-backfill-response.dto';
@@ -44,6 +51,27 @@ import { TasksService } from '../services/tasks.service';
 @Controller()
 export class TasksController {
   constructor(private readonly tasks: TasksService) {}
+
+  @Post('tasks/batch-read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Read active tasks for multiple visible projects',
+  })
+  @ApiOkResponse({ type: BatchProjectTasksResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid project ID selection' })
+  @ApiPayloadTooLargeResponse({
+    description: 'Request body exceeds the API limit',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Authentication or membership is invalid',
+  })
+  @ZodSerializerDto(BatchProjectTasksResponseDto)
+  batchReadProjectTasks(
+    @CurrentUser() user: AuthUser,
+    @Body() body: BatchProjectTasksRequestDto,
+  ): Promise<BatchProjectTasksResponseDto> {
+    return this.tasks.batchReadProjectTasks(user, body);
+  }
 
   @Get('projects/:projectId/tasks')
   @HttpCode(HttpStatus.OK)

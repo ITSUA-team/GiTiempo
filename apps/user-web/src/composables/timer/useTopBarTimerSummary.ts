@@ -23,6 +23,7 @@ import {
   type SelectedTaskContext,
   isGitHubProjectIssueSelectedTaskContext,
 } from "@/lib/top-bar-timer-helpers";
+import { readTaskVisibleProjects } from "@/lib/project-task-batch";
 import { loadIdleTimerContexts } from "@/lib/top-bar-timer-last-context";
 import { getScopeKey, timeEntriesKeys, timerKeys, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
@@ -184,7 +185,7 @@ export function useTopBarTimerSummary({
     if (refreshPickerProjects && !hasProjectsObserver) {
       void queryClient.fetchQuery({
         queryKey: projectsKey,
-        queryFn: () => client.listVisibleProjects(),
+        queryFn: () => readTaskVisibleProjects(queryClient, requestScope, () => client.listVisibleProjects()),
         staleTime: 0,
       }).catch(() => undefined);
     }

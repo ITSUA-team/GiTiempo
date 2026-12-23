@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isProjectTaskCollectionDenied, readScopedProjectTasks } from "@/lib/project-task-batch";
 import type { ProjectResponse, TaskResponse, TimeEntryResponse } from "@gitiempo/shared";
 import {
   createAppToast,
@@ -252,7 +253,7 @@ const selectedProjectTasksQuery = useQuery(
       enabled: isAuthenticated.value,
       queryKey,
       queryFn: project && selectedTask
-        ? () => client.listProjectTasks(project.id)
+        ? () => readScopedProjectTasks(() => client.listProjectTasks(project.id), queryKey)
         : skipToken,
     };
   }),
@@ -399,7 +400,7 @@ watch(
     const taskProjectUnavailable = selectedTaskProjectId.value && !selectedTaskProject.value;
     const taskLookupRejected =
       (taskIdWithoutProject.value && isApiErrorStatus(taskWithoutProjectQuery.error.value, [403, 404])) ||
-      isApiErrorStatus(selectedProjectTasksQuery.error.value, [403, 404]);
+      isProjectTaskCollectionDenied(selectedProjectTasksQuery.error.value);
     const taskMissingFromProject = selectedProjectTasksQuery.isSuccess.value &&
       !selectedProjectTasksQuery.isFetching.value && !confirmedSelectedTask.value;
 
