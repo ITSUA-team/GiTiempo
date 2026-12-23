@@ -2,6 +2,7 @@
 import {
   computed,
   nextTick,
+  onBeforeUnmount,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -11,6 +12,7 @@ import { giTiempoDatePickerPt } from "@gitiempo/web-config/theme";
 import Button from "primevue/button";
 import DatePicker from "primevue/datepicker";
 import Message from "primevue/message";
+import { BUTTONBAR_TOUCH_TARGET_CLASS } from "../date-picker-button-bar";
 import {
   computeDateRangePeriod,
   QUICK_PERIODS,
@@ -19,10 +21,11 @@ import {
 } from "../date-range-periods";
 import {
   datePickerPanelFitPt,
+  dismissDatePickerPanelFit,
   fitDatePickerPanelToViewport,
 } from "../date-picker-panel-fit";
 import { useDateRangePicker } from "../use-date-range-picker";
-import { useIsMobileViewport } from "../viewport";
+import { useIsCompactViewport, useIsMobileViewport } from "../viewport";
 import {
   normalizeReportDateRangeValue,
   type ReportDatePickerRangeValue,
@@ -102,6 +105,8 @@ const rangePicker = useDateRangePicker();
 
 const isMobileViewport = useIsMobileViewport();
 
+const isCompactViewport = useIsCompactViewport();
+
 const overlayIsOpen = computed(() => getPickerInternals()?.overlayVisible ?? false);
 
 const invalidMessageId = computed(() =>
@@ -124,9 +129,31 @@ const clearIconClasses =
 // renders, so a tall panel can start above the viewport on small screens when
 // the page is scrolled. Capping and scrolling the panel plus keeping the
 // quick-period presets sticky inside it keeps Today / This month reachable.
+// On compact (short-height) viewports that wrapped sticky bar plus the sticky
+// button bar would cover most of the capped panel and leave the calendar
+// dates unhittable at their centers, so the presets become a single-row
+// scrollable, non-sticky strip that scrolls away with the content. The
+// compact header keeps the same wrapped rows — the full-width strip owns
+// its row and prev/next/title wrap below — and min-w-0 keeps the header
+// chain from pinning the capped panel to the strip's intrinsic width
+// instead of the calendar's.
+const presetHeaderClass = computed(() =>
+  isCompactViewport.value
+    ? "min-w-0 flex-wrap overflow-x-auto bg-surface-primary"
+    : "flex-wrap sticky top-0 z-10 bg-surface-primary",
+);
+
 const pickerPt = computed(() => ({
   ...giTiempoDatePickerPt,
-  header: { class: "flex-wrap sticky top-0 z-10 bg-surface-primary" },
+  header: { class: presetHeaderClass.value },
+  // PrimeVue renders .p-datepicker-calendar as the flex item of its
+  // .p-datepicker-calendar-container row, where min-width:auto would pass the
+  // scroll strip's intrinsic width straight into the panel: min-w-0 there is
+  // the only level that neutralizes it (min-w-0 on the strip/header cannot —
+  // min-width floors an item's contribution, it does not cap it). Non-compact
+  // wrapped presets never exceed the calendar width, so regular viewports
+  // keep the untouched PrimeVue sizing.
+  ...(isCompactViewport.value ? { calendar: { class: "min-w-0" } } : {}),
   ...datePickerPanelFitPt(giTiempoDatePickerPt),
   pcInputText: {
     root: {
@@ -534,7 +561,16 @@ watch(
   { immediate: true },
 );
 
+// A picker unmounted while its overlay is open never fires @hide, so the
+// teardown repeats the fit disposal there instead of leaking the listeners.
+onBeforeUnmount(() => {
+  dismissDatePickerPanelFit(rangePicker.datePickerRef.value);
+});
+
 function handleHide(): void {
+  // Every hide path (button closes and dismissals alike) releases the fit's
+  // listeners and deferred passes tied to the closing overlay.
+  dismissDatePickerPanelFit(rangePicker.datePickerRef.value);
   if (isClosingViaButton) {
     // Confirm already flushed the pending partial, or Cancel already
     // restored the snapshot: only the marker and the feedback reset remain.
@@ -579,6 +615,32 @@ function getPresetButtonClass(period: QuickPeriod): string {
     ? "bg-accent-tint text-brand"
     : "text-text-muted hover:bg-accent-tint/50";
 }
+
+// The compact variants mirror presetHeaderClass on the slot content: the bar
+// is the actual scroll container, and shrink-0 keeps the buttons whole so the
+// row overflows into the scroll instead of compressing, while min-w-0 drops
+// the bar's own min-width:auto from the panel flex chain. The scrollbar itself
+// is hidden (the ListPagination pattern) — the visible bar is the project's
+// only horizontal scroll row and an overlay scrollbar over the preset strip
+// wastes the panel's short height budget on compact viewports.
+const presetBarClass = computed(() =>
+  isCompactViewport.value
+    ? "flex w-full min-w-0 flex-nowrap overflow-x-auto gap-1 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    : "flex w-full flex-wrap gap-1 p-2",
+);
+
+const presetButtonClass = computed(() =>
+  isCompactViewport.value
+    ? "min-h-[44px] shrink-0 px-2 text-xs"
+    : "min-h-[44px] px-2 text-xs",
+);
+
+// The sticky bar keeps Confirm/Cancel pinned above the scroll fold on mobile,
+// where they are the picker panel's primary touch actions and need the 44px
+// target; desktop keeps the compact 36px bar approved in the frames.
+const actionButtonClass = computed(() =>
+  isMobileViewport.value ? BUTTONBAR_TOUCH_TARGET_CLASS : "min-h-[36px]",
+);
 </script>
 
 <template>
@@ -619,17 +681,16 @@ function getPresetButtonClass(period: QuickPeriod): string {
     </template>
     <template #header>
       <div
-        class="flex w-full flex-wrap gap-1 p-2"
+        :class="presetBarClass"
         data-testid="date-range-preset-bar"
       >
         <Button
           v-for="period in QUICK_PERIODS"
           :key="period.value"
           :aria-pressed="activePeriod === period.value"
-          :class="getPresetButtonClass(period.value)"
+          :class="[presetButtonClass, getPresetButtonClass(period.value)]"
           :data-testid="`date-range-preset-${period.value}`"
           :label="period.label"
-          class="min-h-[44px] px-2 text-xs"
           severity="secondary"
           size="small"
           variant="text"
@@ -653,7 +714,7 @@ function getPresetButtonClass(period: QuickPeriod): string {
         </Message>
       </div>
       <Button
-        class="ms-auto min-h-[36px]"
+        :class="['ms-auto', actionButtonClass]"
         data-testid="date-range-cancel"
         label="Cancel"
         severity="secondary"
@@ -662,7 +723,7 @@ function getPresetButtonClass(period: QuickPeriod): string {
         @click="handleCancel"
       />
       <Button
-        class="min-h-[36px]"
+        :class="actionButtonClass"
         data-testid="date-range-confirm"
         label="Confirm"
         size="small"

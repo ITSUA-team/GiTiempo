@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { type TimeEntryResponse } from '@gitiempo/shared';
 import { giTiempoAnchorWidthOverlayClass, giTiempoAutoCompleteDropdownPt, giTiempoDatePickerPt, giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
-import { AppDialog, DatePickerButtonBar, datePickerPanelFitPt, filterAutocompleteOptions, fitDatePickerPanelToViewport, getErrorMessage, useDatePickerConfirmCancel, useTimePickerKeyboard } from '@gitiempo/web-shared';
+import { AppDialog, DatePickerButtonBar, filterAutocompleteOptions, getErrorMessage, useDatePickerConfirmCancel, useDatePickerPanelFit, useTimePickerKeyboard } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
@@ -68,6 +68,8 @@ const startPicker = useDatePickerConfirmCancel<Date>();
 const endPicker = useDatePickerConfirmCancel<Date>();
 const startKeyboard = useTimePickerKeyboard(startPicker.datePickerRef);
 const endKeyboard = useTimePickerKeyboard(endPicker.datePickerRef);
+const startPanelFit = useDatePickerPanelFit(startPicker.datePickerRef, giTiempoDatePickerPt);
+const endPanelFit = useDatePickerPanelFit(endPicker.datePickerRef, giTiempoDatePickerPt);
 const dialogAutoCompletePt = {
   ...giTiempoAutoCompleteDropdownPt,
   clearIcon: { class: 'bg-surface-primary end-10 box-content' },
@@ -90,7 +92,6 @@ const taskAutoCompletePt = {
   listContainer: { class: '-mr-9 overflow-x-hidden' },
   list: { class: 'px-0' },
 };
-const panelFitPt = datePickerPanelFitPt(giTiempoDatePickerPt);
 const description = ref(entry?.description ?? '');
 const isBillable = ref(entry?.isBillable ?? false);
 const tasks = shallowRef<ManagementTask[]>([]);
@@ -160,6 +161,7 @@ function requiredFieldPt<T extends typeof giTiempoDatePickerPt | typeof giTiempo
 function buildTimePickerPt(
   describedBy: string | undefined,
   timePickerPt: ReturnType<typeof useTimePickerKeyboard>['timePickerPt'],
+  panelFitPt: ReturnType<typeof useDatePickerPanelFit>['panelFitPt'],
 ) {
   return {
     ...requiredFieldPt(giTiempoDatePickerPt, describedBy),
@@ -167,17 +169,25 @@ function buildTimePickerPt(
     ...panelFitPt,
   };
 }
-const startPickerPt = computed(() => buildTimePickerPt(startError.value ? 'managed-entry-start-error' : undefined, startKeyboard.timePickerPt));
-const endPickerPt = computed(() => buildTimePickerPt(endError.value ? 'managed-entry-end-error' : undefined, endKeyboard.timePickerPt));
+const startPickerPt = computed(() => buildTimePickerPt(startError.value ? 'managed-entry-start-error' : undefined, startKeyboard.timePickerPt, startPanelFit.panelFitPt));
+const endPickerPt = computed(() => buildTimePickerPt(endError.value ? 'managed-entry-end-error' : undefined, endKeyboard.timePickerPt, endPanelFit.panelFitPt));
 
 function handleStartPickerShow(): void {
   startPicker.handleShow();
-  fitDatePickerPanelToViewport(startPicker.datePickerRef.value);
+  startPanelFit.handleShow();
 }
 
 function handleEndPickerShow(): void {
   endPicker.handleShow();
-  fitDatePickerPanelToViewport(endPicker.datePickerRef.value);
+  endPanelFit.handleShow();
+}
+
+function handleStartPickerHide(): void {
+  startPanelFit.handleHide();
+}
+
+function handleEndPickerHide(): void {
+  endPanelFit.handleHide();
 }
 
 async function loadTasks() {
@@ -481,6 +491,7 @@ async function submit(event: SubmitEvent) {
             :invalid="Boolean(startError)"
             fluid
             @show="handleStartPickerShow"
+            @hide="handleStartPickerHide"
           >
             <template #buttonbar>
               <DatePickerButtonBar
@@ -520,6 +531,7 @@ async function submit(event: SubmitEvent) {
             :invalid="Boolean(endError)"
             fluid
             @show="handleEndPickerShow"
+            @hide="handleEndPickerHide"
           >
             <template #buttonbar>
               <DatePickerButtonBar

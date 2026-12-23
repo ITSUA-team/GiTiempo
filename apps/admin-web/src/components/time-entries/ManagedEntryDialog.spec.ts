@@ -4,19 +4,36 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import PrimeVue from 'primevue/config';
 import DatePicker from 'primevue/datepicker';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent } from 'vue';
+import { defineComponent, type ComponentPublicInstance, type Ref } from 'vue';
 
 import { type TimeEntryResponse } from '@gitiempo/shared';
 import { giTiempoDatePickerPt } from '@gitiempo/web-config/theme';
-import { PANEL_FIT_BUTTONBAR_CLASS, PANEL_OVERFLOW_STYLE } from '@gitiempo/web-shared';
+import { TIME_SPINNER_TOUCH_TARGET_CLASS, PANEL_FIT_BUTTONBAR_CLASS, PANEL_OVERFLOW_STYLE } from '@gitiempo/web-shared';
 import type * as WebShared from '@gitiempo/web-shared';
 
-const fitDatePickerPanelToViewport = vi.hoisted(() => vi.fn());
+// The dialogs wire the panel fit through the useDatePickerPanelFit
+// composable, so the composable itself is mocked with a contract-mirroring
+// shim: the returned pt keeps the real merged panel/buttonbar sections, and
+// the show/hide handlers feed the picker instance the dialog's ref holds.
+const panelFitShow = vi.hoisted(() => vi.fn());
+const panelFitHide = vi.hoisted(() => vi.fn());
 
-vi.mock('@gitiempo/web-shared', async importOriginal => ({
-  ...await importOriginal<typeof WebShared>(),
-  fitDatePickerPanelToViewport,
-}));
+vi.mock('@gitiempo/web-shared', async importOriginal => {
+  const actual = await importOriginal<typeof WebShared>();
+  return {
+    ...actual,
+    useDatePickerPanelFit: vi.fn(
+      (
+        datePickerRef: Ref<ComponentPublicInstance | null>,
+        datePickerPt: { panel: { class: string }; buttonbar: { class: string } },
+      ) => ({
+        panelFitPt: actual.datePickerPanelFitPt(datePickerPt),
+        handleShow: () => panelFitShow(datePickerRef.value),
+        handleHide: () => panelFitHide(datePickerRef.value),
+      }),
+    ),
+  };
+});
 
 import ManagedEntryDialog from '@/components/time-entries/ManagedEntryDialog.vue';
 import type { AdminTimeEntriesClient } from '@/services/admin-time-entries-client';
@@ -78,12 +95,22 @@ interface PanelFitPt {
   hour?: unknown;
   minute?: unknown;
   panel?: { class?: string; style?: Record<string, string> };
+  pcDecrementButton?: { root?: { class?: string } };
+  pcIncrementButton?: { root?: { class?: string } };
   pcInputText?: { root?: Record<string, unknown> };
   second?: unknown;
 }
 
 function ptOf(picker: { props: (name: string) => unknown }): PanelFitPt {
   return picker.props('pt') as PanelFitPt;
+}
+
+// PrimeVue's overlay visibility lives on internal component state; the test
+// sets it directly and gets a reader back for the close-path assertions.
+function openPickerOverlay(picker: { vm: unknown }): () => boolean {
+  const vm = picker.vm as unknown as { overlayVisible: boolean };
+  vm.overlayVisible = true;
+  return () => vm.overlayVisible;
 }
 
 beforeEach(() => {
@@ -114,17 +141,70 @@ describe('ManagedEntryDialog picker panel fit', () => {
       expect(pt.buttonbar?.class).toContain(giTiempoDatePickerPt.buttonbar.class);
       expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
       expect(pt.pcInputText?.root?.['aria-required']).toBe(true);
+      expect(pt.pcIncrementButton?.root?.class).toContain(TIME_SPINNER_TOUCH_TARGET_CLASS);
+      expect(pt.pcDecrementButton?.root?.class).toContain(TIME_SPINNER_TOUCH_TARGET_CLASS);
       expect(typeof pt.hour).toBe('function');
       expect(typeof pt.minute).toBe('function');
       expect(typeof pt.second).toBe('function');
     }
 
-    expect(fitDatePickerPanelToViewport).not.toHaveBeenCalled();
+    panelFitShow.mockClear();
+    panelFitHide.mockClear();
+    expect(panelFitShow).not.toHaveBeenCalled();
     startPicker!.vm.$emit('show');
-    expect(fitDatePickerPanelToViewport).toHaveBeenCalledTimes(1);
-    expect(fitDatePickerPanelToViewport).toHaveBeenCalledWith(startPicker!.vm);
+    expect(panelFitShow).toHaveBeenCalledTimes(1);
+    expect(panelFitShow).toHaveBeenCalledWith(startPicker!.vm);
     endPicker!.vm.$emit('show');
-    expect(fitDatePickerPanelToViewport).toHaveBeenCalledTimes(2);
-    expect(fitDatePickerPanelToViewport).toHaveBeenLastCalledWith(endPicker!.vm);
+    expect(panelFitShow).toHaveBeenCalledTimes(2);
+    expect(panelFitShow).toHaveBeenLastCalledWith(endPicker!.vm);
+  });
+
+  it('dismisses per-panel fit state when a picker hides', async () => {
+    const wrapper = mountEntryDialog();
+    await flushPromises();
+
+    const [startPicker, endPicker] = wrapper.findAllComponents(DatePicker);
+    panelFitHide.mockClear();
+    startPicker!.vm.$emit('hide');
+    expect(panelFitHide).toHaveBeenCalledTimes(1);
+    expect(panelFitHide).toHaveBeenLastCalledWith(startPicker!.vm);
+    endPicker!.vm.$emit('hide');
+    expect(panelFitHide).toHaveBeenCalledTimes(2);
+    expect(panelFitHide).toHaveBeenLastCalledWith(endPicker!.vm);
+  });
+
+  it('commits the tapped minute increment on mouseup and reverts on cancel', async () => {
+    const wrapper = mountEntryDialog();
+    await flushPromises();
+
+    const [startPicker] = wrapper.findAllComponents(DatePicker);
+    const original = new Date(startedAtIso);
+    expect(startPicker!.props('modelValue')).toEqual(original);
+
+    const overlayVisible = openPickerOverlay(startPicker!);
+    await flushPromises();
+
+    // PrimeVue emits show from the overlay enter hook, which test-utils'
+    // default transition stub skips; drive it directly so the dialog's own
+    // show handler snapshots the pre-gesture value.
+    startPicker!.vm.$emit('show');
+
+    const minuteIncrement = wrapper.get(
+      '.p-datepicker-time-picker .p-datepicker-minute-picker .p-datepicker-increment-button',
+    );
+    expect(minuteIncrement.classes()).toEqual(
+      expect.arrayContaining(TIME_SPINNER_TOUCH_TARGET_CLASS.split(' ')),
+    );
+    await minuteIncrement.trigger('mousedown');
+    // A held increment button mutates the picker's internal minute only; the
+    // model may only commit when the mouseup lands on the same button.
+    expect(startPicker!.props('modelValue')).toEqual(original);
+
+    await minuteIncrement.trigger('mouseup');
+    expect(startPicker!.props('modelValue')).toEqual(new Date(original.getTime() + 60_000));
+
+    await wrapper.get('[data-testid="date-picker-cancel"]').trigger('click');
+    expect(startPicker!.props('modelValue')).toEqual(original);
+    expect(overlayVisible()).toBe(false);
   });
 });

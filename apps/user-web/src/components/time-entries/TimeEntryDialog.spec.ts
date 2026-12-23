@@ -1,23 +1,43 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
+import PrimeVue from "primevue/config";
+import DatePicker from "primevue/datepicker";
+import type { Component, ComponentPublicInstance, Ref } from "vue";
 import {
-  fitDatePickerPanelToViewport,
   PANEL_FIT_BUTTONBAR_CLASS,
   PANEL_OVERFLOW_STYLE,
+  TIME_SPINNER_TOUCH_TARGET_CLASS,
 } from "@gitiempo/web-shared";
 import type * as WebShared from "@gitiempo/web-shared";
 import { giTiempoDatePickerPt } from "@gitiempo/web-config/theme";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createNewTaskLookupOption } from "@/composables/time-entries/time-entry-task-lookup";
+import { mockMatchMedia } from "@/test/mockMatchMedia";
 
 import TimeEntryDialog from "./TimeEntryDialog.vue";
+
+// The dialogs wire the panel fit through the useDatePickerPanelFit
+// composable, so the composable itself is mocked with a contract-mirroring
+// shim: the returned pt keeps the real merged panel/buttonbar sections, and
+// the show/hide handlers feed the picker instance the dialog's ref holds.
+const panelFitShow = vi.hoisted(() => vi.fn());
+const panelFitHide = vi.hoisted(() => vi.fn());
 
 vi.mock("@gitiempo/web-shared", async (importOriginal) => {
   const actual = await importOriginal<typeof WebShared>();
 
   return {
     ...actual,
-    fitDatePickerPanelToViewport: vi.fn(),
+    useDatePickerPanelFit: vi.fn(
+      (
+        datePickerRef: Ref<ComponentPublicInstance | null>,
+        datePickerPt: { panel: { class: string }; buttonbar: { class: string } },
+      ) => ({
+        panelFitPt: actual.datePickerPanelFitPt(datePickerPt),
+        handleShow: () => panelFitShow(datePickerRef.value),
+        handleHide: () => panelFitHide(datePickerRef.value),
+      }),
+    ),
   };
 });
 
@@ -36,223 +56,257 @@ function formatLocalWallClock(value: Date | null | undefined): string {
   return `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
 }
 
-function mountDialog(
+function dialogProps(
   overrides: Partial<InstanceType<typeof TimeEntryDialog>["$props"]> = {},
-) {
-  return mount(TimeEntryDialog, {
-    props: {
-      canCreateTask: true,
-      dialogErrorMessage: null,
-      endedAt: new Date("2026-04-21T10:30:00.000Z"),
-      errors: {
+): InstanceType<typeof TimeEntryDialog>["$props"] {
+  return {
+    canCreateTask: true,
+    dialogErrorMessage: null,
+    endedAt: new Date("2026-04-21T10:30:00.000Z"),
+    errors: {
+      description: null,
+      endedAt: null,
+      newTaskTitle: null,
+      projectId: null,
+      startedAt: null,
+      taskId: null,
+    },
+    isLoadingProjects: false,
+    isLoadingTasks: false,
+    isDeleting: false,
+    isOpen: true,
+    isSaving: false,
+    mode: "edit",
+    newTaskTitle: "",
+    projectId: "project-1",
+    projects: [
+      {
+        accessScope: "project",
+        capabilities: { canManageTasks: true },
+        color: null,
+        createdAt: "2026-04-20T12:00:00.000Z",
+        defaultBillableForTasks: true,
         description: null,
-        endedAt: null,
-        newTaskTitle: null,
-        projectId: null,
-        startedAt: null,
-        taskId: null,
+        id: "project-1",
+        isActive: true,
+        members: [],
+        name: "Project Orion",
+        source: "manual",
+        referenceProvenance: null,
+        timeRoundingStepMinutes: null,
+        trackingMode: "managed",
+        totalSeconds: 43200,
+        updatedAt: "2026-04-20T12:00:00.000Z",
+        visibility: "public",
+        workspaceId: "workspace-1",
       },
-      isLoadingProjects: false,
-      isLoadingTasks: false,
-      isDeleting: false,
-      isOpen: true,
-      isSaving: false,
-      mode: "edit",
-      newTaskTitle: "",
-      projectId: "project-1",
-      projects: [
-        {
-          accessScope: "project",
-          capabilities: { canManageTasks: true },
-          color: null,
-          createdAt: "2026-04-20T12:00:00.000Z",
-          defaultBillableForTasks: true,
-          description: null,
-          id: "project-1",
-          isActive: true,
-          members: [],
-          name: "Project Orion",
-          source: "manual",
-          referenceProvenance: null,
-          timeRoundingStepMinutes: null,
-          trackingMode: "managed",
-          totalSeconds: 43200,
-          updatedAt: "2026-04-20T12:00:00.000Z",
-          visibility: "public",
-          workspaceId: "workspace-1",
-        },
-        {
-          accessScope: "project",
-          capabilities: { canManageTasks: true },
-          color: null,
-          createdAt: "2026-04-20T12:00:00.000Z",
-          defaultBillableForTasks: true,
-          description: null,
-          id: "project-2",
-          isActive: true,
-          members: [],
-          name: "Admin Web",
-          source: "manual",
-          referenceProvenance: null,
-          timeRoundingStepMinutes: null,
-          trackingMode: "managed",
-          totalSeconds: 3600,
-          updatedAt: "2026-04-20T12:00:00.000Z",
-          visibility: "private",
-          workspaceId: "workspace-1",
-        },
-      ],
-      projectsErrorMessage: null,
-      saveLabel: "Save changes",
-      startedAt: new Date("2026-04-21T09:00:00.000Z"),
-      subtitle:
-        "Update the selected time entry using the same popup layout as create mode.",
-      taskSuggestions: [
-        {
-          id: "task-1",
-          isActive: true,
-          projectId: "project-1",
-          title: "Improve reports filters",
-        },
-        {
-          id: "task-2",
-          isActive: true,
-          projectId: "project-1",
-          title: "Write release checklist",
-        },
-      ],
-      taskValue: {
+      {
+        accessScope: "project",
+        capabilities: { canManageTasks: true },
+        color: null,
+        createdAt: "2026-04-20T12:00:00.000Z",
+        defaultBillableForTasks: true,
+        description: null,
+        id: "project-2",
+        isActive: true,
+        members: [],
+        name: "Admin Web",
+        source: "manual",
+        referenceProvenance: null,
+        timeRoundingStepMinutes: null,
+        trackingMode: "managed",
+        totalSeconds: 3600,
+        updatedAt: "2026-04-20T12:00:00.000Z",
+        visibility: "private",
+        workspaceId: "workspace-1",
+      },
+    ],
+    projectsErrorMessage: null,
+    saveLabel: "Save changes",
+    startedAt: new Date("2026-04-21T09:00:00.000Z"),
+    subtitle:
+      "Update the selected time entry using the same popup layout as create mode.",
+    taskSuggestions: [
+      {
         id: "task-1",
         isActive: true,
         projectId: "project-1",
         title: "Improve reports filters",
       },
-      tasksErrorMessage: null,
-      title: "Edit time entry",
-      valueDescription: "Summarize PM scope changes for the reports table.",
-      valueIsBillable: true,
-      ...overrides,
+      {
+        id: "task-2",
+        isActive: true,
+        projectId: "project-1",
+        title: "Write release checklist",
+      },
+    ],
+    taskValue: {
+      id: "task-1",
+      isActive: true,
+      projectId: "project-1",
+      title: "Improve reports filters",
     },
-    global: {
-      stubs: {
-        AutoComplete: {
-          name: "AutoComplete",
-          props: [
-            "modelValue",
-            "suggestions",
-            "invalid",
-            "disabled",
-            "completeOnFocus",
-            "dataKey",
-            "forceSelection",
-            "inputId",
-            "optionLabel",
-            "dropdownMode",
-            "minLength",
-            "pt",
-          ],
-          emits: ["complete", "update:modelValue"],
-          computed: {
-            displayValue(): string {
-              return typeof this.modelValue === "string"
-                ? this.modelValue
-                : this.modelValue?.[this.optionLabel] ?? "";
-            },
-          },
-          template: `
-            <div :data-testid="inputId">
-              <input
-                :data-testid="inputId + '-input'"
-                :disabled="disabled"
-                :value="displayValue"
-                @click="$emit('complete', { query: displayValue })"
-                @focus="$emit('complete', { query: displayValue })"
-                @input="$emit('update:modelValue', $event.target.value)"
-              />
-              <button
-                :data-testid="inputId + '-complete-empty'"
-                type="button"
-                @click="$emit('complete', { query: '' })"
-              >Complete empty</button>
-              <button
-                :data-testid="inputId + '-complete-admin'"
-                type="button"
-                @click="$emit('complete', { query: 'admin' })"
-              >Complete admin</button>
-              <button
-                :data-testid="inputId + '-dropdown'"
-                type="button"
-                @click="$emit('complete', { query: dropdownMode === 'current' ? displayValue : '' })"
-                @mousedown="pt?.dropdown?.onMousedown?.($event)"
-              >Dropdown</button>
-              <button
-                v-for="suggestion in suggestions"
-                :key="suggestion[dataKey] ?? suggestion.id"
-                :data-testid="inputId + '-option-' + (suggestion[dataKey] ?? suggestion.id)"
-                type="button"
-                @mousedown="pt?.option?.onMousedown?.($event)"
-                @click="$emit('update:modelValue', suggestion)"
-              >{{ suggestion[optionLabel] }}</button>
-            </div>
-          `,
-          methods: {
-            search(event: Event, query: string): void {
-              this.$emit("complete", { originalEvent: event, query });
-            },
-          },
-        },
-        Button: {
-          props: ["disabled", "label", "loading", "severity", "variant"],
-          emits: ["click"],
-          template:
-            '<button :data-loading="String(loading)" :data-severity="severity" :data-variant="variant" :disabled="disabled" type="button" @click="$emit(\'click\')">{{ label }}</button>',
-        },
-        Checkbox: {
-          props: ["modelValue", "disabled", "inputId"],
-          emits: ["update:modelValue"],
-          template:
-            '<input :id="inputId" :checked="modelValue" :disabled="disabled" type="checkbox" @change="$emit(\'update:modelValue\', $event.target.checked)" />',
-        },
-        DatePicker: {
-          name: "DatePicker",
-          props: [
-            "modelValue",
-            "dateFormat",
-            "disabled",
-            "inputId",
-            "invalid",
-            "pt",
-          ],
-          emits: ["update:modelValue", "show"],
-          computed: {
-            displayValue(): string {
-              return formatLocalWallClock(this.modelValue);
-            },
-          },
-          template:
-            '<input :data-date-format="dateFormat" :data-testid="inputId" :disabled="disabled" :value="displayValue" @click="$emit(\'show\')" @input="$emit(\'update:modelValue\', $event.target.value ? new Date($event.target.value) : null)" />',
-        },
-        Dialog: {
-          props: ["visible"],
-          emits: ["update:visible"],
-          template:
-            '<div v-if="visible"><button data-testid="dialog-close" type="button" @click="$emit(\'update:visible\', false)">Close</button><slot name="header" /><slot /><slot name="footer" /></div>',
-        },
-        InputText: {
-          props: ["modelValue", "disabled", "invalid"],
-          emits: ["update:modelValue"],
-          template:
-            '<input data-testid="time-entry-new-task-title" :data-invalid="String(invalid)" :disabled="disabled" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
-        },
-        Textarea: {
-          props: ["modelValue", "disabled"],
-          emits: ["update:modelValue"],
-          template:
-            '<textarea :disabled="disabled" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
-        },
+    tasksErrorMessage: null,
+    title: "Edit time entry",
+    valueDescription: "Summarize PM scope changes for the reports table.",
+    valueIsBillable: true,
+    ...overrides,
+  };
+}
+
+const dialogStubs = {
+  AutoComplete: {
+    name: "AutoComplete",
+    props: [
+      "modelValue",
+      "suggestions",
+      "invalid",
+      "disabled",
+      "completeOnFocus",
+      "dataKey",
+      "forceSelection",
+      "inputId",
+      "optionLabel",
+      "dropdownMode",
+      "minLength",
+      "pt",
+    ],
+    emits: ["complete", "update:modelValue"],
+    computed: {
+      displayValue(): string {
+        return typeof this.modelValue === "string"
+          ? this.modelValue
+          : this.modelValue?.[this.optionLabel] ?? "";
       },
     },
+    template: `
+      <div :data-testid="inputId">
+        <input
+          :data-testid="inputId + '-input'"
+          :disabled="disabled"
+          :value="displayValue"
+          @click="$emit('complete', { query: displayValue })"
+          @focus="$emit('complete', { query: displayValue })"
+          @input="$emit('update:modelValue', $event.target.value)"
+        />
+        <button
+          :data-testid="inputId + '-complete-empty'"
+          type="button"
+          @click="$emit('complete', { query: '' })"
+        >Complete empty</button>
+        <button
+          :data-testid="inputId + '-complete-admin'"
+          type="button"
+          @click="$emit('complete', { query: 'admin' })"
+        >Complete admin</button>
+        <button
+          :data-testid="inputId + '-dropdown'"
+          type="button"
+          @click="$emit('complete', { query: dropdownMode === 'current' ? displayValue : '' })"
+          @mousedown="pt?.dropdown?.onMousedown?.($event)"
+        >Dropdown</button>
+        <button
+          v-for="suggestion in suggestions"
+          :key="suggestion[dataKey] ?? suggestion.id"
+          :data-testid="inputId + '-option-' + (suggestion[dataKey] ?? suggestion.id)"
+          type="button"
+          @mousedown="pt?.option?.onMousedown?.($event)"
+          @click="$emit('update:modelValue', suggestion)"
+        >{{ suggestion[optionLabel] }}</button>
+      </div>
+    `,
+    methods: {
+      search(event: Event, query: string): void {
+        this.$emit("complete", { originalEvent: event, query });
+      },
+    },
+  },
+  Button: {
+    props: ["disabled", "label", "loading", "severity", "variant"],
+    emits: ["click"],
+    template:
+      '<button :data-loading="String(loading)" :data-severity="severity" :data-variant="variant" :disabled="disabled" type="button" @click="$emit(\'click\')">{{ label }}</button>',
+  },
+  Checkbox: {
+    props: ["modelValue", "disabled", "inputId"],
+    emits: ["update:modelValue"],
+    template:
+      '<input :id="inputId" :checked="modelValue" :disabled="disabled" type="checkbox" @change="$emit(\'update:modelValue\', $event.target.checked)" />',
+  },
+  Dialog: {
+    props: ["visible"],
+    emits: ["update:visible"],
+    template:
+      '<div v-if="visible"><button data-testid="dialog-close" type="button" @click="$emit(\'update:visible\', false)">Close</button><slot name="header" /><slot /><slot name="footer" /></div>',
+  },
+  InputText: {
+    props: ["modelValue", "disabled", "invalid"],
+    emits: ["update:modelValue"],
+    template:
+      '<input data-testid="time-entry-new-task-title" :data-invalid="String(invalid)" :disabled="disabled" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+  },
+  Textarea: {
+    props: ["modelValue", "disabled"],
+    emits: ["update:modelValue"],
+    template:
+      '<textarea :disabled="disabled" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+  },
+} satisfies Record<string, Component>;
+
+const datePickerStub = {
+  name: "DatePicker",
+  props: [
+    "modelValue",
+    "dateFormat",
+    "disabled",
+    "inputId",
+    "invalid",
+    "pt",
+  ],
+  emits: ["update:modelValue", "show", "hide"],
+  computed: {
+    displayValue(): string {
+      return formatLocalWallClock(this.modelValue);
+    },
+  },
+  template:
+    '<input :data-date-format="dateFormat" :data-testid="inputId" :disabled="disabled" :value="displayValue" @click="$emit(\'show\')" @input="$emit(\'update:modelValue\', $event.target.value ? new Date($event.target.value) : null)" />',
+} satisfies Component;
+
+function mountDialog(
+  overrides: Partial<InstanceType<typeof TimeEntryDialog>["$props"]> = {},
+) {
+  return mount(TimeEntryDialog, {
+    props: dialogProps(overrides),
+    global: {
+      stubs: { ...dialogStubs, DatePicker: datePickerStub },
+    },
   });
+}
+
+// Mounts the real PrimeVue DatePicker (spinner buttons and native Cancel
+// button included) for gesture-level picker regression tests; the stubbed
+// mounts only exercise the dialog's own field contracts. The shared Button
+// stub is disabled so the picker's real buttons render their pass-through
+// classes (the gesture assertions check the pt-applied classes).
+function mountDialogWithRealDatePicker(
+  overrides: Partial<InstanceType<typeof TimeEntryDialog>["$props"]> = {},
+) {
+  return mount(TimeEntryDialog, {
+    props: dialogProps(overrides),
+    global: {
+      plugins: [PrimeVue],
+      stubs: { ...dialogStubs, Teleport: true, Button: false },
+    },
+  });
+}
+
+// PrimeVue's overlay visibility lives on internal component state; the test
+// sets it directly and gets a reader back for the close-path assertions.
+function openPickerOverlay(picker: { vm: unknown }): () => boolean {
+  const vm = picker.vm as unknown as { overlayVisible: boolean };
+  vm.overlayVisible = true;
+  return () => vm.overlayVisible;
 }
 
 describe("TimeEntryDialog", () => {
@@ -326,7 +380,7 @@ describe("TimeEntryDialog", () => {
       name: "DatePicker",
     });
 
-    vi.mocked(fitDatePickerPanelToViewport).mockClear();
+    panelFitShow.mockClear();
 
     await startedAtPickerStub!
       .get('[data-testid="time-entry-started-at"]')
@@ -335,10 +389,8 @@ describe("TimeEntryDialog", () => {
       .get('[data-testid="time-entry-ended-at"]')
       .trigger("click");
 
-    expect(fitDatePickerPanelToViewport).toHaveBeenCalledTimes(2);
-    const fittedInstances = vi
-      .mocked(fitDatePickerPanelToViewport)
-      .mock.calls.map(([instance]) => instance);
+    expect(panelFitShow).toHaveBeenCalledTimes(2);
+    const fittedInstances = panelFitShow.mock.calls.map(([instance]) => instance);
     expect((fittedInstances[0] as { $el: Element }).$el).toBe(
       wrapper.get('[data-testid="time-entry-started-at"]').element,
     );
@@ -353,6 +405,8 @@ describe("TimeEntryDialog", () => {
         second?: unknown;
         panel?: { class?: string; style?: Record<string, string> };
         buttonbar?: { class?: string };
+        pcDecrementButton?: { root?: { class?: string } };
+        pcIncrementButton?: { root?: { class?: string } };
       };
 
       expect(pt.panel?.style).toEqual(PANEL_OVERFLOW_STYLE);
@@ -361,10 +415,74 @@ describe("TimeEntryDialog", () => {
         giTiempoDatePickerPt.buttonbar.class,
       );
       expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
+      expect(pt.pcIncrementButton?.root?.class).toContain(
+        TIME_SPINNER_TOUCH_TARGET_CLASS,
+      );
+      expect(pt.pcDecrementButton?.root?.class).toContain(
+        TIME_SPINNER_TOUCH_TARGET_CLASS,
+      );
       expect(pt.hour).toBeTypeOf("function");
       expect(pt.minute).toBeTypeOf("function");
       expect(pt.second).toBeTypeOf("function");
     }
+  });
+
+  it("dismisses per-panel fit state when a picker hides", () => {
+    const wrapper = mountDialog();
+    const [startedAtPickerStub, endedAtPickerStub] = wrapper.findAllComponents({
+      name: "DatePicker",
+    });
+
+    panelFitHide.mockClear();
+    startedAtPickerStub!.vm.$emit("hide");
+    expect(panelFitHide).toHaveBeenCalledTimes(1);
+    expect(panelFitHide).toHaveBeenLastCalledWith(
+      startedAtPickerStub!.vm,
+    );
+    endedAtPickerStub!.vm.$emit("hide");
+    expect(panelFitHide).toHaveBeenCalledTimes(2);
+    expect(panelFitHide).toHaveBeenLastCalledWith(
+      endedAtPickerStub!.vm,
+    );
+  });
+
+  it("commits the tapped minute increment on mouseup and restores the original value on cancel", async () => {
+    mockMatchMedia();
+    const original = new Date("2026-04-21T09:00:00.000Z");
+    const wrapper = mountDialogWithRealDatePicker({ startedAt: original });
+    const picker = wrapper.findComponent(DatePicker);
+    const overlayVisible = openPickerOverlay(picker);
+
+    await flushPromises();
+
+    // PrimeVue emits show from the overlay enter hook, which test-utils'
+    // default transition stub skips; drive it directly so the dialog's own
+    // show handler snapshots the pre-gesture value.
+    picker.vm.$emit("show");
+
+    const minuteIncrement = wrapper.get(
+      ".p-datepicker-time-picker .p-datepicker-minute-picker .p-datepicker-increment-button",
+    );
+    expect(minuteIncrement.classes()).toEqual(
+      expect.arrayContaining(TIME_SPINNER_TOUCH_TARGET_CLASS.split(" ")),
+    );
+    await minuteIncrement.trigger("mousedown");
+    // A held increment button mutates the picker's internal minute only; the
+    // model may only commit when the mouseup lands on the same button.
+    expect(wrapper.emitted("update:startedAt")).toBeUndefined();
+
+    await minuteIncrement.trigger("mouseup");
+    expect(wrapper.emitted("update:startedAt")?.length).toBe(1);
+    expect(wrapper.emitted("update:startedAt")?.[0]).toEqual([
+      new Date(original.getTime() + 60_000),
+    ]);
+
+    await wrapper.get('[data-testid="date-picker-cancel"]').trigger("click");
+
+    expect(wrapper.emitted("update:startedAt")?.length).toBe(2);
+    expect(wrapper.emitted("update:startedAt")?.[1]).toEqual([original]);
+    expect(overlayVisible()).toBe(false);
+    wrapper.unmount();
   });
 
   it("renders edit date picker values as browser-local wall-clock times", () => {

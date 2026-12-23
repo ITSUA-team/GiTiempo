@@ -12,14 +12,13 @@ import {
 } from "@gitiempo/web-config/theme";
 import {
   DatePickerButtonBar,
-  datePickerPanelFitPt,
   filterAutocompleteOptions,
-  fitDatePickerPanelToViewport,
   AppDialog,
   DialogFooterActionGroups,
   InlineRequestMessage,
   LabeledCheckbox,
   useDatePickerConfirmCancel,
+  useDatePickerPanelFit,
   useTimePickerKeyboard,
 } from "@gitiempo/web-shared";
 import { computed, shallowRef, watch } from "vue";
@@ -109,31 +108,42 @@ const startedAtPicker = useDatePickerConfirmCancel<Date | null>();
 const endedAtPicker = useDatePickerConfirmCancel<Date | null>();
 const startedAtKeyboard = useTimePickerKeyboard(startedAtPicker.datePickerRef);
 const endedAtKeyboard = useTimePickerKeyboard(endedAtPicker.datePickerRef);
+const startedAtPanelFit = useDatePickerPanelFit(startedAtPicker.datePickerRef, giTiempoDatePickerPt);
+const endedAtPanelFit = useDatePickerPanelFit(endedAtPicker.datePickerRef, giTiempoDatePickerPt);
 
 // The shallow theme spread replaces whole pt sections, so the panel and
 // buttonbar sections are rebuilt through the shared helper: theme classes
 // survive while the viewport cap and sticky bar are added on top.
 function buildTimePickerPt(
   timePickerPt: ReturnType<typeof useTimePickerKeyboard>["timePickerPt"],
+  panelFitPt: ReturnType<typeof useDatePickerPanelFit>["panelFitPt"],
 ) {
   return {
     ...giTiempoDatePickerPt,
     ...timePickerPt,
-    ...datePickerPanelFitPt(giTiempoDatePickerPt),
+    ...panelFitPt,
   };
 }
 
-const startedAtPickerPt = buildTimePickerPt(startedAtKeyboard.timePickerPt);
-const endedAtPickerPt = buildTimePickerPt(endedAtKeyboard.timePickerPt);
+const startedAtPickerPt = buildTimePickerPt(startedAtKeyboard.timePickerPt, startedAtPanelFit.panelFitPt);
+const endedAtPickerPt = buildTimePickerPt(endedAtKeyboard.timePickerPt, endedAtPanelFit.panelFitPt);
 
 function handleStartedAtShow(): void {
   startedAtPicker.handleShow();
-  fitDatePickerPanelToViewport(startedAtPicker.datePickerRef.value);
+  startedAtPanelFit.handleShow();
 }
 
 function handleEndedAtShow(): void {
   endedAtPicker.handleShow();
-  fitDatePickerPanelToViewport(endedAtPicker.datePickerRef.value);
+  endedAtPanelFit.handleShow();
+}
+
+function handleStartedAtHide(): void {
+  startedAtPanelFit.handleHide();
+}
+
+function handleEndedAtHide(): void {
+  endedAtPanelFit.handleHide();
 }
 
 const descriptionModel = computed({
@@ -445,6 +455,7 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
             show-button-bar
             show-time
             @show="handleStartedAtShow"
+            @hide="handleStartedAtHide"
           >
             <template #buttonbar>
               <DatePickerButtonBar
@@ -482,6 +493,7 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
             show-button-bar
             show-time
             @show="handleEndedAtShow"
+            @hide="handleEndedAtHide"
           >
             <template #buttonbar>
               <DatePickerButtonBar

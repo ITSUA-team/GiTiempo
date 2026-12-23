@@ -5,6 +5,12 @@ import {
   focusDatePickerInput,
 } from "./close-date-picker-overlay";
 
+// Tap sizing for the buttonbar's Confirm/Cancel actions on mobile, where the
+// panel-fit pin makes them the panel's always-visible primary touch target,
+// while desktop keeps the compact rendering. Both buttonbar surfaces import
+// it so the classes cannot drift apart.
+export const BUTTONBAR_TOUCH_TARGET_CLASS = "min-h-[44px] px-2";
+
 /**
  * Minimal contract for the PrimeVue DatePicker instance accessed via template
  * ref, shared by the date picker composables. PrimeVue v4 uses Options API
