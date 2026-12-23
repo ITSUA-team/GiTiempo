@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { type TimeEntryResponse } from '@gitiempo/shared';
 import { giTiempoAnchorWidthOverlayClass, giTiempoAutoCompleteDropdownPt, giTiempoDatePickerPt, giTiempoFieldWidthSelectPt } from '@gitiempo/web-config/theme';
-import { AppDialog, DatePickerButtonBar, filterAutocompleteOptions, getErrorMessage, useDatePickerConfirmCancel, useTimePickerKeyboard } from '@gitiempo/web-shared';
+import { AppDialog, DatePickerButtonBar, filterAutocompleteOptions, getErrorMessage, useDatePickerConfirmCancel, useDatePickerPanelFit, useTimePickerKeyboard } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
@@ -68,6 +68,8 @@ const startPicker = useDatePickerConfirmCancel<Date>();
 const endPicker = useDatePickerConfirmCancel<Date>();
 const startKeyboard = useTimePickerKeyboard(startPicker.datePickerRef);
 const endKeyboard = useTimePickerKeyboard(endPicker.datePickerRef);
+const startPanelFit = useDatePickerPanelFit(startPicker.datePickerRef, giTiempoDatePickerPt);
+const endPanelFit = useDatePickerPanelFit(endPicker.datePickerRef, giTiempoDatePickerPt);
 const dialogAutoCompletePt = {
   ...giTiempoAutoCompleteDropdownPt,
   clearIcon: { class: 'bg-surface-primary end-10 box-content' },
@@ -150,6 +152,42 @@ function requiredFieldPt<T extends typeof giTiempoDatePickerPt | typeof giTiempo
       root: { ...base.pcInputText?.root, 'aria-required': true, 'aria-describedby': describedBy },
     },
   };
+}
+
+// The shallow theme spread replaces whole pt sections, so the picker pt is
+// re-merged here: theme classes survive while the keyboard and panel-fit
+// overrides layer on top. The error toggle stays in a computed so dialog
+// re-renders reuse the same pt object instead of recreating it per keystroke.
+function buildTimePickerPt(
+  describedBy: string | undefined,
+  timePickerPt: ReturnType<typeof useTimePickerKeyboard>['timePickerPt'],
+  panelFitPt: ReturnType<typeof useDatePickerPanelFit>['panelFitPt'],
+) {
+  return {
+    ...requiredFieldPt(giTiempoDatePickerPt, describedBy),
+    ...timePickerPt,
+    ...panelFitPt,
+  };
+}
+const startPickerPt = computed(() => buildTimePickerPt(startError.value ? 'managed-entry-start-error' : undefined, startKeyboard.timePickerPt, startPanelFit.panelFitPt));
+const endPickerPt = computed(() => buildTimePickerPt(endError.value ? 'managed-entry-end-error' : undefined, endKeyboard.timePickerPt, endPanelFit.panelFitPt));
+
+function handleStartPickerShow(): void {
+  startPicker.handleShow();
+  startPanelFit.handleShow();
+}
+
+function handleEndPickerShow(): void {
+  endPicker.handleShow();
+  endPanelFit.handleShow();
+}
+
+function handleStartPickerHide(): void {
+  startPanelFit.handleHide();
+}
+
+function handleEndPickerHide(): void {
+  endPanelFit.handleHide();
 }
 
 async function loadTasks() {
@@ -441,7 +479,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-start"
             placeholder="Start date and time"
             date-format="dd M yy"
-            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, startError ? 'managed-entry-start-error' : undefined), ...startKeyboard.timePickerPt }"
+            :pt="startPickerPt"
             :manual-input="false"
             show-button-bar
             show-icon
@@ -452,7 +490,8 @@ async function submit(event: SubmitEvent) {
             :disabled="fieldsDisabled"
             :invalid="Boolean(startError)"
             fluid
-            @show="startPicker.handleShow"
+            @show="handleStartPickerShow"
+            @hide="handleStartPickerHide"
           >
             <template #buttonbar>
               <DatePickerButtonBar
@@ -480,7 +519,7 @@ async function submit(event: SubmitEvent) {
             input-id="managed-entry-end"
             placeholder="End date and time"
             date-format="dd M yy"
-            :pt="{ ...requiredFieldPt(giTiempoDatePickerPt, endError ? 'managed-entry-end-error' : undefined), ...endKeyboard.timePickerPt }"
+            :pt="endPickerPt"
             :manual-input="false"
             show-button-bar
             show-icon
@@ -491,7 +530,8 @@ async function submit(event: SubmitEvent) {
             :disabled="fieldsDisabled"
             :invalid="Boolean(endError)"
             fluid
-            @show="endPicker.handleShow"
+            @show="handleEndPickerShow"
+            @hide="handleEndPickerHide"
           >
             <template #buttonbar>
               <DatePickerButtonBar

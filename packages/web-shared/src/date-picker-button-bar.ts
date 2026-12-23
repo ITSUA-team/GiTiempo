@@ -5,17 +5,24 @@ import {
   focusDatePickerInput,
 } from "./close-date-picker-overlay";
 
+// Tap sizing for the buttonbar's Confirm/Cancel actions on mobile, where the
+// panel-fit pin makes them the panel's always-visible primary touch target,
+// while desktop keeps the compact rendering. Both buttonbar surfaces import
+// it so the classes cannot drift apart.
+export const BUTTONBAR_TOUCH_TARGET_CLASS = "min-h-[44px] px-2";
+
 /**
  * Minimal contract for the PrimeVue DatePicker instance accessed via template
  * ref, shared by the date picker composables. PrimeVue v4 uses Options API
  * without an `expose` whitelist, so `data()` properties and `$emit` are
- * available on the public instance. Only `modelValue` is read — the overlay
- * close is delegated to closeDatePickerOverlay, and the keyboard composable
- * emits through `$emit`.
+ * available on the public instance. `modelValue` is read here and by the
+ * keyboard composable, `overlay` is read by the panel-fit leaf — the overlay
+ * close is delegated to closeDatePickerOverlay.
  */
 export interface DatePickerInstance
   extends ComponentPublicInstance {
   modelValue: unknown;
+  overlay: unknown;
 }
 
 /**

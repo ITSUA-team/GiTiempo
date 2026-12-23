@@ -2,6 +2,7 @@
 import {
   computed,
   nextTick,
+  onBeforeUnmount,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -11,13 +12,20 @@ import { giTiempoDatePickerPt } from "@gitiempo/web-config/theme";
 import Button from "primevue/button";
 import DatePicker from "primevue/datepicker";
 import Message from "primevue/message";
+import { BUTTONBAR_TOUCH_TARGET_CLASS } from "../date-picker-button-bar";
 import {
   computeDateRangePeriod,
   QUICK_PERIODS,
   type DateRangeValue,
   type QuickPeriod,
 } from "../date-range-periods";
+import {
+  datePickerPanelFitPt,
+  dismissDatePickerPanelFit,
+  fitDatePickerPanelToViewport,
+} from "../date-picker-panel-fit";
 import { useDateRangePicker } from "../use-date-range-picker";
+import { useIsCompactViewport, useIsMobileViewport } from "../viewport";
 import {
   normalizeReportDateRangeValue,
   type ReportDatePickerRangeValue,
@@ -64,13 +72,6 @@ const REVERSED_CLICK_MESSAGE =
 const INVALID_INPUT_MESSAGE = "Enter a valid date range.";
 const CLEAR_BUTTON_LABEL = "Clear date range";
 const FALLBACK_INVALID_MESSAGE_ID = "date-range-picker-invalid-message";
-// Fallback scroll cap for the body-appended panel: never taller than the
-// viewport and always scrollable. fitPanelToViewport() sets an exact cap per
-// open based on the real space around the anchor input.
-const PANEL_OVERFLOW_STYLE = {
-  maxHeight: "calc(100dvh - 2rem)",
-  overflowY: "auto",
-} as const;
 
 // Live-apply mirror of the DatePicker's own model ([start, null] partial
 // states included). Complete selections — the completing calendar click, a
@@ -102,6 +103,10 @@ const invalidMessage = ref<string | null>(null);
 
 const rangePicker = useDateRangePicker();
 
+const isMobileViewport = useIsMobileViewport();
+
+const isCompactViewport = useIsCompactViewport();
+
 const overlayIsOpen = computed(() => getPickerInternals()?.overlayVisible ?? false);
 
 const invalidMessageId = computed(() =>
@@ -110,31 +115,54 @@ const invalidMessageId = computed(() =>
     : FALLBACK_INVALID_MESSAGE_ID,
 );
 
-// Slot-rendered clear action: the theme + shared PT position it absolutely at
-// the input's end, so the exact class set from the default icon rendering is
-// recreated here (the clearicon slot receives no class worth forwarding).
-const clearIconClasses = `${
-  giTiempoDatePickerPt.clearIcon.class
-} mt-0 h-7 w-7 top-1/2 -translate-y-1/2`;
+// Slot-rendered clear action: the clearicon slot receives no class worth
+// forwarding, so the button styles itself. The offset classes work only
+// because PrimeVue's .p-button base ships position:relative — with it they
+// shift the button into the field's 38px end zone; on a static element they
+// would be inert. Border-box sizing makes h-7/w-7 the total 28px circle,
+// which stays inside the 38px field — a content-box reading paddings on top
+// would render a 42px circle overflowing it on every viewport.
+const clearIconClasses =
+  "bg-surface-primary end-[38px] mt-0 h-7 w-7 top-1/2 -translate-y-1/2";
 
 // PrimeVue sets the body-appended overlay's position after the whole content
 // renders, so a tall panel can start above the viewport on small screens when
 // the page is scrolled. Capping and scrolling the panel plus keeping the
 // quick-period presets sticky inside it keeps Today / This month reachable.
+// On compact (short-height) viewports that wrapped sticky bar plus the sticky
+// button bar would cover most of the capped panel and leave the calendar
+// dates unhittable at their centers, so the presets become a single-row
+// scrollable, non-sticky strip that scrolls away with the content. The
+// compact header keeps the same wrapped rows — the full-width strip owns
+// its row and prev/next/title wrap below — and min-w-0 keeps the header
+// chain from pinning the capped panel to the strip's intrinsic width
+// instead of the calendar's.
+const presetHeaderClass = computed(() =>
+  isCompactViewport.value
+    ? "min-w-0 flex-wrap overflow-x-auto bg-surface-primary"
+    : "flex-wrap sticky top-0 z-10 bg-surface-primary",
+);
+
 const pickerPt = computed(() => ({
   ...giTiempoDatePickerPt,
-  header: { class: "flex-wrap sticky top-0 z-10 bg-surface-primary" },
-  panel: {
-    class: giTiempoDatePickerPt.panel.class,
-    style: PANEL_OVERFLOW_STYLE,
-  },
+  header: { class: presetHeaderClass.value },
+  // PrimeVue renders .p-datepicker-calendar as the flex item of its
+  // .p-datepicker-calendar-container row, where min-width:auto would pass the
+  // scroll strip's intrinsic width straight into the panel: min-w-0 there is
+  // the only level that neutralizes it (min-w-0 on the strip/header cannot —
+  // min-width floors an item's contribution, it does not cap it). Non-compact
+  // wrapped presets never exceed the calendar width, so regular viewports
+  // keep the untouched PrimeVue sizing.
+  ...(isCompactViewport.value ? { calendar: { class: "min-w-0" } } : {}),
+  ...datePickerPanelFitPt(giTiempoDatePickerPt),
   pcInputText: {
     root: {
       ...giTiempoDatePickerPt.pcInputText.root,
-      // PrimeVue renders inputmode="none" on the inner input, which asks
-      // mobile browsers to suppress the software keyboard even though manual
-      // input is enabled. manual-input only makes sense with a keyboard.
-      inputmode: "text",
+      // PrimeVue renders inputmode="none" on the inner input and this pt
+      // override re-enables typing. Mobile keeps none so the readonly field
+      // never raises an OS keyboard over the panel; desktop re-enables
+      // typed manual ranges.
+      inputmode: isMobileViewport.value ? "none" : "text",
       onKeydown: handleRangeInputKeydown,
       "aria-required": props.required ? "true" : undefined,
       ...(describedbyForInput.value
@@ -414,7 +442,7 @@ function handleShow(): void {
     if (input instanceof HTMLInputElement) {
       input.focus();
     }
-    fitPanelToViewport();
+    fitDatePickerPanelToViewport(rangePicker.datePickerRef.value);
   });
 }
 
@@ -425,7 +453,6 @@ function handleShow(): void {
  */
 interface DatePickerValueInternals extends ComponentPublicInstance {
   formatValue(value: unknown): string;
-  overlay: unknown;
   overlayVisible: boolean;
   parseValue(text: string): unknown;
   rawValue: unknown;
@@ -500,64 +527,6 @@ function handleRangeInputKeydown(event: Event): void {
   rangePicker.closeOverlay();
 }
 
-// PrimeVue flips the panel above the input when the space below is too small
-// and then positions it in document coordinates, so on a scrolled page the
-// panel can start above the viewport. Capping the panel to the larger of the
-// spaces above and below the input keeps either flip inside the viewport;
-// overflow inside the panel then handles the rest.
-function fitPanelToViewport(): void {
-  const internals = getPickerInternals();
-  const panel = internals?.overlay;
-  const anchor = internals?.$el;
-  if (!(panel instanceof HTMLElement) || !(anchor instanceof HTMLElement)) {
-    return;
-  }
-  const input = anchor.querySelector("input");
-  if (
-    !(input instanceof HTMLElement) ||
-    typeof window === "undefined" ||
-    typeof input.getBoundingClientRect !== "function"
-  ) {
-    return;
-  }
-
-  const anchorRect = input.getBoundingClientRect();
-  // Layout engines without real measurements (jsdom) report zeroed rects;
-  // skip the cap rather than force a meaningless one.
-  if (
-    anchorRect.width === 0 &&
-    anchorRect.height === 0 &&
-    anchorRect.top === 0
-  ) {
-    return;
-  }
-
-  const gutter = 8;
-  const aboveSpace = Math.floor(anchorRect.top - gutter);
-  const belowSpace = Math.floor(
-    window.innerHeight - anchorRect.bottom - gutter,
-  );
-  const fittedHeight = Math.max(aboveSpace, belowSpace);
-  if (fittedHeight > 0) {
-    panel.style.maxHeight = `${fittedHeight}px`;
-  }
-
-  // After capping, PrimeVue may have left the panel starting above the
-  // viewport (it positions in document coordinates before the cap shrinks
-  // the height). Clamp the panel into the viewport so the sticky preset
-  // header stays reachable on small screens.
-  const panelRect = panel.getBoundingClientRect();
-  if (panelRect.top < gutter) {
-    panel.style.top = `${window.scrollY + gutter}px`;
-  } else if (panelRect.bottom > window.innerHeight - gutter) {
-    const clampedTop =
-      window.scrollY + window.innerHeight - panelRect.height - gutter;
-    if (clampedTop > window.scrollY + gutter) {
-      panel.style.top = `${clampedTop}px`;
-    }
-  }
-}
-
 // Parent-driven changes (saved views, external resets) flow in whenever they
 // differ from the last applied value; echoes of our own emissions are ignored
 // when the picker mirror already matches (no pending selection), but a parent
@@ -592,7 +561,16 @@ watch(
   { immediate: true },
 );
 
+// A picker unmounted while its overlay is open never fires @hide, so the
+// teardown repeats the fit disposal there instead of leaking the listeners.
+onBeforeUnmount(() => {
+  dismissDatePickerPanelFit(rangePicker.datePickerRef.value);
+});
+
 function handleHide(): void {
+  // Every hide path (button closes and dismissals alike) releases the fit's
+  // listeners and deferred passes tied to the closing overlay.
+  dismissDatePickerPanelFit(rangePicker.datePickerRef.value);
   if (isClosingViaButton) {
     // Confirm already flushed the pending partial, or Cancel already
     // restored the snapshot: only the marker and the feedback reset remain.
@@ -637,6 +615,32 @@ function getPresetButtonClass(period: QuickPeriod): string {
     ? "bg-accent-tint text-brand"
     : "text-text-muted hover:bg-accent-tint/50";
 }
+
+// The compact variants mirror presetHeaderClass on the slot content: the bar
+// is the actual scroll container, and shrink-0 keeps the buttons whole so the
+// row overflows into the scroll instead of compressing, while min-w-0 drops
+// the bar's own min-width:auto from the panel flex chain. The scrollbar itself
+// is hidden (the ListPagination pattern) — the visible bar is the project's
+// only horizontal scroll row and an overlay scrollbar over the preset strip
+// wastes the panel's short height budget on compact viewports.
+const presetBarClass = computed(() =>
+  isCompactViewport.value
+    ? "flex w-full min-w-0 flex-nowrap overflow-x-auto gap-1 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    : "flex w-full flex-wrap gap-1 p-2",
+);
+
+const presetButtonClass = computed(() =>
+  isCompactViewport.value
+    ? "min-h-[44px] shrink-0 px-2 text-xs"
+    : "min-h-[44px] px-2 text-xs",
+);
+
+// The sticky bar keeps Confirm/Cancel pinned above the scroll fold on mobile,
+// where they are the picker panel's primary touch actions and need the 44px
+// target; desktop keeps the compact 36px bar approved in the frames.
+const actionButtonClass = computed(() =>
+  isMobileViewport.value ? BUTTONBAR_TOUCH_TARGET_CLASS : "min-h-[36px]",
+);
 </script>
 
 <template>
@@ -647,13 +651,13 @@ function getPresetButtonClass(period: QuickPeriod): string {
     :fluid="fluid"
     :input-id="inputId"
     :invalid="isFieldInvalid"
+    :manual-input="!isMobileViewport"
     :model-value="pickerValue"
     :placeholder="placeholder"
     :pt="pickerPt"
     :required="required"
     date-format="M d, yy"
     icon-display="input"
-    manual-input
     selection-mode="range"
     show-button-bar
     show-clear
@@ -664,7 +668,7 @@ function getPresetButtonClass(period: QuickPeriod): string {
   >
     <template #clearicon>
       <Button
-        v-if="hasRangeSelected"
+        v-if="hasRangeSelected && !disabled"
         :aria-label="CLEAR_BUTTON_LABEL"
         :class="clearIconClasses"
         icon="pi pi-times"
@@ -677,17 +681,16 @@ function getPresetButtonClass(period: QuickPeriod): string {
     </template>
     <template #header>
       <div
-        class="flex w-full flex-wrap gap-1 p-2"
+        :class="presetBarClass"
         data-testid="date-range-preset-bar"
       >
         <Button
           v-for="period in QUICK_PERIODS"
           :key="period.value"
           :aria-pressed="activePeriod === period.value"
-          :class="getPresetButtonClass(period.value)"
+          :class="[presetButtonClass, getPresetButtonClass(period.value)]"
           :data-testid="`date-range-preset-${period.value}`"
           :label="period.label"
-          class="min-h-[44px] px-2 text-xs"
           severity="secondary"
           size="small"
           variant="text"
@@ -711,7 +714,7 @@ function getPresetButtonClass(period: QuickPeriod): string {
         </Message>
       </div>
       <Button
-        class="ms-auto min-h-[36px]"
+        :class="['ms-auto', actionButtonClass]"
         data-testid="date-range-cancel"
         label="Cancel"
         severity="secondary"
@@ -720,7 +723,7 @@ function getPresetButtonClass(period: QuickPeriod): string {
         @click="handleCancel"
       />
       <Button
-        class="min-h-[36px]"
+        :class="actionButtonClass"
         data-testid="date-range-confirm"
         label="Confirm"
         size="small"
