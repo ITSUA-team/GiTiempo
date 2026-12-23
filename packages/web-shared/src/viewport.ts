@@ -1,24 +1,25 @@
 import { onBeforeUnmount, ref } from 'vue';
 
 const MOBILE_VIEWPORT_QUERY = '(max-width: 639px)';
+const COMPACT_VIEWPORT_QUERY = '(max-height: 480px)';
 
-export function useIsMobileViewport() {
-  const isMobileViewport = ref(false);
+function useMediaQueryFlag(query: string) {
+  const matchesQuery = ref(false);
 
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return isMobileViewport;
+    return matchesQuery;
   }
 
-  const mediaQueryList = window.matchMedia(MOBILE_VIEWPORT_QUERY);
+  const mediaQueryList = window.matchMedia(query);
 
-  const updateViewport = (matches: boolean): void => {
-    isMobileViewport.value = matches;
+  const updateMatches = (matches: boolean): void => {
+    matchesQuery.value = matches;
   };
 
-  updateViewport(mediaQueryList.matches);
+  updateMatches(mediaQueryList.matches);
 
   const handleChange = (event: MediaQueryListEvent): void => {
-    updateViewport(event.matches);
+    updateMatches(event.matches);
   };
 
   if (typeof mediaQueryList.addEventListener === 'function') {
@@ -28,7 +29,7 @@ export function useIsMobileViewport() {
       mediaQueryList.removeEventListener('change', handleChange);
     });
 
-    return isMobileViewport;
+    return matchesQuery;
   }
 
   mediaQueryList.addListener(handleChange);
@@ -37,5 +38,13 @@ export function useIsMobileViewport() {
     mediaQueryList.removeListener(handleChange);
   });
 
-  return isMobileViewport;
+  return matchesQuery;
+}
+
+export function useIsMobileViewport() {
+  return useMediaQueryFlag(MOBILE_VIEWPORT_QUERY);
+}
+
+export function useIsCompactViewport() {
+  return useMediaQueryFlag(COMPACT_VIEWPORT_QUERY);
 }

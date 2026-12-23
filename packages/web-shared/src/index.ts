@@ -13,6 +13,7 @@ export * from "./date-range-periods";
 export * from "./query";
 export * from "./router";
 export * from "./session-storage";
+export * from "./use-date-picker-panel-fit";
 export * from "./use-date-range-picker";
 export * from "./use-time-picker-keyboard";
 export * from "./validation";
