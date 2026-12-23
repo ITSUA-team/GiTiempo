@@ -1,10 +1,10 @@
 import type { ProjectResponse, TaskResponse } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
-import { focusManager, isCancelledError, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/vue-query";
+import { focusManager, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/vue-query";
 import { computed, nextTick, onScopeDispose, shallowRef, watch, type ComputedRef } from "vue";
 
 import { captureAuthoritativeReadRevision, getAuthoritativeRead } from "@/lib/authoritative-query-read";
-import { ProjectTaskAccessChangedError, ProjectTaskBatchError, readScopedProjectTasks, registerProjectTaskPage, runProjectTaskBatch } from "@/lib/project-task-batch";
+import { blockedTaskProjects, ProjectTaskAccessChangedError, ProjectTaskBatchError, readScopedProjectTasks, readTaskVisibleProjects, registerProjectTaskPage, runProjectTaskBatch, updateTaskProjectBlocks } from "@/lib/project-task-batch";
 import { getScopeKey, readProjectTasksQueryKey, readVisibleProjectsQueryKey, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import { USER_LIST_QUERY_POLICY } from "@/lib/query-policy";
 import { sortProjectTasks } from "@/lib/projects-page-helpers";
@@ -29,6 +29,9 @@ interface RefreshCycle {
   manual: boolean;
   corrective: boolean;
   focus: boolean;
+  discovering: boolean;
+  correctionIds: Set<string>;
+  visibilityRetry?: Set<string>;
 }
 
 export function useProjectsData({
@@ -41,12 +44,12 @@ export function useProjectsData({
   const queryClient = useQueryClient();
   const scopeKey = computed(() => getScopeKey(scope.value));
   let page = registerProjectTaskPage(queryClient, scope.value);
-  const blocked = shallowRef(new Set<string>());
-  const batchError = shallowRef<string | null>(null);
+  const blocked = shallowRef(blockedTaskProjects(queryClient, scope.value));
+  const batchError = shallowRef<string | null>(blocked.value.size ? "Project task access changed. Please retry." : null);
   const projectsQuery = useQuery({
     queryKey: computed(() => userProjectsKeys.visibleProjects(scope.value)),
     enabled,
-    queryFn: () => client.listVisibleProjects(),
+    queryFn: () => readTaskVisibleProjects(queryClient, scope.value, () => client.listVisibleProjects()),
     refetchOnWindowFocus: "always",
   });
   const discoveredProjects = computed(() =>
@@ -65,6 +68,7 @@ export function useProjectsData({
     }))),
   });
   let generation = 0;
+  let discoveryRevision = 0;
   let suppressManualVisibility = false;
   let cycle: RefreshCycle | null = null;
   let manualRefreshPromise: Promise<void> | null = null;
@@ -81,7 +85,22 @@ export function useProjectsData({
       manual,
       corrective,
       focus,
+      discovering: true,
+      correctionIds: new Set(),
     };
+  }
+
+  function setCycle(refresh: RefreshCycle | null) {
+    cycle = refresh;
+    page.setVisibilityRetry(refresh?.visibilityRetry);
+  }
+
+  function cancelPreexistingReads(refresh: RefreshCycle, includeVisibility = false) {
+    for (const query of refresh.preexisting.keys()) {
+      if (readProjectTasksQueryKey(query.queryKey) || (includeVisibility && readVisibleProjectsQueryKey(query.queryKey))) {
+        void queryClient.cancelQueries({ exact: true, queryKey: query.queryKey });
+      }
+    }
   }
 
   function finishManual() {
@@ -92,7 +111,13 @@ export function useProjectsData({
 
   const unsubscribeFocus = focusManager.subscribe((focused) => {
     if (!focused || !enabled.value) return;
-    cycle = beginCycle(manualRefreshPromise !== null, false, true);
+    const next = beginCycle(manualRefreshPromise !== null, cycle?.corrective ?? false, true);
+    if (cycle?.discovering) {
+      next.visibilityRetry = cycle.visibilityRetry;
+      next.correctionIds = cycle.correctionIds;
+    }
+    setCycle(next);
+    cancelPreexistingReads(next, true);
   });
 
   function findTaskQuery(project: ProjectResponse, requestScope = scope.value) {
@@ -110,6 +135,7 @@ export function useProjectsData({
   }
 
   function hideDeniedProjects(ids: string[]) {
+    updateTaskProjectBlocks(queryClient, scope.value, ids, true);
     blocked.value = new Set([...blocked.value, ...ids]);
     // Remove the denied visibility from the shared cache as well. A failed
     // corrective discovery must never restore this project's picker options.
@@ -120,12 +146,41 @@ export function useProjectsData({
     suppressManualVisibility = false;
   }
 
+  function startCorrection(ids: Set<string>) {
+    const next = beginCycle(false, true);
+    // Unchanged sibling reads still belong to the same visibility wave.
+    next.preexisting = cycle?.preexisting ?? new Map();
+    next.revision = cycle?.revision ?? next.revision;
+    next.visibilityRetry = ids;
+    setCycle(next);
+    const startedGeneration = generation;
+    // Let all slices of a single batch establish their verdict before discovery.
+    setTimeout(() => {
+      if (startedGeneration !== generation || cycle !== next || !enabled.value) return;
+      void projectsQuery.refetch({ cancelRefetch: false });
+    }, 0);
+  }
+
+  function handleAccessChange(projectId: string) {
+    hideDeniedProjects([projectId]);
+    batchError.value = "Project task access changed. Please retry.";
+    if (cycle?.discovering) {
+      if (cycle.corrective) {
+        cycle.visibilityRetry?.add(projectId);
+      } else {
+        cycle.correctionIds.add(projectId);
+      }
+      return;
+    }
+    if (!cycle?.corrective) startCorrection(new Set([projectId]));
+  }
+
   async function schedule(refresh: RefreshCycle | null, onlyIds?: Set<string>): Promise<void> {
     const requestScope = scope.value;
     const requestGeneration = generation;
     const isCurrent = () => requestGeneration === generation && enabled.value;
-    const projects = discoveredProjects.value;
-    reconcileProjects(projects);
+    const projects = discoveredProjects.value.filter((project) => !blocked.value.has(project.id));
+    reconcileProjects(discoveredProjects.value);
     const required: ProjectResponse[] = [];
     const reads: { project: ProjectResponse; promise: Promise<unknown> }[] = [];
     for (const project of projects) {
@@ -135,13 +190,8 @@ export function useProjectsData({
       const settled = query && refresh && getAuthoritativeRead(queryClient, query);
       const fresh = query && !query.isStaleByTime(USER_LIST_QUERY_POLICY.staleTime);
       const force = Boolean(refresh?.manual || (refresh?.focus && project.accessScope === "own-time"));
-      if (settled && settled.revision > refresh!.revision && (!previous || settled.promise !== previous)) {
-        if (settled.type === "error" && query!.state.error instanceof ProjectTaskAccessChangedError) {
-          reads.push({ project, promise: Promise.reject(query!.state.error) });
-        }
-        continue;
-      }
-      if (!force && fresh) continue;
+      if (settled && settled.revision > refresh!.revision && (!previous || settled.promise !== previous) &&
+          !(refresh?.corrective && query!.state.error instanceof ProjectTaskAccessChangedError)) continue;
       if (query?.state.fetchStatus !== "idle" && query?.promise) {
         if (!previous || previous !== query.promise) {
           reads.push({ project, promise: query.promise });
@@ -149,47 +199,25 @@ export function useProjectsData({
         }
         void queryClient.cancelQueries({ exact: true, queryKey: query.queryKey });
       }
+      if (!force && fresh) continue;
       required.push(project);
     }
     const batch = runProjectTaskBatch(queryClient, client, requestScope, required);
     required.forEach((project, index) => reads.push({ project, promise: batch[index]! }));
     page.ready();
-    const results = await Promise.allSettled(reads.map((read) => read.promise));
+    await Promise.allSettled(reads.map((read) => read.promise));
     if (!isCurrent() || (refresh && cycle !== refresh)) return;
-    const denied: string[] = [];
-    const authorizationFailed: string[] = [];
-    results.forEach((result, index) => {
-      if (result.status !== "rejected" || isCancelledError(result.reason)) return;
-      const project = reads[index]!.project;
-      if (findTaskQuery(project, requestScope)?.state.error !== result.reason) return;
-      if (result.reason instanceof ProjectTaskAccessChangedError) denied.push(project.id);
-      if (result.reason instanceof ProjectTaskBatchError && result.reason.denied) authorizationFailed.push(project.id);
-    });
-    if (authorizationFailed.length) {
-      batchError.value = "Could not load project tasks. Please retry.";
-      blocked.value = new Set([...blocked.value, ...authorizationFailed]);
-    }
-    if (denied.length) {
-      hideDeniedProjects(denied);
-      if (!refresh?.corrective) {
-        const next = beginCycle(false, true);
-        cycle = next;
-        await projectsQuery.refetch({ cancelRefetch: false });
-        return;
-      }
-      batchError.value = "Project task access changed. Please retry.";
-    }
     if (refresh && cycle === refresh) {
-      // An invalidation can replace just one slice while the manual refresh
-      // is still waiting on another slice. Join its current owner before
-      // resolving the refresh's caller.
-      const replaced = reads.filter((read, index) => {
-        const result = results[index];
-        return result?.status === "rejected" && isCancelledError(result.reason);
-      }).map(({ project }) => project.id);
-      if (replaced.length) await schedule(null, new Set(replaced));
+      // Join a queued or active invalidation replacement, never restart a
+      // replacement whose server result (including failure) already settled.
+      const queued = new Set(reads.map(({ project }) => project.id).filter((id) => pendingInvalidations.delete(id)));
+      if (queued.size) await schedule(null, queued);
+      await Promise.allSettled(reads.flatMap(({ project }) => {
+        const query = findTaskQuery(project, requestScope);
+        return query?.state.fetchStatus !== "idle" && query?.promise ? [query.promise] : [];
+      }));
       if (cycle !== refresh || !isCurrent()) return;
-      cycle = null;
+      setCycle(null);
       finishManual();
     }
   }
@@ -202,17 +230,17 @@ export function useProjectsData({
     setTimeout(() => {
       invalidationScheduled = false;
       if (startedGeneration !== generation || !enabled.value) return;
+      if (projectsQuery.isFetching.value || cycle?.discovering) return;
       const ids = pendingInvalidations;
       pendingInvalidations = new Set();
-      if (projectsQuery.isFetching.value) return;
-      void schedule(null, ids);
+      if (ids.size) void schedule(null, ids);
     }, 0);
   }
 
   function bindPageRefresh() {
     page.setRefresh(async (ids) => {
+      if (projectsQuery.isFetching.value || cycle?.discovering) return;
       ids.forEach((id) => pendingInvalidations.delete(id));
-      if (projectsQuery.isFetching.value) return;
       await schedule(null, ids);
     });
   }
@@ -220,22 +248,33 @@ export function useProjectsData({
 
   const unsubscribeProjects = queryClient.getQueryCache().subscribe((event) => {
     const task = readProjectTasksQueryKey(event.query.queryKey);
-    if (task && getScopeKey(task.scope) === scopeKey.value && event.type === "updated" && event.action.type === "invalidate") {
-      if (event.query.state.fetchStatus !== "idle") {
-        void queryClient.cancelQueries({ exact: true, queryKey: event.query.queryKey });
-        // Cancellation reverts the fetch snapshot, which predates this invalidation.
-        event.query.setState({ isInvalidated: true });
+    if (task && getScopeKey(task.scope) === scopeKey.value && event.type === "updated") {
+      if (event.action.type === "invalidate") {
+        if (event.query.state.fetchStatus !== "idle") {
+          void queryClient.cancelQueries({ exact: true, queryKey: event.query.queryKey });
+          // Cancellation reverts the fetch snapshot, which predates this invalidation.
+          event.query.setState({ isInvalidated: true });
+        }
+        scheduleInvalidation(task.projectId);
       }
-      scheduleInvalidation(task.projectId);
+      if (event.action.type === "error" && enabled.value &&
+          queryClient.getQueryData<ProjectResponse[]>(userProjectsKeys.visibleProjects(scope.value))?.some((project) =>
+            project.id === task.projectId && project.accessScope === task.accessScope && project.isActive)) {
+        if (event.action.error instanceof ProjectTaskAccessChangedError) handleAccessChange(task.projectId);
+        if (event.action.error instanceof ProjectTaskBatchError && event.action.error.denied) {
+          blocked.value = new Set([...blocked.value, task.projectId]);
+          batchError.value = "Could not load project tasks. Please retry.";
+        }
+      }
       return;
     }
     const requestScope = readVisibleProjectsQueryKey(event.query.queryKey);
     if (!requestScope || getScopeKey(requestScope) !== scopeKey.value) return;
     if (event.type === "removed") {
       generation++;
-      cycle = null;
-      blocked.value = new Set();
-      batchError.value = null;
+      setCycle(null);
+      blocked.value = blockedTaskProjects(queryClient, scope.value);
+      batchError.value = blocked.value.size ? "Project task access changed. Please retry." : null;
       projectAccessScopes.clear();
       pendingInvalidations.clear();
       page.dispose(true);
@@ -246,33 +285,45 @@ export function useProjectsData({
     }
     if (event.type !== "updated") return;
     if (event.action.type === "error") {
-      cycle = null;
+      setCycle(null);
       page.ready();
       finishManual();
       return;
     }
     if (event.action.type !== "success" || (event.action.manual && suppressManualVisibility)) return;
     const manual = event.action.manual;
-    const refresh = cycle ?? beginCycle();
-    cycle = refresh;
-    const startedGeneration = generation;
-    const version = event.query.state.dataUpdateCount;
-    void nextTick().then(() => {
-      if (generation !== startedGeneration || cycle !== refresh || !enabled.value ||
-          event.query.state.dataUpdateCount !== version) return;
-      if (!manual) {
-        blocked.value = new Set();
-        batchError.value = null;
+    if (manual && cycle) return;
+    const refresh = manual ? null : cycle ?? beginCycle();
+    if (refresh) {
+      refresh.discovering = false;
+      if (refresh.visibilityRetry) {
+        updateTaskProjectBlocks(queryClient, scope.value,
+          refresh.visibilityRetry, false);
+        refresh.visibilityRetry = undefined;
       }
+      blocked.value = blockedTaskProjects(queryClient, scope.value);
+      batchError.value = blocked.value.size ? "Project task access changed. Please retry." : null;
+      if (refresh.correctionIds.size) {
+        startCorrection(refresh.correctionIds);
+        return;
+      }
+      setCycle(refresh);
+      pendingInvalidations.clear();
+    }
+    const startedGeneration = generation;
+    const revision = ++discoveryRevision;
+    void nextTick().then(() => {
+      if (generation !== startedGeneration || (refresh && cycle !== refresh) || !enabled.value ||
+          discoveryRevision !== revision) return;
       void schedule(refresh);
     });
   });
 
   watch(scopeKey, () => {
     generation++;
-    cycle = null;
-    blocked.value = new Set();
-    batchError.value = null;
+    setCycle(null);
+    blocked.value = blockedTaskProjects(queryClient, scope.value);
+    batchError.value = blocked.value.size ? "Project task access changed. Please retry." : null;
     page.dispose(true);
     page = registerProjectTaskPage(queryClient, scope.value);
     bindPageRefresh();
@@ -282,7 +333,7 @@ export function useProjectsData({
   }, { flush: "sync" });
   onScopeDispose(() => {
     generation++;
-    cycle = null;
+    setCycle(null);
     page.dispose();
     finishManual();
     unsubscribeFocus();
@@ -358,7 +409,10 @@ export function useProjectsData({
 
   function loadPage(): Promise<void> {
     if (manualRefreshPromise) return manualRefreshPromise;
-    cycle = beginCycle(true);
+    const next = beginCycle(true);
+    next.visibilityRetry = blockedTaskProjects(queryClient, scope.value);
+    setCycle(next);
+    cancelPreexistingReads(next);
     manualRefreshPromise = new Promise<void>((resolve) => { completeManual = resolve; });
     const promise = manualRefreshPromise;
     void projectsQuery.refetch({ cancelRefetch: false });

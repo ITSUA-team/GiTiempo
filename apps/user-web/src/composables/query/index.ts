@@ -1,4 +1,4 @@
-import { refreshProjectTaskPage } from "@/lib/project-task-batch";
+import { readTaskVisibleProjects, refreshProjectTaskPage } from "@/lib/project-task-batch";
 import { useMutation, useQuery, useQueryClient, type PlaceholderDataFunction } from "@tanstack/vue-query";
 import type {
   CreateManualTimeEntryInput,
@@ -624,17 +624,19 @@ export const useRecentOwnTimeEntriesQuery = (
 
 export const useVisibleProjectsQuery = (
   options: UseVisibleProjectsQueryOptions,
-) =>
-  useQuery({
+) => {
+  const queryClient = useQueryClient();
+  return useQuery({
     queryKey: computed(
       () =>
         toValue(options.queryKey) ??
         userProjectsKeys.visibleProjects(toValue(options.scope)),
     ),
     enabled: computed(() => isQueryEnabled(options)),
-    queryFn: () => options.client.listVisibleProjects(),
+    queryFn: () => readTaskVisibleProjects(queryClient, toValue(options.scope), () => options.client.listVisibleProjects()),
     refetchOnWindowFocus: "always",
   });
+};
 
 export const useCreateManualTimeEntryMutation = (
   options: UseCreateManualTimeEntryMutationOptions,

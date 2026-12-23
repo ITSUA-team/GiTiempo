@@ -6,10 +6,11 @@ import { type Query, type QueryClient, type QueryKey } from "@tanstack/vue-query
 import { getAuthoritativeRead } from "./authoritative-query-read";
 import { getScopeKey, readProjectTasksQueryKey, userProjectsKeys, type UserServerStateScope, type EligibleLastEntryRefreshWave } from "./query-keys";
 import { USER_LIST_QUERY_POLICY } from "./query-policy";
+import type { TaskLookupAccess } from "./task-lookup-access";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
 
 export class ProjectTaskAccessChangedError extends ApiError {
-  constructor() {
+  constructor(readonly batch = false) {
     super("Project task access has changed. Please retry.", { status: 404 });
   }
 }
@@ -38,6 +39,7 @@ interface PageLoad {
   finish: () => void;
   reads: Map<string, Read>;
   refresh?: (ids: Set<string>) => Promise<void>;
+  visibilityRetry?: ReadonlySet<string>;
 }
 
 const pages = new WeakMap<QueryClient, Map<string, PageLoad>>();
@@ -62,6 +64,7 @@ export function registerProjectTaskPage(client: QueryClient, scope: UserServerSt
   return {
     ready: finish,
     setRefresh(refresh: PageLoad["refresh"]) { page.refresh = refresh; },
+    setVisibilityRetry(ids: PageLoad["visibilityRetry"]) { page.visibilityRetry = ids; },
     dispose(cancelPending = false) {
       if (cancelPending) {
         for (const read of page.reads.values()) {
@@ -74,6 +77,40 @@ export function registerProjectTaskPage(client: QueryClient, scope: UserServerSt
       if (byScope.get(key) === page) byScope.delete(key);
     },
   };
+}
+
+export function blockedTaskProjects(client: QueryClient, scope: UserServerStateScope): Set<string> {
+  return new Set(Object.keys(client.getQueryData<TaskLookupAccess>(userProjectsKeys.taskLookupAccess(scope))?.blockedProjects ?? {}));
+}
+
+export function updateTaskProjectBlocks(
+  client: QueryClient,
+  scope: UserServerStateScope,
+  ids: Iterable<string>,
+  block: boolean,
+): void {
+  const key = userProjectsKeys.taskLookupAccess(scope);
+  const previous = client.getQueryData<TaskLookupAccess>(key);
+  const blocked = { ...previous?.blockedProjects };
+  for (const id of ids) {
+    if (block) blocked[id] = true;
+    else delete blocked[id];
+  }
+  if (!previous && !Object.keys(blocked).length) return;
+  const next: TaskLookupAccess = { projects: {}, deniedTaskIds: {}, ...previous, blockedProjects: blocked };
+  if (!Object.keys(blocked).length) delete next.blockedProjects;
+  client.setQueryData(key, next);
+}
+
+export async function readTaskVisibleProjects(
+  client: QueryClient,
+  scope: UserServerStateScope,
+  fetch: () => Promise<ProjectResponse[]>,
+): Promise<ProjectResponse[]> {
+  const projects = await fetch();
+  const retry = getPage(client, scope)?.visibilityRetry;
+  const blocked = blockedTaskProjects(client, scope);
+  return blocked.size ? projects.filter((project) => !blocked.has(project.id) || retry?.has(project.id)) : projects;
 }
 
 const keyOf = (key: QueryKey) => JSON.stringify(key);
@@ -168,7 +205,7 @@ export function runProjectTaskBatch(
     const slice = transport.then(({ results }) => {
       const result = results.find((item) => item.projectId.toLowerCase() === project.id.toLowerCase());
       if (!result || "unavailable" in result || result.accessScope !== project.accessScope) {
-        throw new ProjectTaskAccessChangedError();
+        throw new ProjectTaskAccessChangedError(true);
       }
       return result.tasks;
     });

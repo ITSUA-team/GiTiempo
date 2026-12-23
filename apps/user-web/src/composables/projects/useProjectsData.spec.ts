@@ -64,6 +64,17 @@ function createTask(
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function group(project: ProjectResponse, tasks: TaskResponse[]): BatchProjectTasksResponse["results"][number] {
+  return { projectId: project.id, accessScope: project.accessScope, tasks };
+}
+
 function mountProjectsData(input: {
   client: TimeEntriesClient;
   onLoadTasksError?: (message: string) => void;
@@ -183,24 +194,57 @@ describe("useProjectsData", () => {
     },
   );
 
-  it("rejects a malformed final batch group before writing any task collections or lookup grants", async () => {
+  const invalidResponseKinds = [
+    "missing project",
+    "duplicate project",
+    "unrequested project",
+    "hybrid final group",
+    "extra envelope field",
+    "extra group field",
+    "duplicate task",
+    "task ID repeated across groups",
+    "inactive task",
+    "wrong workspace",
+    "wrong project",
+    "wrong scope",
+  ] as const;
+
+  it.each(invalidResponseKinds)("rejects an invalid batch (%s) before publishing any collection or lookup grant", async (kind) => {
     const queryClient = createTestQueryClient();
     const workspaceId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9000";
     const projectA = { ...createProject("project"), id: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001", workspaceId };
     const projectB = { ...createProject("project"), id: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002", workspaceId };
+    const otherId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9005";
     const task = {
-      ...createTask("Visible task", "project"),
+      ...createTask("Visible task A", "project"),
       id: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003",
       workspaceId,
       projectId: projectA.id,
     };
+    const otherTask = {
+      ...task,
+      title: "Visible task B",
+      id: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9004",
+      projectId: projectB.id,
+    };
+    const firstGroup = { projectId: projectA.id, accessScope: "project", tasks: [task] };
+    const secondGroup = { projectId: projectB.id, accessScope: "project", tasks: [otherTask] };
+    const malformedBodies: Record<(typeof invalidResponseKinds)[number], unknown> = {
+      "missing project": { results: [firstGroup] },
+      "duplicate project": { results: [firstGroup, secondGroup, { ...firstGroup, tasks: [] }] },
+      "unrequested project": { results: [firstGroup, secondGroup, { projectId: otherId, unavailable: true }] },
+      "hybrid final group": { results: [firstGroup, { ...secondGroup, unavailable: true }] },
+      "extra envelope field": { results: [firstGroup, secondGroup], extra: true },
+      "extra group field": { results: [firstGroup, { ...secondGroup, extra: true }] },
+      "duplicate task": { results: [firstGroup, { ...secondGroup, tasks: [otherTask, otherTask] }] },
+      "task ID repeated across groups": { results: [firstGroup, { ...secondGroup, tasks: [{ ...otherTask, id: task.id }] }] },
+      "inactive task": { results: [firstGroup, { ...secondGroup, tasks: [{ ...otherTask, isActive: false }] }] },
+      "wrong workspace": { results: [firstGroup, { ...secondGroup, tasks: [{ ...otherTask, workspaceId: otherId }] }] },
+      "wrong project": { results: [firstGroup, { ...secondGroup, tasks: [{ ...otherTask, projectId: projectA.id }] }] },
+      "wrong scope": { results: [firstGroup, { ...secondGroup, accessScope: "own-time" }] },
+    };
     const fetchFn = vi.fn<typeof fetch>(async (path) => {
-      const payload = path === "/projects" ? [projectA, projectB] : {
-        results: [
-          { projectId: projectA.id, accessScope: "project", tasks: [task] },
-          { projectId: projectB.id, accessScope: "project", tasks: [task] },
-        ],
-      };
+      const payload = path === "/projects" ? [projectA, projectB] : malformedBodies[kind];
       return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
     });
     const client = createTimeEntriesClient({
@@ -212,14 +256,30 @@ describe("useProjectsData", () => {
       }),
     });
     const actualScope = ref({ ...scope, workspaceId });
+    const collectionKeys = [projectA.id, projectB.id, otherId].flatMap((id) =>
+      (["project", "own-time"] as const).map((accessScope) =>
+        userProjectsKeys.projectTasks(actualScope.value, id, accessScope),
+      ),
+    );
+    const accessKey = userProjectsKeys.taskLookupAccess(actualScope.value);
+    const watched = new Set([...collectionKeys, accessKey].map((key) => JSON.stringify(key)));
+    const publication = vi.fn();
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success" &&
+          watched.has(JSON.stringify(event.query.queryKey))) publication();
+    });
     const { data, wrapper } = mountProjectsData({ client, queryClient, currentScope: actualScope });
-    await vi.waitFor(() => expect(data.requestErrorMessage.value).toBeTruthy());
-    for (const project of [projectA, projectB]) {
-      expect(queryClient.getQueryData(userProjectsKeys.projectTasks(actualScope.value, project.id, "project"))).toBeUndefined();
+    try {
+      await vi.waitFor(() => expect(data.requestErrorMessage.value).toBeTruthy());
+      await flushPromises();
+      for (const key of collectionKeys) expect(queryClient.getQueryData(key)).toBeUndefined();
+      expect(queryClient.getQueryData(accessKey)).toBeUndefined();
+      expect(publication).not.toHaveBeenCalled();
+      expect(fetchFn.mock.calls.map(([path]) => path)).toEqual(["/projects", "/tasks/batch-read"]);
+    } finally {
+      unsubscribe();
+      wrapper.unmount();
     }
-    expect(queryClient.getQueryData(userProjectsKeys.taskLookupAccess(actualScope.value))).toBeUndefined();
-    expect(fetchFn.mock.calls.map(([path]) => path)).toEqual(["/projects", "/tasks/batch-read"]);
-    wrapper.unmount();
   });
 
   it.each([false, true])("retains a current batch for B when A is independently invalidated (old settles first=%s)", async (oldFirst) => {
@@ -1196,18 +1256,9 @@ describe("useProjectsData", () => {
     await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(2));
     focusManager.setFocused(false);
     focusManager.setFocused(true);
-    // Match the timer's replacement of a visibility read predating focus.
-    const projectsKey = userProjectsKeys.visibleProjects(scope);
-    await queryClient.cancelQueries({ queryKey: projectsKey, exact: true });
-    const replacement = queryClient.fetchQuery({
-      queryKey: projectsKey,
-      queryFn: () => client.listVisibleProjects(),
-      staleTime: 0,
-    });
     await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(3));
     expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
     resolveFocusProjects([]);
-    await replacement;
     await manualRefresh;
     resolveManualProjects([project]);
     await flushPromises();
@@ -1365,4 +1416,459 @@ describe("useProjectsData", () => {
     expect(wrapper.text()).toContain("Current task");
     wrapper.unmount();
   });
+  it.each(["success", "failure"] as const)("ignores a pre-focus batch settling before the new visibility read (%s)", async (outcome) => {
+    const queryClient = createTestQueryClient();
+    const project = { ...createProject("own-time"), source: "manual" as const };
+    const former = createTask("Previously confirmed task", "own-time");
+    const revoked = createTask("Unconfirmed late task", "own-time");
+    const previousBatch = deferred<BatchProjectTasksResponse>();
+    const focusDiscovery = deferred<ProjectResponse[]>();
+    const replacementBatch = deferred<BatchProjectTasksResponse>();
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce({ results: [group(project, [former])] })
+      .mockImplementationOnce(() => previousBatch.promise)
+      .mockImplementationOnce(() => replacementBatch.promise);
+    const client = {
+      listVisibleProjects: vi.fn<TimeEntriesClient["listVisibleProjects"]>()
+        .mockResolvedValueOnce([project])
+        .mockResolvedValueOnce([project])
+        .mockImplementationOnce(() => focusDiscovery.promise),
+      listProjectTasks: vi.fn(),
+      listProjectTasksBatch,
+    } as unknown as TimeEntriesClient;
+    const { data, picker, wrapper } = mountProjectsData({ client, queryClient, withPicker: true });
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain(former.title));
+      const manual = data.loadPage();
+      await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(2));
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(3));
+      previousBatch.resolve({ results: [group(project, [revoked])] });
+      await flushPromises();
+      expect(wrapper.text()).not.toContain(revoked.title);
+      const lookup = queryClient.getQueryData<TaskLookupAccess>(userProjectsKeys.taskLookupAccess(scope));
+      expect(maySuggestHistoricalTask(lookup, project, revoked.id)).toBe(false);
+      if (outcome === "failure") {
+        focusDiscovery.reject(new Error("Visibility unavailable"));
+        await manual;
+        await vi.waitFor(() => expect(data.requestErrorMessage.value).toBe("Visibility unavailable"));
+        expect(wrapper.text()).toContain(former.title);
+        const result = await picker!.loadProjectTaskOptions(project.id);
+        expect(result.taskOptions.map(({ id }) => id)).toEqual([former.id]);
+        expect(listProjectTasksBatch).toHaveBeenCalledTimes(2);
+      } else {
+        focusDiscovery.resolve([project]);
+        await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(3));
+        replacementBatch.resolve({ results: [group(project, [])] });
+        await manual;
+        await vi.waitFor(() => expect(wrapper.text()).not.toContain(former.title));
+      }
+      expect(wrapper.text()).not.toContain(revoked.title);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("retains a failed replacement before the independent original batch slice settles", async () => {
+    const queryClient = createTestQueryClient();
+    const a = createProject("project");
+    const b = { ...createProject("project"), id: "project-2", name: "Project B" };
+    const old = deferred<BatchProjectTasksResponse>();
+    const replacement = deferred<BatchProjectTasksResponse>();
+    const groupB = group(b, [{ ...createTask("Valid task B", "project"), projectId: b.id }]);
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockImplementationOnce(() => old.promise)
+      .mockImplementationOnce(() => replacement.promise)
+      .mockRejectedValue(new Error("Unexpected automatic retry"));
+    const client = {
+      listVisibleProjects: vi.fn(async () => [a, b]),
+      listProjectTasks: vi.fn(),
+      listProjectTasksBatch,
+    } as unknown as TimeEntriesClient;
+    const { data, wrapper } = mountProjectsData({ client, queryClient });
+    try {
+      await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(1));
+      await queryClient.invalidateQueries({
+        queryKey: userProjectsKeys.projectTasks(scope, a.id, "project"),
+        exact: true,
+        refetchType: "none",
+      });
+      await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(2));
+      replacement.reject(new Error("Replacement unavailable"));
+      await vi.waitFor(() => expect(data.taskLoadErrors.value[a.id]).toBe("Replacement unavailable"));
+      old.resolve({ results: [group(a, [createTask("Obsolete task A", "project")]), groupB] });
+      await vi.waitFor(() => expect(wrapper.text()).toContain("Valid task B"));
+      await flushPromises();
+      expect(wrapper.text()).not.toContain("Obsolete task A");
+      expect(data.taskLoadErrors.value[a.id]).toBe("Replacement unavailable");
+      expect(queryClient.getQueryData(userProjectsKeys.projectTasks(scope, a.id, "project"))).toBeUndefined();
+      expect(listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [a.id]]);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["discovery failed", "persistent mismatch"] as const)("keeps an unavailable project blocked across automatic focus and remount until explicit retry (%s)", async (outcome) => {
+    const queryClient = createTestQueryClient();
+    const a = createProject("project");
+    const b = { ...createProject("own-time"), id: "project-2", name: "Project B", source: "manual" as const };
+    const taskA = createTask("Unchanged task A", "project");
+    const taskB = { ...createTask("Revoked task B", "own-time"), projectId: b.id };
+    const recovered = { ...createTask("Authorized replacement B", "own-time"), projectId: b.id };
+    const denied = { projectId: b.id, unavailable: true } as const;
+    const listVisibleProjects = vi.fn<TimeEntriesClient["listVisibleProjects"]>()
+      .mockResolvedValueOnce([a, b])
+      .mockResolvedValueOnce([a, b]);
+    if (outcome === "discovery failed") listVisibleProjects.mockRejectedValueOnce(new Error("Correction failed"));
+    else listVisibleProjects.mockResolvedValueOnce([a, b]);
+    listVisibleProjects.mockResolvedValue([a, b]);
+
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce({ results: [group(a, [taskA]), group(b, [taskB])] })
+      .mockResolvedValueOnce({ results: [denied] });
+    if (outcome === "persistent mismatch") listProjectTasksBatch.mockResolvedValueOnce({ results: [denied] });
+    let manualRetry = false;
+    listProjectTasksBatch.mockImplementation(async (ids) => ({
+      results: ids.map((id) => id === a.id ? group(a, [taskA]) : manualRetry ? group(b, [recovered]) : denied),
+    }));
+    const client = {
+      listVisibleProjects,
+      listProjectTasks: vi.fn<TimeEntriesClient["listProjectTasks"]>(),
+      listProjectTasksBatch,
+      listOwnEntries: vi.fn(async () => ({
+        items: [{
+          project: { id: b.id, name: b.name },
+          task: { id: taskB.id, title: taskB.title },
+          taskId: taskB.id,
+        } as TimeEntryResponse],
+        meta: { limit: 1, page: 1, total: 1, totalPages: 1 },
+      })),
+    } as unknown as TimeEntriesClient;
+    let mounted = mountProjectsData({ client, queryClient, withPicker: true });
+    try {
+      await vi.waitFor(() => expect(mounted.wrapper.text()).toContain(taskB.title));
+      const initial = await mounted.picker!.loadProjectTaskOptions(b.id);
+      expect(initial.taskOptions.map(({ id }) => id)).toEqual([taskB.id]);
+      await expect(loadIdleTimerContexts({ client, queryClient, scope })).resolves.toMatchObject({
+        lastTrackedContext: { taskId: taskB.id, taskTitle: taskB.title, projectId: b.id },
+      });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => {
+        expect(listVisibleProjects).toHaveBeenCalledTimes(3);
+        expect(mounted.data.requestErrorMessage.value).toBeTruthy();
+        expect(mounted.wrapper.text()).not.toContain(taskB.title);
+        expect(mounted.data.visibleProjects.value.map(({ id }) => id)).toEqual([a.id]);
+      });
+      const before = listProjectTasksBatch.mock.calls.length;
+      const assertHidden = async () => {
+        expect(mounted.data.visibleProjects.value.map(({ id }) => id)).toEqual([a.id]);
+        const shared = queryClient.getQueryData<ProjectResponse[]>(userProjectsKeys.visibleProjects(scope));
+        expect(shared?.map(({ id }) => id)).toEqual([a.id]);
+        expect(mounted.wrapper.text()).not.toContain(taskB.title);
+        expect(mounted.wrapper.text()).toContain(taskA.title);
+        const grants = queryClient.getQueryData<TaskLookupAccess>(userProjectsKeys.taskLookupAccess(scope));
+        expect(maySuggestHistoricalTask(grants, b, taskB.id)).toBe(false);
+        await expect(mounted.picker!.loadProjectTaskOptions(b.id)).rejects.toThrow();
+        await expect(loadIdleTimerContexts({ client, queryClient, scope })).resolves.toMatchObject({
+          lastTrackedContext: null,
+        });
+        expect(listProjectTasksBatch).toHaveBeenCalledTimes(before);
+        expect(client.listProjectTasks).not.toHaveBeenCalled();
+      };
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(listVisibleProjects).toHaveBeenCalledTimes(4));
+      await flushPromises();
+      await assertHidden();
+
+      mounted.wrapper.unmount();
+      mounted = mountProjectsData({ client, queryClient, withPicker: true });
+      await flushPromises();
+      await assertHidden();
+
+      manualRetry = true;
+      await mounted.data.loadPage();
+      await vi.waitFor(() => expect(mounted.wrapper.text()).toContain(recovered.title));
+      expect(mounted.wrapper.text()).not.toContain(taskB.title);
+      expect((await mounted.picker!.loadProjectTaskOptions(b.id)).taskOptions.map(({ id }) => id)).toEqual([recovered.id]);
+      expect(listProjectTasksBatch.mock.calls.slice(before).map(([ids]) => ids)).toEqual([[a.id, b.id]]);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+    } finally {
+      mounted.wrapper.unmount();
+    }
+  });
+
+  it("does not complete either manual refresh waiter using a manual visibility cache patch", async () => {
+    const queryClient = createTestQueryClient();
+    const a = createProject("project");
+    const b = { ...createProject("own-time"), id: "project-2", name: "Project B" };
+    const c = { ...createProject("project"), id: "project-3", name: "Project C" };
+    const discovery = deferred<ProjectResponse[]>();
+    const batch = deferred<BatchProjectTasksResponse>();
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce({ results: [group(a, []), group(b, [])] })
+      .mockImplementationOnce(() => batch.promise)
+      .mockRejectedValue(new Error("Unexpected extra batch"));
+    const client = {
+      listVisibleProjects: vi.fn<TimeEntriesClient["listVisibleProjects"]>()
+        .mockResolvedValueOnce([a, b])
+        .mockImplementationOnce(() => discovery.promise),
+      listProjectTasks: vi.fn(),
+      listProjectTasksBatch,
+    } as unknown as TimeEntriesClient;
+    const { data, wrapper } = mountProjectsData({ client, queryClient });
+    try {
+      await vi.waitFor(() => expect(data.hasLoadedContent.value).toBe(true));
+      const firstDone = vi.fn();
+      const secondDone = vi.fn();
+      const first = data.loadPage().then(firstDone);
+      const second = data.loadPage().then(secondDone);
+      await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(2));
+      queryClient.setQueryData(userProjectsKeys.visibleProjects(scope), [a, b]);
+      await flushPromises();
+      expect(listProjectTasksBatch).toHaveBeenCalledTimes(1);
+      expect(firstDone).not.toHaveBeenCalled();
+      expect(secondDone).not.toHaveBeenCalled();
+      discovery.resolve([a, c]);
+      await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(2));
+      expect(listProjectTasksBatch.mock.calls[1]?.[0]).toEqual([a.id, c.id]);
+      expect(firstDone).not.toHaveBeenCalled();
+      expect(secondDone).not.toHaveBeenCalled();
+      batch.resolve({ results: [group(a, []), group(c, [])] });
+      await Promise.all([first, second]);
+      expect(firstDone).toHaveBeenCalledTimes(1);
+      expect(secondDone).toHaveBeenCalledTimes(1);
+      expect(data.visibleProjects.value.map(({ id }) => id)).toEqual([a.id, c.id]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keeps a second corrective denial hidden when it arrives after Projects unmounts", async () => {
+    const queryClient = createTestQueryClient();
+    const a = createProject("project");
+    const b = { ...createProject("own-time"), id: "project-2", name: "Project B" };
+    const taskA = createTask("Independent task", "project");
+    const taskB = { ...createTask("Former task B", "own-time"), projectId: b.id };
+    const restored = { ...createTask("Restored task B", "own-time"), projectId: b.id };
+    const denied = { results: [{ projectId: b.id, unavailable: true as const }] };
+    const correctiveBatch = deferred<BatchProjectTasksResponse>();
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce({ results: [group(a, [taskA]), group(b, [taskB])] })
+      .mockResolvedValueOnce(denied)
+      .mockImplementationOnce(() => correctiveBatch.promise)
+      .mockResolvedValueOnce({ results: [group(a, [taskA]), group(b, [restored])] });
+    const client = {
+      listVisibleProjects: vi.fn(async () => [a, b]),
+      listProjectTasks: vi.fn(),
+      listProjectTasksBatch,
+    } as unknown as TimeEntriesClient;
+    let mounted: ReturnType<typeof mountProjectsData> | undefined = mountProjectsData({ client, queryClient, withPicker: true });
+    const cacheVisibleIds = () => queryClient.getQueryData<ProjectResponse[]>(userProjectsKeys.visibleProjects(scope))?.map(({ id }) => id);
+    try {
+      await vi.waitFor(() => expect(mounted!.wrapper.text()).toContain(taskB.title));
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(3));
+      mounted.wrapper.unmount();
+      mounted = undefined;
+      correctiveBatch.resolve(denied);
+      await vi.waitFor(() => expect(cacheVisibleIds()).toEqual([a.id]));
+      expect(maySuggestHistoricalTask(queryClient.getQueryData(userProjectsKeys.taskLookupAccess(scope)), b, taskB.id)).toBe(false);
+      mounted = mountProjectsData({ client, queryClient, withPicker: true });
+      await vi.waitFor(() => expect(mounted!.wrapper.text()).toContain(taskA.title));
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(4));
+      await flushPromises();
+      expect(cacheVisibleIds()).toEqual([a.id]);
+      expect(mounted.wrapper.text()).not.toContain(taskB.title);
+      expect(mounted.data.requestErrorMessage.value).toBeTruthy();
+      await expect(mounted.picker!.loadProjectTaskOptions(b.id)).rejects.toThrow();
+      expect(listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [b.id], [b.id]]);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+      await mounted.data.loadPage();
+      await vi.waitFor(() => expect(mounted!.wrapper.text()).toContain(restored.title));
+      expect(mounted.wrapper.text()).not.toContain(taskB.title);
+      expect(listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [b.id], [b.id], [a.id, b.id]]);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+    } finally {
+      mounted?.wrapper.unmount();
+    }
+  });
+
+  it("hides an unavailable project and begins correction before an independent same-focus read finishes", async () => {
+    const queryClient = createTestQueryClient();
+    const a = { ...createProject("own-time"), source: "manual" as const };
+    const b = { ...createProject("own-time"), id: "project-2", name: "Project B", source: "manual" as const };
+    const oldA = createTask("Revoked task A", "own-time");
+    const oldB = { ...createTask("Task B", "own-time"), projectId: b.id };
+    const readB = deferred<TaskResponse[]>();
+    const focusDiscovery = deferred<ProjectResponse[]>();
+    const correction = deferred<ProjectResponse[]>();
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce({ results: [group(a, [oldA]), group(b, [oldB])] })
+      .mockResolvedValueOnce({ results: [{ projectId: a.id, unavailable: true }] });
+    const client = {
+      listVisibleProjects: vi.fn<TimeEntriesClient["listVisibleProjects"]>()
+        .mockResolvedValueOnce([a, b])
+        .mockImplementationOnce(() => focusDiscovery.promise)
+        .mockImplementationOnce(() => correction.promise),
+      listProjectTasks: vi.fn<TimeEntriesClient["listProjectTasks"]>(() => readB.promise),
+      listProjectTasksBatch,
+    } as unknown as TimeEntriesClient;
+    const { data, picker, wrapper } = mountProjectsData({ client, queryClient, withPicker: true });
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain(oldA.title));
+      expect((await picker!.loadProjectTaskOptions(a.id)).taskOptions.map(({ id }) => id)).toEqual([oldA.id]);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(2));
+      const rawKey = userProjectsKeys.projectTasks(scope, b.id, b.accessScope);
+      const independent = queryClient.fetchQuery({ queryKey: rawKey, queryFn: () => client.listProjectTasks(b.id), staleTime: 0 });
+      const settled = vi.fn();
+      const observed = independent.then(settled, settled);
+      focusDiscovery.resolve([a, b]);
+      await vi.waitFor(() => {
+        expect(data.visibleProjects.value.map(({ id }) => id)).toEqual([b.id]);
+        expect(client.listVisibleProjects).toHaveBeenCalledTimes(3);
+      });
+      expect(settled).not.toHaveBeenCalled();
+      expect(wrapper.text()).not.toContain(oldA.title);
+      expect(wrapper.text()).toContain(oldB.title);
+      expect(queryClient.getQueryData<ProjectResponse[]>(userProjectsKeys.visibleProjects(scope))?.map(({ id }) => id)).toEqual([b.id]);
+      expect(maySuggestHistoricalTask(queryClient.getQueryData(userProjectsKeys.taskLookupAccess(scope)), a, oldA.id)).toBe(false);
+      await expect(picker!.loadProjectTaskOptions(a.id)).rejects.toThrow();
+      correction.resolve([b]);
+      readB.resolve([oldB]);
+      await observed;
+      await flushPromises();
+      expect(listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [a.id]]);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(
+    (["discovery", "tasks"] as const).flatMap((phase) =>
+      (["success", "failure"] as const).map((outcome) => ({ phase, outcome })),
+    ),
+  )("preserves full manual intent and both waiters when focus supersedes $phase ($outcome)", async ({ phase, outcome }) => {
+    const queryClient = createTestQueryClient();
+    const a = createProject("project");
+    const b = { ...createProject("own-time"), id: "project-2", name: "Project B" };
+    const old = deferred<BatchProjectTasksResponse>();
+    const oldDiscovery = deferred<ProjectResponse[]>();
+    const focusDiscovery = deferred<ProjectResponse[]>();
+    const replacement = deferred<BatchProjectTasksResponse>();
+    const result = { results: [group(a, []), group(b, [])] };
+    const listVisibleProjects = vi.fn<TimeEntriesClient["listVisibleProjects"]>()
+      .mockResolvedValueOnce([a, b])
+      .mockImplementationOnce(() => phase === "discovery" ? oldDiscovery.promise : Promise.resolve([a, b]))
+      .mockImplementationOnce(() => focusDiscovery.promise);
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce(result);
+    if (phase === "tasks") listProjectTasksBatch.mockImplementationOnce(() => old.promise);
+    listProjectTasksBatch.mockImplementationOnce(() => replacement.promise);
+    const client = { listProjectTasksBatch, listVisibleProjects, listProjectTasks: vi.fn() } as unknown as TimeEntriesClient;
+    const { data, wrapper } = mountProjectsData({ client, queryClient });
+    try {
+      await vi.waitFor(() => expect(data.hasLoadedContent.value).toBe(true));
+      const firstDone = vi.fn();
+      const secondDone = vi.fn();
+      const first = data.loadPage().then(firstDone);
+      const second = data.loadPage().then(secondDone);
+      await vi.waitFor(() => expect(listVisibleProjects).toHaveBeenCalledTimes(2));
+      if (phase === "tasks") await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(2));
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(listVisibleProjects).toHaveBeenCalledTimes(3));
+      if (phase === "discovery") {
+        oldDiscovery.resolve([a]);
+        await flushPromises();
+        expect(listProjectTasksBatch).toHaveBeenCalledTimes(1);
+        expect(data.visibleProjects.value.map(({ id }) => id)).toEqual([a.id, b.id]);
+        expect(firstDone).not.toHaveBeenCalled();
+        expect(secondDone).not.toHaveBeenCalled();
+      }
+      focusDiscovery.resolve([a, b]);
+      await vi.waitFor(() => expect(listProjectTasksBatch).toHaveBeenCalledTimes(phase === "discovery" ? 2 : 3));
+      expect(listProjectTasksBatch.mock.calls.at(-1)?.[0]).toEqual([a.id, b.id]);
+      expect(firstDone).not.toHaveBeenCalled();
+      expect(secondDone).not.toHaveBeenCalled();
+      if (outcome === "success") replacement.resolve(result);
+      else replacement.reject(new Error("Replacement failed"));
+      await Promise.all([first, second]);
+      expect(firstDone).toHaveBeenCalledTimes(1);
+      expect(secondDone).toHaveBeenCalledTimes(1);
+      expect(data.requestErrorMessage.value).toBe(outcome === "failure" ? "Replacement failed" : null);
+      old.resolve(result);
+      await flushPromises();
+      expect(data.requestErrorMessage.value).toBe(outcome === "failure" ? "Replacement failed" : null);
+      expect(listProjectTasksBatch).toHaveBeenCalledTimes(phase === "discovery" ? 2 : 3);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("credits a failed same-focus task read once while batching only a newly visible independent group", async () => {
+    const queryClient = createTestQueryClient();
+    const a = createProject("project");
+    const b = { ...createProject("own-time"), id: "project-2", name: "Project B" };
+    const c = { ...createProject("project"), id: "project-3", name: "Project C" };
+    const taskA = createTask("Task A", "project");
+    const taskB = { ...createTask("Task B", "own-time"), projectId: b.id };
+    const taskC = { ...createTask("Task C", "project"), projectId: c.id };
+    const discovery = deferred<ProjectResponse[]>();
+    const failedRead = deferred<TaskResponse[]>();
+    const listProjectTasksBatch = vi.fn<TimeEntriesClient["listProjectTasksBatch"]>()
+      .mockResolvedValueOnce({ results: [group(a, [taskA]), group(b, [taskB])] })
+      .mockResolvedValueOnce({ results: [group(c, [taskC])] })
+      .mockResolvedValueOnce({ results: [group(a, [taskA]), group(b, [taskB]), group(c, [taskC])] });
+    const client = {
+      listVisibleProjects: vi.fn<TimeEntriesClient["listVisibleProjects"]>()
+        .mockResolvedValueOnce([a, b])
+        .mockImplementationOnce(() => discovery.promise)
+        .mockResolvedValue([a, b, c]),
+      listProjectTasks: vi.fn<TimeEntriesClient["listProjectTasks"]>(() => failedRead.promise),
+      listProjectTasksBatch,
+    } as unknown as TimeEntriesClient;
+    const { data, wrapper } = mountProjectsData({ client, queryClient });
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain(taskB.title));
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(2));
+      const rawKey = userProjectsKeys.projectTasks(scope, b.id, b.accessScope);
+      const independent = queryClient.fetchQuery({
+        queryKey: rawKey,
+        queryFn: () => client.listProjectTasks(b.id),
+        staleTime: 0,
+      });
+      const rejected = expect(independent).rejects.toThrow("Same-focus failure");
+      failedRead.reject(new Error("Same-focus failure"));
+      await rejected;
+      discovery.resolve([a, b, c]);
+      await vi.waitFor(() => expect(wrapper.text()).toContain(taskC.title));
+      expect(wrapper.text()).toContain(taskA.title);
+      expect(wrapper.text()).toContain(taskB.title);
+      expect(data.taskLoadErrors.value[b.id]).toBe("Same-focus failure");
+      expect(listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [c.id]]);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+      await data.loadPage();
+      expect(data.taskLoadErrors.value[b.id]).toBeUndefined();
+      expect(data.requestErrorMessage.value).toBeNull();
+      expect(listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [c.id], [a.id, b.id, c.id]]);
+      expect(client.listProjectTasks).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
 });

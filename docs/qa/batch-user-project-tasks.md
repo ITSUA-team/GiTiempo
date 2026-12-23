@@ -2,6 +2,8 @@
 
 Date: 2026-12-23. Branch: `spec/652-batch-user-project-tasks`. Baseline revision: `72ff2d11a4cceeb8289a18552771870867ee1de1`. Candidate: that revision with the uncommitted implementation diff. Scope: the two criteria in the [proposal](../../openspec/changes/batch-user-project-tasks/proposal.md). The issue's reported 11 requests are the baseline for AC1; a separate instrumented baseline run was not performed.
 
+Follow-up: [review remediation and candidate-specific QA](batch-user-project-tasks/review-fixes.md). The evidence below describes the original implementation, not the later fix diff.
+
 ## Environment
 
 - macOS host, Node 24.19.0, pnpm 10.34.9.

@@ -1,4 +1,4 @@
-import { isProjectTaskCollectionDenied, pendingProjectTaskBatch, readScopedProjectTasks } from "@/lib/project-task-batch";
+import { isProjectTaskCollectionDenied, pendingProjectTaskBatch, readScopedProjectTasks, readTaskVisibleProjects } from "@/lib/project-task-batch";
 import type { ProjectResponse, TaskResponse } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
@@ -387,7 +387,7 @@ export function useTopBarTaskOptions({
         try {
           await queryClient.fetchQuery({
             queryKey,
-            queryFn: () => client.listVisibleProjects(),
+            queryFn: () => readTaskVisibleProjects(queryClient, requestScope, () => client.listVisibleProjects()),
             staleTime,
           });
           break;

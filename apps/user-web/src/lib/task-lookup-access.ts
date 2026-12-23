@@ -15,6 +15,7 @@ export interface TaskLookupAccess {
   projects: Record<string, ProjectTaskLookupAccess>;
   deniedTaskIds: Record<string, true>;
   temporarilyUnavailable?: Record<string, true>;
+  blockedProjects?: Record<string, true>;
 }
 
 function projectAccessKey(projectId: string, accessScope: unknown): string {
@@ -27,7 +28,7 @@ export function maySuggestHistoricalTask(
   taskId: string,
   entryCreatedAt?: string,
 ): boolean {
-  if (access?.deniedTaskIds[taskId] || access?.temporarilyUnavailable?.[projectAccessKey(project.id, project.accessScope)]) return false;
+  if (access?.blockedProjects?.[project.id] || access?.deniedTaskIds[taskId] || access?.temporarilyUnavailable?.[projectAccessKey(project.id, project.accessScope)]) return false;
   const verdict = access?.projects[projectAccessKey(project.id, project.accessScope)];
   if (!verdict) return true;
   if (verdict.taskIds === null) return false;
@@ -92,7 +93,7 @@ export function trackTaskLookupAccess(client: QueryClient): void {
         const accessKey = projectAccessKey(project.projectId, project.accessScope);
         if (batchDenied) {
           temporarilyUnavailable[accessKey] = true;
-          return { projects, deniedTaskIds, temporarilyUnavailable };
+          return { ...previous, projects, deniedTaskIds, temporarilyUnavailable };
         }
         delete temporarilyUnavailable[accessKey];
         const ids = success ? (state.data as TaskResponse[]).map((task) => task.id) : null;
@@ -131,7 +132,9 @@ export function trackTaskLookupAccess(client: QueryClient): void {
         else deniedTaskIds[taskDetail.taskId] = true;
       }
 
-      return { projects, deniedTaskIds, ...(Object.keys(temporarilyUnavailable).length ? { temporarilyUnavailable } : {}) };
+      const next: TaskLookupAccess = { ...previous, projects, deniedTaskIds, temporarilyUnavailable };
+      if (!Object.keys(temporarilyUnavailable).length) delete next.temporarilyUnavailable;
+      return next;
     });
   });
 }

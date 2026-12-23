@@ -184,6 +184,7 @@ function matchesTaskUpdatedFilter(
 export function buildProjectSearchSuggestions(
   groups: ProjectsPageTaskGroup[],
   query: string,
+  limit = 10,
 ): ProjectsSearchSuggestion[] {
   const normalized = normalizeSearchValue(query);
   const suggestions: ProjectsSearchSuggestion[] = [];
@@ -218,7 +219,7 @@ export function buildProjectSearchSuggestions(
     }
   }
 
-  return suggestions.slice(0, 10);
+  return suggestions.slice(0, limit);
 }
 
 export function formatUpdatedLabel(

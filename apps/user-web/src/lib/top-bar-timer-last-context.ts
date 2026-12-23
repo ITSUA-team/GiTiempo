@@ -8,7 +8,7 @@ import type { QueryClient } from '@tanstack/vue-query';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
 import { getAuthoritativeRead, getAuthoritativeWaveRead } from '@/lib/authoritative-query-read';
-import { joinInitialProjectTaskBatch, joinInitialProjectsVisibility, readScopedProjectTasks } from '@/lib/project-task-batch';
+import { joinInitialProjectTaskBatch, joinInitialProjectsVisibility, readScopedProjectTasks, readTaskVisibleProjects } from '@/lib/project-task-batch';
 import {
   timeEntriesKeys,
   timerKeys,
@@ -204,7 +204,7 @@ export async function loadIdleTimerContexts({
   const visibleProjects = (initialPageRead ? await joinInitialProjectsVisibility(queryClient, scope) : undefined) ?? await fetchAuthoritativeResource({
     queryClient,
     queryKey: userProjectsKeys.visibleProjects(scope),
-    queryFn: () => client.listVisibleProjects(),
+    queryFn: () => readTaskVisibleProjects(queryClient, scope, () => client.listVisibleProjects()),
     scope,
     signal,
     wave,

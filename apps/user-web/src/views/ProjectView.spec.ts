@@ -4,6 +4,7 @@ import { focusManager } from "@tanstack/vue-query";
 import { ApiError } from "@gitiempo/web-shared/http";
 import { readonly, shallowRef } from "vue";
 import type {
+  BatchProjectTasksResponse,
   ProjectResponse,
   TaskResponse,
   TimeEntryListResponse,
@@ -12,8 +13,9 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TimeEntriesClient } from "@/services/time-entries-client";
+import { readProjectTasksQueryKey } from "@/lib/query-keys";
 import { batchResultsFromTaskFixtures } from "@/test/project-task-batch-fixtures";
-import { createTestQueryPlugin } from "@/test/query-client";
+import { createTestQueryClient, createTestQueryPlugin } from "@/test/query-client";
 import { useAuthStore } from "@/stores/auth";
 import { topBarTimerDialogControllerKey } from "@/composables/timer/useTopBarTimerDialogController";
 
@@ -186,6 +188,7 @@ function createClientMock(): TimeEntriesClient & {
 
 async function mountView(client = createClientMock()) {
   const pinia = createPinia();
+  const queryClient = createTestQueryClient();
 
   setActivePinia(pinia);
   useAuthStore().accessToken = "access-token";
@@ -194,7 +197,7 @@ async function mountView(client = createClientMock()) {
   const ProjectView = (await import("./ProjectView.vue")).default;
   const wrapper = mount(ProjectView, {
     global: {
-      plugins: [pinia, createTestQueryPlugin()],
+      plugins: [pinia, createTestQueryPlugin(queryClient)],
       stubs: {
         AutoComplete: {
           emits: ["complete", "update:modelValue"],
@@ -341,7 +344,17 @@ async function mountView(client = createClientMock()) {
 
   mountedWrappers.push(wrapper);
 
-  return { client, wrapper };
+  return { client, queryClient, wrapper };
+}
+
+function focusWithStaleTaskCollections(queryClient: ReturnType<typeof createTestQueryClient>) {
+  for (const query of queryClient.getQueryCache().findAll()) {
+    if (readProjectTasksQueryKey(query.queryKey) && query.state.data) {
+      queryClient.setQueryData(query.queryKey, query.state.data, { updatedAt: Date.now() - 31_000 });
+    }
+  }
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
 }
 
 async function waitForProjectsReady(
@@ -719,6 +732,159 @@ describe("ProjectView", () => {
     ]);
     expect(client.listProjectTasks).not.toHaveBeenCalled();
   });
+
+  it("clears a warm search selection and edit dialog on batch denial until explicit retry", async () => {
+    const client = createClientMock();
+    const a = createProject("project-1", "Project A");
+    const b = createProject("project-2", "Project B");
+    const taskA = createTask("task-a", a.id, "Independent task");
+    const taskB = createTask("task-b", b.id, "Revoked task");
+    const replacement = createTask("task-new", b.id, "Authorized replacement");
+    const groupA = { projectId: a.id, accessScope: "project" as const, tasks: [taskA] };
+    client.listVisibleProjects
+      .mockResolvedValueOnce([a, b])
+      .mockResolvedValueOnce([a, b])
+      .mockRejectedValueOnce(new Error("Correction failed"))
+      .mockResolvedValue([a, b]);
+    client.listProjectTasksBatch
+      .mockResolvedValueOnce({ results: [groupA, { projectId: b.id, accessScope: "project", tasks: [taskB] }] })
+      .mockResolvedValueOnce({ results: [groupA, { projectId: b.id, unavailable: true }] })
+      .mockResolvedValueOnce({ results: [groupA, { projectId: b.id, accessScope: "project", tasks: [replacement] }] });
+
+    const { queryClient, wrapper } = await mountView(client);
+    await waitForProjectsReady(wrapper);
+    await wrapper.get('[data-testid="projects-search-complete"]').trigger("click");
+    const optionB = '[data-testid="projects-search-option-task:task-b"]';
+    await wrapper.get(optionB).trigger("click");
+    const search = wrapper.get<HTMLInputElement>("#projects-search");
+    expect(search.element.value).toBe(taskB.title);
+    await wrapper.get('[data-testid="project-section-title"]').trigger("click");
+    expect(wrapper.get('[data-testid="dialog-title-value"]').text()).toBe(taskB.title);
+
+    focusWithStaleTaskCollections(queryClient);
+    await vi.waitFor(() => {
+      expect(client.listVisibleProjects).toHaveBeenCalledTimes(3);
+      expect(wrapper.find('[data-testid="projects-refresh-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="project-task-dialog"]').exists()).toBe(false);
+      expect(search.element.value).toBe("");
+      expect(wrapper.find(optionB).exists()).toBe(false);
+      expect(wrapper.text()).not.toContain(taskB.title);
+      expect(wrapper.text()).not.toContain(b.name);
+      expect(wrapper.text()).toContain(taskA.title);
+    });
+
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await vi.waitFor(() => expect(client.listVisibleProjects).toHaveBeenCalledTimes(4));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain(b.name);
+    expect(wrapper.find(optionB).exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="project-section-add"]')).toHaveLength(1);
+    expect(client.listProjectTasksBatch).toHaveBeenCalledTimes(2);
+    expect(client.updateTask).not.toHaveBeenCalled();
+
+    await wrapper.get('[data-testid="projects-refresh-error"] button').trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain(replacement.title));
+    await wrapper.get('[data-testid="projects-search-complete"]').trigger("click");
+    expect(wrapper.find('[data-testid="projects-search-option-task:task-new"]').exists()).toBe(true);
+    expect(wrapper.find(optionB).exists()).toBe(false);
+    expect(wrapper.find('[data-testid="project-task-dialog"]').exists()).toBe(false);
+    expect(client.listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [a.id, b.id], [a.id, b.id]]);
+    expect(client.listProjectTasks).not.toHaveBeenCalled();
+  });
+
+  it.each(["create", "edit", "close", "delete"] as const)(
+    "preserves rendered counts, search labels and filters after %s overlaps a pending batch",
+    async (operation) => {
+      const client = createClientMock();
+      const a = createProject("project-1", "Project A");
+      const b = createProject("project-2", "Project B");
+      const original = createTask("task-a", a.id, "Original task");
+      const sibling = createTask("task-b", b.id, "Independent task");
+      const created = createTask("task-new", a.id, "Write release checklist", { updatedAt: "2026-04-22T10:00:00.000Z" });
+      const updated: TaskResponse = operation === "close"
+        ? { ...original, status: "closed" }
+        : { ...original, title: "Updated task" };
+      const nextTasks = operation === "create" ? [original, created] : operation === "delete" ? [] : [updated];
+      const previous: BatchProjectTasksResponse = { results: [
+        { projectId: a.id, accessScope: "project", tasks: [original] },
+        { projectId: b.id, accessScope: "project", tasks: [sibling] },
+      ] };
+      let resolveOld!: (response: BatchProjectTasksResponse) => void;
+      client.listVisibleProjects.mockResolvedValue([a, b]);
+      client.listProjectTasksBatch
+        .mockResolvedValueOnce(previous)
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+        .mockImplementation(async (ids) => ({
+          results: ids.map((projectId) => ({
+            projectId, accessScope: "project", tasks: projectId === a.id ? nextTasks : [sibling],
+          })),
+        }));
+      client.createTask.mockResolvedValueOnce(created);
+      client.updateTask.mockResolvedValueOnce(updated);
+      const { queryClient, wrapper } = await mountView(client);
+      await waitForProjectsReady(wrapper);
+      await wrapper.get('[data-testid="projects-search-complete"]').trigger("click");
+      const originalOption = '[data-testid="projects-search-option-task:task-a"]';
+      const search = wrapper.get<HTMLInputElement>("#projects-search");
+
+      if (operation !== "create") {
+        await wrapper.get(originalOption).trigger("click");
+        expect(search.element.value).toBe(original.title);
+      }
+      const section = () => wrapper.findAll('[data-testid="project-section"]');
+      focusWithStaleTaskCollections(queryClient);
+      await vi.waitFor(() => expect(client.listProjectTasksBatch).toHaveBeenCalledTimes(2));
+      if (operation === "create") {
+        await section()[0]!.get('[data-testid="project-section-add"]').trigger("click");
+        await wrapper.get('[data-testid="dialog-title-input"]').trigger("click");
+      } else {
+        await section()[0]!.get('[data-testid="project-section-title"]').trigger("click");
+        if (operation === "delete") {
+          await wrapper.get('[data-testid="dialog-delete"]').trigger("click");
+          await primeVueMocks.confirmRequire.mock.calls[0]?.[0].accept();
+        } else {
+          await wrapper.get(operation === "edit" ? '[data-testid="dialog-edit-title-input"]' : '[data-testid="dialog-status-input"]').trigger("click");
+        }
+      }
+      if (operation !== "delete") await wrapper.get('[data-testid="dialog-save"]').trigger("click");
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="project-task-dialog"]').exists()).toBe(false);
+        expect(client.listProjectTasksBatch).toHaveBeenCalledTimes(3);
+      });
+      expect(search.element.value).toBe(operation === "edit" ? updated.title : operation === "close" ? original.title : "");
+      if (operation === "edit") expect(wrapper.get(originalOption).text()).toContain(updated.title);
+      if (operation === "delete") expect(wrapper.find(originalOption).exists()).toBe(false);
+      await search.setValue("");
+      await wrapper.get('[data-testid="projects-search-complete"]').trigger("click");
+      const assertRenderedCollections = () => {
+        expect(section().map((item) => item.attributes("data-task-count"))).toEqual([String(nextTasks.length), "1"]);
+        expect(section()[1]!.text()).toContain(sibling.title);
+        expect(section()[0]!.text()).not.toContain(sibling.title);
+        for (const task of nextTasks) expect(section()[0]!.text()).toContain(task.title);
+        if (operation === "edit" || operation === "delete") expect(wrapper.text()).not.toContain(original.title);
+        if (operation !== "delete") expect(wrapper.get(originalOption).text()).toContain(operation === "edit" ? updated.title : original.title);
+        if (operation === "create") {
+          expect(wrapper.get('[data-testid="projects-search-option-task:task-new"]').text()).toContain(created.title);
+          expect(section()[0]!.text().indexOf(created.title)).toBeLessThan(section()[0]!.text().indexOf(original.title));
+        }
+      };
+      assertRenderedCollections();
+      resolveOld(previous);
+      await flushPromises();
+      assertRenderedCollections();
+
+      await wrapper.get('[data-testid="projects-status-filter-option-open"]').trigger("click");
+      expect(section().map((item) => item.attributes("data-task-count"))).toEqual(
+        operation === "close" || operation === "delete" ? ["1"] : [String(nextTasks.length), "1"],
+      );
+      await wrapper.get('[data-testid="projects-status-filter-option-closed"]').trigger("click");
+      expect(section().map((item) => item.attributes("data-task-count"))).toEqual(operation === "close" ? ["1"] : []);
+      if (operation === "close") expect(section()[0]!.text()).toContain(updated.title);
+      expect(client.listProjectTasksBatch.mock.calls.map(([ids]) => ids)).toEqual([[a.id, b.id], [a.id, b.id], [a.id]]);
+      expect(client.listProjectTasks).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens the top-bar timer dialog when a project task start is blocked", async () => {
     const client = createClientMock();
