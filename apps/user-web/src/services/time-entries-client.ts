@@ -1,5 +1,7 @@
 import {
   backfillTaskBillableDefaultSchema,
+  batchProjectTasksRequestSchema,
+  batchProjectTasksResponseSchema,
   createManualTimeEntrySchema,
   createTaskSchema,
   currentTimeEntryResponseSchema,
@@ -23,6 +25,7 @@ import {
   updateTaskSchema,
   updateTimeEntrySchema,
   type BackfillTaskBillableDefaultInput,
+  type BatchProjectTasksResponse,
   type CreateManualTimeEntryInput,
   type CreateTaskInput,
   type CurrentTimeEntryResponse,
@@ -88,6 +91,10 @@ export interface TimeEntriesClient {
     query?: Partial<TimeEntryListQuery>,
   ): Promise<TimeEntryListResponse>;
   listProjectTasks(projectId: string): Promise<TaskResponse[]>;
+  listProjectTasksBatch(
+    projectIds: string[],
+    workspaceId: string,
+  ): Promise<BatchProjectTasksResponse>;
   listVisibleProjects(): Promise<ProjectResponse[]>;
   startTimer(input: StartTimerInput): Promise<TimeEntryResponse>;
   startTimerFromGitHub(
@@ -227,6 +234,40 @@ export function createTimeEntriesClient({
       return apiClient.requestJson({
         path: `/projects/${projectId}/tasks`,
         responseSchema: taskListResponseSchema,
+      });
+    },
+    listProjectTasksBatch(projectIds, workspaceId) {
+      const body = batchProjectTasksRequestSchema.parse({ projectIds });
+      const requestedIds = new Set(body.projectIds.map((id) => id.toLowerCase()));
+      const expectedWorkspace = workspaceId.toLowerCase();
+      const responseSchema = batchProjectTasksResponseSchema.superRefine(({ results }, ctx) => {
+        if (
+          results.length !== requestedIds.size ||
+          results.some(({ projectId }) => !requestedIds.has(projectId.toLowerCase()))
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["results"],
+            message: "Task batch result does not match requested projects",
+          });
+        }
+        for (const [index, result] of results.entries()) {
+          if ("tasks" in result && result.tasks.some(
+            (task) => task.workspaceId.toLowerCase() !== expectedWorkspace,
+          )) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["results", index, "tasks"],
+              message: "Task batch result belongs to another workspace",
+            });
+          }
+        }
+      });
+      return apiClient.requestJson({
+        body,
+        method: "POST",
+        path: "/tasks/batch-read",
+        responseSchema,
       });
     },
     listVisibleProjects() {

@@ -211,4 +211,52 @@ describe('AllExceptionsFilter', () => {
       requestId: 'request-1',
     });
   });
+
+  it('normalizes the parser payload limit error to a safe 413 response', () => {
+    const response = createResponse();
+    const host = createHost(createRequest(), response);
+    const filter = createFilter('production');
+
+    filter.catch(
+      Object.assign(new Error('request entity too large'), {
+        type: 'entity.too.large',
+        status: 413,
+        statusCode: 413,
+        limit: 1024 * 1024,
+        body: 'private request body',
+      }),
+      host as never,
+    );
+
+    expect(response.status).toHaveBeenCalledWith(413);
+    expect(response.json).toHaveBeenCalledWith({
+      statusCode: 413,
+      error: 'Payload Too Large',
+      message: 'Request body is too large',
+      requestId: 'request-1',
+    });
+  });
+
+  it('does not expose arbitrary errors carrying a 413 status', () => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const response = createResponse();
+    const host = createHost(createRequest(), response);
+    const filter = createFilter('production');
+
+    filter.catch(
+      Object.assign(new Error('private failure'), {
+        status: 413,
+        statusCode: 413,
+      }),
+      host as never,
+    );
+
+    expect(response.status).toHaveBeenCalledWith(500);
+    expect(response.json).toHaveBeenCalledWith({
+      statusCode: 500,
+      error: 'InternalServerError',
+      message: 'Internal server error',
+      requestId: 'request-1',
+    });
+  });
 });

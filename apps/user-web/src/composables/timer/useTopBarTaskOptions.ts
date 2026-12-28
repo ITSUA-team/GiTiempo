@@ -1,3 +1,4 @@
+import { isProjectTaskCollectionDenied, pendingProjectTaskBatch, readScopedProjectTasks, readTaskVisibleProjects } from "@/lib/project-task-batch";
 import type { ProjectResponse, TaskResponse } from "@gitiempo/shared";
 import { getErrorMessage } from "@gitiempo/web-shared";
 import { isApiErrorStatus } from "@gitiempo/web-shared/http";
@@ -256,7 +257,7 @@ export function useTopBarTaskOptions({
       project.projectId === picker.selectedProjectId.value &&
       picker.selectedProject.value?.accessScope === accessScope;
     if (event.action.type === "error" && isSelectedProject &&
-        isApiErrorStatus(event.action.error, [403, 404])) {
+        isProjectTaskCollectionDenied(event.action.error)) {
       // A pending GitHub append may still hold the previously authorized tasks.
       taskRequestId++;
       picker.setTasks([]);
@@ -386,7 +387,7 @@ export function useTopBarTaskOptions({
         try {
           await queryClient.fetchQuery({
             queryKey,
-            queryFn: () => client.listVisibleProjects(),
+            queryFn: () => readTaskVisibleProjects(queryClient, requestScope, () => client.listVisibleProjects()),
             staleTime,
           });
           break;
@@ -553,7 +554,7 @@ export function useTopBarTaskOptions({
       const optionsKey = timerKeys.projectTaskOptions(requestScope, projectId, project.accessScope);
       const rawKey = userProjectsKeys.projectTasks(requestScope, projectId, project.accessScope);
       const cachedLocalTasks = queryClient.getQueryData<TaskResponse[]>(rawKey);
-      const cachedTaskOptions = !requireCurrentRead && isQueryDataCurrent(optionsKey) && isQueryDataCurrent(rawKey)
+      const cachedTaskOptions = !pendingProjectTaskBatch(queryClient, rawKey) && !requireCurrentRead && isQueryDataCurrent(optionsKey) && isQueryDataCurrent(rawKey)
         ? queryClient.getQueryData<LoadedTopBarTaskOptions>(optionsKey)?.taskOptions
         : undefined;
 
@@ -583,11 +584,11 @@ export function useTopBarTaskOptions({
             }
           }
         }
-        await queryClient.fetchQuery({
+        await (pendingProjectTaskBatch(queryClient, rawKey) ?? queryClient.fetchQuery({
           queryKey: rawKey,
-          queryFn: () => client.listProjectTasks(projectId),
+          queryFn: () => readScopedProjectTasks(() => client.listProjectTasks(projectId), rawKey),
           staleTime: !forceRead && isQueryDataCurrent(rawKey) ? USER_LIST_QUERY_POLICY.staleTime : 0,
-        });
+        }));
         if (!isCurrentRequest()) return undefined;
         // The successful response may be structurally shared with previous query data.
         const state = queryClient.getQueryState<TaskResponse[]>(rawKey);

@@ -181,6 +181,9 @@ describe("useTimeEntriesData", () => {
         listOwnEntries: vi.fn(async () => entries("", 0)),
         listVisibleProjects: vi.fn(async () => projectList),
         listProjectTasks: vi.fn(async () => []),
+        listProjectTasksBatch: vi.fn<TimeEntriesClient["listProjectTasksBatch"]>(async (projectIds) => ({
+          results: projectIds.map((projectId) => ({ projectId, accessScope: "project", tasks: [] })),
+        })),
       } as unknown as TimeEntriesClient;
       const renderProjects = () => mount(
         // eslint-disable-next-line vue/one-component-per-file

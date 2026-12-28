@@ -1,3 +1,4 @@
+import { isProjectTaskCollectionDenied } from "@/lib/project-task-batch";
 import {
   createManualTimeEntrySchema,
   type ProjectResponse,
@@ -282,7 +283,7 @@ export function useTimeEntryDialogWorkflow({
       return;
     }
 
-    if (event.action.type === "error" && isApiErrorStatus(event.action.error, [403, 404])) {
+    if (event.action.type === "error" && isProjectTaskCollectionDenied(event.action.error)) {
       dialog.setTaskOptions([]);
       dialog.setTasksError(getErrorMessage(event.action.error));
       if (!isOriginalEntryTask(dialog.dialogTaskValue.value)) dialog.setTaskValue(null);

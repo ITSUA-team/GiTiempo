@@ -68,6 +68,7 @@ function createClientMock(
     listGitHubProjects: vi.fn(),
     listProjectGitHubIssues,
     listProjectTasks: vi.fn(),
+    listProjectTasksBatch: vi.fn(),
     listProjectTimeEntries: vi.fn(),
     listVisibleProjects: vi.fn(),
     startTimerFromGitHub: vi.fn(),

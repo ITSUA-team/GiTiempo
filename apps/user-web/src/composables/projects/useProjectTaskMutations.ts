@@ -10,8 +10,9 @@ import {
   useUpdateTaskMutation,
 } from "@/composables/query";
 import { ref, type ComputedRef } from "vue";
+import { useQueryClient } from "@tanstack/vue-query";
 
-import type { UserServerStateScope } from "@/lib/query-keys";
+import { getScopeKey, userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
 
 import type { ValidProjectTaskDialogInput } from "./useProjectTaskDialog";
@@ -32,6 +33,14 @@ export function useProjectTaskMutations({
   toast,
 }: UseProjectTaskMutationsOptions) {
   const appToast = createAppToast(toast);
+  const queryClient = useQueryClient();
+  function captureScope() {
+    const requestScope = scope.value;
+    const key = userProjectsKeys.visibleProjects(requestScope);
+    const visible = queryClient.getQueryCache().find({ exact: true, queryKey: key });
+    return () => getScopeKey(scope.value) === getScopeKey(requestScope) &&
+      (!visible || queryClient.getQueryCache().find({ exact: true, queryKey: key }) === visible);
+  }
   const isSavingDialog = ref(false);
   const isDeletingTaskId = ref<string | null>(null);
   const lastMutationErrorMessage = ref<string | null>(null);
@@ -52,6 +61,7 @@ export function useProjectTaskMutations({
     validInput: ValidProjectTaskDialogInput,
     editingTask: TaskResponse | null,
   ): Promise<string | null> {
+    const isCurrent = captureScope();
     isSavingDialog.value = true;
     lastMutationErrorMessage.value = null;
 
@@ -67,14 +77,14 @@ export function useProjectTaskMutations({
           taskId: editingTask.id,
         });
 
-        onTaskSaved(updatedTask);
+        if (isCurrent()) onTaskSaved(updatedTask);
       } else {
         const createdTask = await createTaskMutation.mutateAsync({
           input: validInput.input,
           projectId: validInput.projectId,
         });
 
-        onTaskSaved(createdTask);
+        if (isCurrent()) onTaskSaved(createdTask);
       }
 
       return null;
@@ -101,6 +111,7 @@ export function useProjectTaskMutations({
   }
 
   async function deleteTask(task: TaskResponse): Promise<boolean> {
+    const isCurrent = captureScope();
     isDeletingTaskId.value = task.id;
     lastMutationErrorMessage.value = null;
 
@@ -109,7 +120,7 @@ export function useProjectTaskMutations({
         projectId: task.projectId,
         taskId: task.id,
       });
-      onTaskDeleted(task);
+      if (isCurrent()) onTaskDeleted(task);
       return true;
     } catch (error) {
       const message = getErrorMessage(error);

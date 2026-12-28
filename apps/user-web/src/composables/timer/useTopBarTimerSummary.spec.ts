@@ -21,6 +21,7 @@ import { useTopBarTimerSummary } from "@/composables/timer/useTopBarTimerSummary
 import { userProjectsKeys, type UserServerStateScope } from "@/lib/query-keys";
 import type { LocalSelectedTaskContext } from "@/lib/top-bar-timer-helpers";
 import type { TimeEntriesClient } from "@/services/time-entries-client";
+import { batchResultsFromTaskFixtures } from "@/test/project-task-batch-fixtures";
 import {
   createTestQueryClient,
   createTestQueryPlugin,
@@ -151,7 +152,7 @@ function createLocalSelection(
 }
 
 function createClientMock() {
-  return {
+  const client = {
     getCurrentTimer: vi.fn(async (): Promise<CurrentTimeEntryResponse> => ({
       timeEntry: null,
     })),
@@ -165,6 +166,10 @@ function createClientMock() {
         durationSeconds: 3600,
         endedAt: "2026-04-21T10:00:00.000Z",
       })),
+  };
+  return {
+    ...client,
+    listProjectTasksBatch: batchResultsFromTaskFixtures(client.listProjectTasks, client.listVisibleProjects),
   };
 }
 

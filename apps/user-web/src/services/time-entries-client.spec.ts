@@ -73,6 +73,98 @@ const taskResponseMetadata = {
 };
 
 describe("createTimeEntriesClient", () => {
+  describe("listProjectTasksBatch", () => {
+    const projectA = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001";
+    const projectB = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002";
+    const projectC = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9003";
+    const workspaceId = "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9000";
+    const task = {
+      ...taskResponseMetadata,
+      id: "018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9004",
+      workspaceId,
+      projectId: projectA,
+      title: "Visible task",
+      status: "open",
+      isActive: true,
+      githubIssue: null,
+      defaultBillableForTimeEntries: false,
+      createdAt: "2026-04-20T12:00:00.000Z",
+      updatedAt: "2026-04-20T12:00:00.000Z",
+    };
+    const populated = { projectId: projectA, accessScope: "project", tasks: [task] };
+    const empty = { projectId: projectB, accessScope: "own-time", tasks: [] };
+    const unavailable = { projectId: projectC, unavailable: true };
+    const validResults = [unavailable, populated, empty];
+    const requestedIds = [projectA, projectB, projectC];
+
+    it("posts one authenticated body and accepts reordered, mixed results", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({ results: validResults }));
+      const client = createTimeEntriesClient({
+        apiClient: createTestApiClient(fetchFn, "https://api.example.test/"),
+      });
+
+      await expect(client.listProjectTasksBatch(requestedIds, workspaceId)).resolves.toEqual({
+        results: validResults,
+      });
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      expect(fetchFn).toHaveBeenCalledWith("https://api.example.test/tasks/batch-read", {
+        body: JSON.stringify({ projectIds: requestedIds }),
+        headers: {
+          Authorization: "Bearer access-token",
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      });
+    });
+
+    it("compares project and workspace UUIDs without regard to case", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({ results: validResults }));
+      const client = createTimeEntriesClient({ apiClient: createTestApiClient(fetchFn) });
+      await expect(client.listProjectTasksBatch(
+        requestedIds.map((id) => id.toUpperCase()),
+        workspaceId.toUpperCase(),
+      )).resolves.toEqual({ results: validResults });
+    });
+
+    it.each([
+      [],
+      ["not a UUID"],
+      [projectA, projectA.toUpperCase()],
+    ])("rejects an invalid project selection before transport (%j)", (...ids) => {
+      const fetchFn = vi.fn(async () => jsonResponse({ results: validResults }));
+      const client = createTimeEntriesClient({ apiClient: createTestApiClient(fetchFn) });
+      expect(() => client.listProjectTasksBatch(ids, workspaceId)).toThrow();
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["missing group", [populated, empty]],
+      ["duplicate group", [populated, empty, empty]],
+      ["unrequested group", [populated, empty, { ...unavailable, projectId: task.id }]],
+      ["wrong workspace", [
+        empty,
+        unavailable,
+        { ...populated, tasks: [{ ...task, workspaceId: projectB }] },
+      ]],
+      ["malformed last group", [empty, unavailable, { ...populated, unavailable: true }]],
+      ["wrong project", [empty, unavailable, { ...populated, tasks: [{ ...task, projectId: projectB }] }]],
+      ["wrong scope", [empty, unavailable, { ...populated, accessScope: "own-time" }]],
+    ])("rejects the entire response with %s", async (_name, results) => {
+      const fetchFn = vi.fn(async () => jsonResponse({ results }));
+      const client = createTimeEntriesClient({ apiClient: createTestApiClient(fetchFn) });
+      await expect(client.listProjectTasksBatch(requestedIds, workspaceId)).rejects.toThrow();
+    });
+
+    it("propagates whole-request errors using existing API error messages", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({ message: "Batch failed" }, { status: 403 }));
+      const client = createTimeEntriesClient({ apiClient: createTestApiClient(fetchFn) });
+      await expect(client.listProjectTasksBatch(requestedIds, workspaceId)).rejects.toMatchObject({
+        message: "Batch failed",
+        status: 403,
+      });
+    });
+  });
+
   it("loads visible projects with a bearer token and parses the response", async () => {
     const fetchFn = vi.fn(async () =>
       jsonResponse([

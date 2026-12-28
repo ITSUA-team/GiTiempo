@@ -143,6 +143,7 @@ Assignments grant non-admin access to private projects and to any assigned activ
 | Method | Path                       | Auth | Role | Description                                                                                      |
 | ------ | -------------------------- | ---- | ---- | ------------------------------------------------------------------------------------------------ |
 | GET    | `/projects/:id/tasks`      | JWT  | Any  | List active tasks for a visible active project by default. Private projects require assignment for non-admin users. |
+| POST   | `/tasks/batch-read`        | JWT  | Any  | Read the default active task lists for multiple visible projects in one request. |
 | GET    | `/projects/:id/github/issues` | JWT | Any | List GitHub repository issues for a visible GitHub-backed project using the connected GitHub account. |
 | POST   | `/projects/:id/tasks`      | JWT  | Any  | Create a provider-neutral task in a visible active project.                                      |
 | GET    | `/tasks/:id`               | JWT  | Any  | Get task details when the user has visibility to the task's project.                             |
@@ -150,6 +151,13 @@ Assignments grant non-admin access to private projects and to any assigned activ
 | DELETE | `/tasks/:id`               | JWT  | Any  | Permanently delete a visible task only when it has no related time entries.                      |
 | POST   | `/tasks/from-github`       | JWT  | Any  | Create or reuse a local task for a selected GitHub issue in a visible GitHub-backed project.     |
 | POST   | `/projects/:id/tasks/sync` | JWT  | Any  | Trigger task sync from the project's configured external provider refs.                          |
+
+**POST /tasks/batch-read** accepts `{ projectIds: string[] }` with at least one distinct project UUID. It returns HTTP 200 with a `results` array containing exactly one of the following outcomes per requested ID:
+
+- `{ projectId, accessScope, tasks }` for a visible active project. The default task list matches the individual project read, including an empty list when authorized. Own-time access returns only tasks containing the caller's own entries.
+- `{ projectId, unavailable: true }` for any missing, inactive or inaccessible project, without revealing the reason.
+
+Malformed or duplicate IDs and unexpected request fields return 400. Missing credentials or inactive membership return 401. A request exceeding the API's 1 MB body limit returns 413 without processing any IDs. Results are identified by project ID; consumers must not depend on result order. The operation makes no changes to projects or tasks.
 
 **DELETE /tasks/:id** returns `204 No Content` when the task has no related time entries. If any time entry references the task, the backend returns `409 Conflict` with an explanatory message. Task responses do not include `canDelete`, `hasTimeEntries`, or other delete-eligibility metadata; clients must handle a rejected delete attempt.
 
