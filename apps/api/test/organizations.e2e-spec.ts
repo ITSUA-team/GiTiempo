@@ -32,6 +32,7 @@ interface OrganizationSummaryPayload {
   projectCount: number;
   activeProjectCount: number;
   activeTaskCount: number;
+  inactiveTaskCount: number;
   runningTimeEntryCount: number;
   avatarUrl: string | null;
   createdAt: string;

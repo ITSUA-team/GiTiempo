@@ -52,6 +52,7 @@ function createOrganizationsData(
     renameOrganization: vi.fn().mockResolvedValue(undefined),
     selectedOrgId: ref<string | null>(null),
     selectedOrganization: computed(() => overrides.selected ?? undefined),
+    unarchiveOrganization: vi.fn(),
     unlinkFromAllowList: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -94,6 +95,8 @@ function mountDialogs(options: {
     defineComponent({
       setup() {
         dialogs = useProjectsOrganizationDialogs({
+          getVisit: () => 0,
+          onUnarchiveRenames: vi.fn(),
           navigateToExternalHref:
             options.navigateToExternalHref ?? vi.fn(),
           organizations: options.organizationsData ?? createOrganizationsData(),

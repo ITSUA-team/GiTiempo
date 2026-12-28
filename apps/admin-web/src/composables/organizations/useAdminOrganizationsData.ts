@@ -9,6 +9,7 @@ import type {
   OrganizationListSort,
   OrganizationSummary,
   RenameOrganizationInput,
+  UnarchiveOrganizationResponse,
 } from '@gitiempo/shared';
 import { getErrorMessage } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
@@ -31,6 +32,11 @@ import {
   adminOrganizationsClient,
   type AdminOrganizationsClient,
 } from '@/services/admin-organizations-client';
+import {
+  cancelAndInvalidateOrganizationUnarchive,
+  sameOrganizationScope,
+  subscribeToOrganizationUnarchive,
+} from './organization-unarchive-refresh';
 
 export const UNGROUPED_ORGANIZATION_ID = 'ungrouped';
 
@@ -54,6 +60,7 @@ interface UseAdminOrganizationsDataOptions {
   organizationsClient?: AdminOrganizationsClient;
   /** Re-fetches the projects and summary data after a selection change or project-affecting mutation. */
   refreshProjects?: () => Promise<unknown> | unknown;
+  refreshAfterUnarchive?: () => void;
   scope: MaybeRefOrGetter<AdminServerStateScope>;
 }
 
@@ -86,6 +93,7 @@ export function useAdminOrganizationsData({
   onError,
   organizationsClient = adminOrganizationsClient,
   refreshProjects,
+  refreshAfterUnarchive,
   scope,
 }: UseAdminOrganizationsDataOptions) {
   const queryClient = useQueryClient();
@@ -103,6 +111,7 @@ export function useAdminOrganizationsData({
 
   let organizationsRequest = 0;
   let generation = 0;
+  let restoreRequest = 0;
   let recheckedOrganizations = false;
   let suppressSelectionRefresh = false;
 
@@ -231,6 +240,12 @@ export function useAdminOrganizationsData({
     void loadOrganizations();
   }
 
+  function replaceOrganizationSummary(updated: OrganizationSummary): void {
+    organizations.value = organizations.value.map((organization) =>
+      organization.id === updated.id ? updated : organization,
+    );
+  }
+
   async function runOrganizationMutation<TResult>(
     action: string,
     mutationFn: () => Promise<TResult>,
@@ -281,7 +296,8 @@ export function useAdminOrganizationsData({
     return runOrganizationMutation(
       'rename-organization',
       () => client.renameOrganization(organizationId, input),
-      () => {
+      (result) => {
+        replaceOrganizationSummary(result);
         void loadOrganizations();
       },
     );
@@ -293,11 +309,48 @@ export function useAdminOrganizationsData({
     return runOrganizationMutation(
       'archive-organization',
       () => client.archiveOrganization(organizationId),
-      () => {
+      (result) => {
+        replaceOrganizationSummary(result.organization);
         void loadOrganizations();
         notifyProjectsRefresh();
       },
     );
+  }
+
+  async function unarchiveOrganization(
+    organizationId: string,
+    isCurrentDialog: () => boolean = () => true,
+  ): Promise<UnarchiveOrganizationResponse> {
+    const request = ++restoreRequest;
+    const requestGeneration = generation;
+    const requestScope = { ...toValue(scope) };
+    const isCurrent = () =>
+      request === restoreRequest &&
+      requestGeneration === generation &&
+      isCurrentDialog();
+
+    let result: UnarchiveOrganizationResponse;
+    try {
+      result = await client.unarchiveOrganization(organizationId);
+    } catch (error) {
+      if (isCurrent()) {
+        onError?.(getErrorMessage(error), error, 'unarchive-organization');
+      }
+      throw error;
+    }
+
+    if (isCurrent()) {
+      replaceOrganizationSummary(result.organization);
+    }
+
+    // The write has committed. Background read failures must not turn it into
+    // a failed mutation or encourage the admin to submit it again.
+    void cancelAndInvalidateOrganizationUnarchive(queryClient, requestScope)
+      .catch((error: unknown) => {
+        console.warn('[Organizations] Failed to refresh restore caches', error);
+      });
+
+    return result;
   }
 
   function deleteOrganization(
@@ -371,7 +424,18 @@ export function useAdminOrganizationsData({
     { immediate: true, flush: 'sync' },
   );
 
+  const unsubscribe = subscribeToOrganizationUnarchive(
+    queryClient,
+    (requestScope) => {
+      if (!sameOrganizationScope(toValue(scope), requestScope)) return;
+      void loadOrganizations();
+      if (refreshAfterUnarchive) refreshAfterUnarchive();
+      else notifyProjectsRefresh();
+    },
+  );
+
   onScopeDispose(() => {
+    unsubscribe();
     generation += 1;
     organizationsRequest += 1;
   });
@@ -395,6 +459,7 @@ export function useAdminOrganizationsData({
     selectedOrganization,
     selectedOrgId,
     sort,
+    unarchiveOrganization,
     unlinkFromAllowList,
   };
 }

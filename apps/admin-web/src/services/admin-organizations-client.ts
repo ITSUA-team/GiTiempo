@@ -7,6 +7,7 @@ import {
   organizationsListResponseSchema,
   organizationSummarySchema,
   renameOrganizationRequestSchema,
+  unarchiveOrganizationResponseSchema,
   type ArchiveOrganizationResponse,
   type ConvertToAllowedResponse,
   type CreateOrganizationInput,
@@ -15,6 +16,7 @@ import {
   type OrganizationsListResponse,
   type OrganizationSummary,
   type RenameOrganizationInput,
+  type UnarchiveOrganizationResponse,
 } from '@gitiempo/shared';
 import type { AuthenticatedApiClient } from '@gitiempo/web-shared/http';
 
@@ -42,6 +44,9 @@ export interface AdminOrganizationsClient {
     organizationId: string,
     input: RenameOrganizationInput,
   ): Promise<OrganizationSummary>;
+  unarchiveOrganization(
+    organizationId: string,
+  ): Promise<UnarchiveOrganizationResponse>;
   unlinkFromAllowList(organizationId: string): Promise<OrganizationSummary>;
 }
 
@@ -125,6 +130,14 @@ export function createAdminOrganizationsClient({
       });
     },
 
+    unarchiveOrganization(organizationId) {
+      return apiClient.requestJson({
+        method: 'POST',
+        path: `/organizations/${organizationId}/unarchive`,
+        responseSchema: unarchiveOrganizationResponseSchema,
+      });
+    },
+
     unlinkFromAllowList(organizationId) {
       return apiClient.requestJson({
         method: 'POST',
@@ -167,6 +180,11 @@ export const adminOrganizationsClient: AdminOrganizationsClient = {
     return createDefaultAdminOrganizationsClient().renameOrganization(
       organizationId,
       input,
+    );
+  },
+  unarchiveOrganization(organizationId) {
+    return createDefaultAdminOrganizationsClient().unarchiveOrganization(
+      organizationId,
     );
   },
   unlinkFromAllowList(organizationId) {

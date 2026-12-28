@@ -152,7 +152,10 @@ export function useAdminProjectsData({
   }
 
   async function refreshProjects(): Promise<void> {
-    await loadProjectsData({ errorAction: 'refresh-projects' });
+    await loadProjectsData({
+      errorAction: 'refresh-projects',
+      setInitialLoaded: !initialLoaded.value,
+    });
   }
 
   return {

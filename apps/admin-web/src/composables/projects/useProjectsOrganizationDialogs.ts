@@ -1,12 +1,15 @@
-import { computed, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import type { OrganizationSummary } from '@gitiempo/shared';
+import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
 import {
   archiveOrganizationErrorMessage,
+  canUnarchiveOrganization,
   createOrganizationErrorMessage,
   deleteOrganizationErrorMessage,
   promoteOrganizationErrorMessage,
   renameOrganizationErrorMessage,
+  unarchiveOrganizationErrorMessage,
   unlinkOrganizationErrorMessage,
   type OrganizationArchiveImpact,
 } from '@/components/organizations/organization-dialog-helpers';
@@ -21,6 +24,7 @@ export type OrganizationDialogKind =
   | 'create-github'
   | 'delete'
   | 'rename'
+  | 'unarchive'
   | 'unlink';
 
 type ProjectsOrganizationsData = Pick<
@@ -33,6 +37,7 @@ type ProjectsOrganizationsData = Pick<
   | 'renameOrganization'
   | 'selectedOrgId'
   | 'selectedOrganization'
+  | 'unarchiveOrganization'
   | 'unlinkFromAllowList'
 >;
 
@@ -50,9 +55,11 @@ type ProjectsWorkspaceGitHubInstallations = Pick<
 >;
 
 interface UseProjectsOrganizationDialogsOptions {
+  getVisit: () => number;
   navigateToExternalHref: (url: string) => void;
+  onUnarchiveRenames: (message: string) => void;
   organizations: ProjectsOrganizationsData;
-  reloadOrganizations: () => void;
+  reloadOrganizations: () => Promise<boolean> | void;
   /** Refreshes the workspace-wide preset counts; archive and delete keep the tag bar labels current through it. */
   reloadWorkspaceCounts: () => void;
   workspaceGitHubInstallations: ProjectsWorkspaceGitHubInstallations;
@@ -63,7 +70,9 @@ const GITHUB_ADD_FALLBACK_ERROR =
   'Unable to add this organization. Check the connection error above and try again.';
 
 export function useProjectsOrganizationDialogs({
+  getVisit,
   navigateToExternalHref,
+  onUnarchiveRenames,
   organizations: organizationsData,
   reloadOrganizations,
   reloadWorkspaceCounts,
@@ -79,12 +88,15 @@ export function useProjectsOrganizationDialogs({
     renameOrganization,
     selectedOrgId,
     selectedOrganization,
+    unarchiveOrganization,
     unlinkFromAllowList,
   } = organizationsData;
 
   const openOrganizationDialogKind = ref<OrganizationDialogKind | null>(null);
   const organizationDialogTargetId = ref<string | null>(null);
   const organizationDialogError = ref('');
+  const unarchiveSubmitting = ref(false);
+  let dialogIdentity = 0;
 
   const activeOrganization = computed<OrganizationSummary | null>(() => {
     const targetId = organizationDialogTargetId.value;
@@ -112,17 +124,34 @@ export function useProjectsOrganizationDialogs({
     kind: OrganizationDialogKind,
     organizationId?: string,
   ): void {
+    const targetId = organizationId ?? selectedOrgId.value;
+    if (
+      kind === 'unarchive' &&
+      !canUnarchiveOrganization(
+        organizations.value.find((organization) => organization.id === targetId),
+      )
+    ) {
+      return;
+    }
+    dialogIdentity += 1;
+    unarchiveSubmitting.value = false;
     organizationDialogError.value = '';
-    organizationDialogTargetId.value = organizationId ?? selectedOrgId.value;
+    organizationDialogTargetId.value = targetId;
     openOrganizationDialogKind.value = kind;
   }
 
   function closeOrganizationDialog(): void {
+    dialogIdentity += 1;
+    unarchiveSubmitting.value = false;
     openOrganizationDialogKind.value = null;
     organizationDialogTargetId.value = null;
     organizationDialogError.value = '';
     workspaceGitHubOrganizations.selectedOrganization.value = null;
   }
+
+  onScopeDispose(() => {
+    dialogIdentity += 1;
+  });
 
   // The GitHub composable clears its validation error on selection change;
   // keep the copied dialog error in sync so it never goes stale.
@@ -170,6 +199,56 @@ export function useProjectsOrganizationDialogs({
       void reloadWorkspaceCounts();
     } catch (error) {
       organizationDialogError.value = archiveOrganizationErrorMessage(error);
+    }
+  }
+
+  async function submitUnarchiveOrganization(): Promise<void> {
+    const organization = activeOrganization.value;
+    if (
+      openOrganizationDialogKind.value !== 'unarchive' ||
+      !canUnarchiveOrganization(organization) ||
+      unarchiveSubmitting.value
+    ) {
+      return;
+    }
+
+    const visit = getVisit();
+    const identity = dialogIdentity;
+    const isCurrent = () =>
+      visit === getVisit() &&
+      identity === dialogIdentity &&
+      openOrganizationDialogKind.value === 'unarchive';
+
+    unarchiveSubmitting.value = true;
+    organizationDialogError.value = '';
+
+    try {
+      const result = await unarchiveOrganization(organization.id, isCurrent);
+      if (!isCurrent()) return;
+      closeOrganizationDialog();
+      if (result.renamedProjects.length > 0) {
+        const renamed = result.renamedProjects
+          .map(({ oldName, newName }) => `"${oldName}" → "${newName}"`)
+          .join(', ');
+        onUnarchiveRenames(
+          `Project names changed because of name conflicts: ${renamed}.`,
+        );
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      organizationDialogError.value = unarchiveOrganizationErrorMessage(error);
+      if (isApiErrorStatus(error, [404])) {
+        const loaded = await reloadOrganizations();
+        if (
+          isCurrent() &&
+          loaded &&
+          !canUnarchiveOrganization(activeOrganization.value)
+        ) {
+          closeOrganizationDialog();
+        }
+      }
+    } finally {
+      if (isCurrent()) unarchiveSubmitting.value = false;
     }
   }
 
@@ -283,7 +362,9 @@ export function useProjectsOrganizationDialogs({
     submitCreateOrganization,
     submitDeleteOrganization,
     submitRenameOrganization,
+    submitUnarchiveOrganization,
     submitUnlinkOrganization,
     syncGitHubOrganizationLogin,
+    unarchiveSubmitting,
   };
 }

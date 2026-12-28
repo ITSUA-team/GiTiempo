@@ -17,7 +17,19 @@ import {
   createTestQueryClient,
   createTestQueryPlugin,
 } from '@/test/query-client';
-import { reportsKeys, adminProjectsKeys } from '@/lib/query-keys';
+import {
+  reportsKeys,
+  adminDashboardKeys,
+  adminOrganizationsKeys,
+  adminProjectsKeys,
+  adminSettingsKeys,
+} from '@/lib/query-keys';
+import { buildReportTree, type ReportTableRow } from '@/lib/report-view-model';
+import { useAdminDashboardData } from '@/composables/dashboard/useAdminDashboardData';
+import { useAdminOrganizationsData } from '@/composables/organizations/useAdminOrganizationsData';
+import { cancelAndInvalidateOrganizationUnarchive } from '@/composables/organizations/organization-unarchive-refresh';
+import { adminOrganizationsClient } from '@/services/admin-organizations-client';
+import { getLocalIsoWeekRange } from '@gitiempo/web-shared/time';
 import { useReportsData } from './useReportsData';
 
 const workspaceId = '44444444-4444-4444-8444-444444444444';
@@ -361,6 +373,374 @@ describe('useReportsData', () => {
       workspaceId: 'workspace-1',
     });
   }
+
+  it('relabels cached and retained report rows using their producing request, not a new filter', async () => {
+    const scope = createScope();
+    const selection = ref<string[] | null>([projectOrionId]);
+    const identityFree = createReportResponse(
+      (reportRowsByProject.get(projectOrionId) ?? []).map((row) => ({
+        ...row,
+        project: null,
+      })),
+    );
+    const reportsClient = createReportsClientMocks();
+    reportsClient.getTimeReport.mockResolvedValueOnce(identityFree);
+    const options = {
+      enabled: ref(true),
+      membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects: vi.fn().mockResolvedValue(projects) },
+      reportsClient,
+      scope,
+      selectedProjectIds: () => selection.value,
+    };
+    const { reports, wrapper, queryClient } = mountReports(options);
+    await flushPromises();
+    const sourceKey = queryClient.getQueryCache().findAll({
+      queryKey: reportsKeys.all(scope.value),
+      type: 'active',
+    })[0]!.queryKey;
+    expect(reports.rows.value.map((row) => row.projectName)).toEqual([
+      'Project Orion', 'Project Orion',
+    ]);
+    const identities = reports.rows.value.map((row) => row.id);
+    const groups = buildReportTree(reports.rows.value, ['project', 'member']);
+    const cached = queryClient.getQueryData<ReportTableRow[]>(sourceKey)!;
+    expect(cached.every((row) =>
+      row.projectName === null && row.projectIds[0] === projectOrionId,
+    )).toBe(true);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(1);
+
+    let resolveAmbiguousSelection!: (value: TimeReportResponse) => void;
+    reportsClient.getTimeReport.mockReturnValueOnce(new Promise((resolve) => {
+      resolveAmbiguousSelection = resolve;
+    }));
+    // The newly selected unavailable ID does not change the effective
+    // visibility key, but the new request no longer has a single project.
+    selection.value = [projectOrionId, projectInactiveId];
+    await flushPromises();
+    expect(reports.isShowingPreviousRows.value).toBe(true);
+    expect(reportsClient.getTimeReport).toHaveBeenLastCalledWith(expect.objectContaining({
+      projectIds: [projectOrionId, projectInactiveId],
+    }));
+
+    // Even while the different selection is pending, authorized option names apply
+    // to the retained rows without mutating their source data or group identity.
+    const renamedProjects = projects.map((project) =>
+      project.id === projectOrionId
+        ? { ...project, name: 'Project Orion (2)' }
+        : project,
+    );
+    queryClient.setQueryData(adminProjectsKeys.list(scope.value), renamedProjects);
+    await flushPromises();
+    expect(reports.rows.value.map((row) => row.projectName)).toEqual([
+      'Project Orion (2)', 'Project Orion (2)',
+    ]);
+    expect(reports.summary.value.topProjectName).toBe('Project Orion (2)');
+    expect(reports.rows.value.map((row) => row.id)).toEqual(identities);
+    expect(buildReportTree(reports.rows.value, ['project', 'member'])).toEqual([
+      { ...groups[0], label: 'Project Orion (2)' },
+    ]);
+    expect(queryClient.getQueryData(sourceKey)).toEqual(cached);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+
+    // Changing the selection drops the old visibility before the next result
+    // and a late old response must never be relabelled as the new selection.
+    selection.value = [projectBillingId];
+    await flushPromises();
+    expect(reports.rows.value.map((row) => row.projectName)).toEqual(['Billing API']);
+    resolveAmbiguousSelection(identityFree);
+    await flushPromises();
+    expect(reports.rows.value.map((row) => row.projectName)).toEqual(['Billing API']);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
+
+    wrapper.unmount();
+    selection.value = [projectOrionId];
+    const revisited = mountReports(options, queryClient);
+    await flushPromises();
+    expect(revisited.reports.rows.value.map((row) => row.projectName)).toEqual([
+      'Project Orion (2)', 'Project Orion (2)',
+    ]);
+    expect(revisited.reports.rows.value.map((row) => row.id)).toEqual(identities);
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
+    revisited.wrapper.unmount();
+    queryClient.clear();
+  });
+
+  it('refreshes warm Dashboard and filtered Reports at identical keys after an organization restore', async () => {
+    const scope = createScope();
+    const queryClient = createTestQueryClient();
+    const now = new Date();
+    const beforeOrganization = createOrganization(organizationOrionId, 'Orion Group', {
+      activeProjectCount: 0,
+      inactiveTaskCount: 3,
+      isArchived: true,
+      projectCount: 1,
+    });
+    const afterOrganization = {
+      ...beforeOrganization,
+      activeProjectCount: 1,
+      activeTaskCount: 3,
+      inactiveTaskCount: 0,
+      isArchived: false,
+    };
+    let restored = false;
+    const projectName = () => restored ? 'Project Orion (2)' : 'Project Orion';
+    const organizationsClient = {
+      ...adminOrganizationsClient,
+      listOrganizations: vi.fn(async () => ({
+        data: [restored ? afterOrganization : beforeOrganization],
+      })),
+      unarchiveOrganization: vi.fn(async () => {
+        restored = true;
+        return {
+          affectedProjects: 1,
+          affectedTasks: 3,
+          organization: afterOrganization,
+          renamedProjects: [{
+            projectId: projectOrionId,
+            oldName: 'Project Orion',
+            newName: projectName(),
+          }],
+        };
+      }),
+    };
+    const projectsClient = {
+      listProjects: vi.fn(async () => projects.map((project) =>
+        project.id === projectOrionId
+          ? { ...project, isActive: restored, name: projectName() }
+          : project,
+      )),
+      getManagementSummary: vi.fn(async () => ({
+        activeProjects: restored ? 2 : 1,
+        privateProjects: 0,
+        publicProjects: restored ? 2 : 1,
+      })),
+    };
+    const membersClient = {
+      ...createMembersClientMocks(),
+      listInvites: vi.fn().mockResolvedValue([]),
+    };
+    const reportsClient = {
+      exportReportPdf: vi.fn(),
+      getTimeReport: vi.fn(async () => createReportResponse(
+        (reportRowsByProject.get(projectOrionId) ?? []).map((row) => ({
+          ...row,
+          project: { id: projectOrionId, name: projectName() },
+        })),
+      )),
+    };
+    const enabled = ref(true);
+    const mountDashboard = () => {
+      let dashboard!: ReturnType<typeof useAdminDashboardData>;
+      const wrapper = mountWithQuery(defineComponent({
+        setup() {
+          dashboard = useAdminDashboardData({
+            enabled, membersClient, now: () => now, projectsClient, reportsClient, scope,
+          });
+          return () => null;
+        },
+      }), queryClient);
+      return { dashboard, wrapper };
+    };
+    const revisitReports = () => mountReports({
+      enabled, membersClient, organizationsClient, projectsClient, reportsClient, scope,
+      selectedProjectIds: () => [projectOrionId],
+      selectedOrganizationIds: () => [organizationOrionId],
+    }, queryClient);
+    const dashboardKey = adminDashboardKeys.overview(scope.value, getLocalIsoWeekRange(now));
+    const summaryKey = adminProjectsKeys.summary(scope.value);
+    const unrelatedKey = adminSettingsKeys.workspaceSettings(scope.value);
+    const otherScopeKey = adminProjectsKeys.list({ ...scope.value, workspaceId: 'workspace-2' });
+    queryClient.setQueryData(unrelatedKey, { setting: 'keep' });
+    queryClient.setQueryData(otherScopeKey, []);
+
+    const firstDashboard = mountDashboard();
+    await flushPromises();
+    expect(firstDashboard.dashboard.stats.value).toContainEqual(expect.objectContaining({
+      label: 'Active Projects', value: 1,
+    }));
+    expect(queryClient.getQueryData(dashboardKey)).toBeDefined();
+    firstDashboard.wrapper.unmount();
+    const firstReport = revisitReports();
+    await flushPromises();
+    expect(firstReport.reports.summary.value.topProjectName).toBe('Project Orion');
+    const [reportKey] = queryClient.getQueryCache().findAll({
+      queryKey: reportsKeys.all(scope.value),
+      type: 'active',
+    }).map((query) => query.queryKey);
+    expect(reportKey).toBeDefined();
+    expect(reportsClient.getTimeReport).toHaveBeenLastCalledWith(expect.objectContaining({
+      organizationIds: [organizationOrionId],
+      projectIds: [projectOrionId],
+    }));
+    firstReport.wrapper.unmount();
+    await queryClient.fetchQuery({
+      queryKey: summaryKey,
+      queryFn: projectsClient.getManagementSummary,
+    });
+    const callCounts = () => [
+      reportsClient.getTimeReport.mock.calls.length,
+      projectsClient.getManagementSummary.mock.calls.length,
+      projectsClient.listProjects.mock.calls.length,
+      organizationsClient.listOrganizations.mock.calls.length,
+    ];
+    const warmCalls = callCounts();
+
+    // Control revisit: the real app's positive freshness window is still open.
+    // A passing restore assertion cannot be explained by a naturally stale query.
+    const controlDashboard = mountDashboard();
+    await flushPromises();
+    controlDashboard.wrapper.unmount();
+    const controlReport = revisitReports();
+    await flushPromises();
+    controlReport.wrapper.unmount();
+    expect(callCounts()).toEqual(warmCalls);
+    expect(Date.now()).toBe(now.getTime());
+
+    let organizationData!: ReturnType<typeof useAdminOrganizationsData>;
+    const restoreView = mountWithQuery(defineComponent({
+      setup() {
+        organizationData = useAdminOrganizationsData({ scope, organizationsClient });
+        return () => null;
+      },
+    }), queryClient);
+    await flushPromises();
+    const result = await organizationData.unarchiveOrganization(organizationOrionId);
+    await flushPromises();
+    expect(result.renamedProjects).toEqual([{
+      projectId: projectOrionId, oldName: 'Project Orion', newName: 'Project Orion (2)',
+    }]);
+    expect(organizationsClient.unarchiveOrganization).toHaveBeenCalledExactlyOnceWith(organizationOrionId);
+    restoreView.unmount();
+    for (const key of [
+      dashboardKey, reportKey!, summaryKey, adminOrganizationsKeys.list(scope.value),
+      adminProjectsKeys.list(scope.value),
+    ]) {
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+    expect(queryClient.getQueryState(unrelatedKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(otherScopeKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryData(unrelatedKey)).toEqual({ setting: 'keep' });
+
+    const afterRestoreCalls = callCounts();
+    const restoredDashboard = mountDashboard();
+    await flushPromises();
+    expect(restoredDashboard.dashboard.stats.value).toContainEqual(expect.objectContaining({
+      label: 'Active Projects', value: 2,
+    }));
+    expect(restoredDashboard.dashboard.projects.value).toContainEqual(expect.objectContaining({
+      id: projectOrionId, isActive: true, name: 'Project Orion (2)',
+    }));
+    restoredDashboard.wrapper.unmount();
+    const restoredReport = revisitReports();
+    await flushPromises();
+    expect(restoredReport.reports.summary.value.topProjectName).toBe('Project Orion (2)');
+    expect(restoredReport.reports.summary.value.totalSeconds).toBe(10800);
+    expect(restoredReport.reports.rows.value.every((row) =>
+      row.projectName === 'Project Orion (2)',
+    )).toBe(true);
+    expect(queryClient.getQueryCache().findAll({
+      queryKey: reportsKeys.all(scope.value),
+      type: 'active',
+    }).map((query) => query.queryKey)).toEqual([reportKey]);
+    expect(queryClient.getQueryCache().findAll({
+      queryKey: adminDashboardKeys.all(scope.value),
+    }).map((query) => query.queryKey)).toEqual([dashboardKey]);
+    expect(callCounts()).toEqual([
+      afterRestoreCalls[0]! + 2,
+      afterRestoreCalls[1]! + 1,
+      afterRestoreCalls[2]! + 2,
+      afterRestoreCalls[3]! + 1,
+    ]);
+    expect(queryClient.getQueryData(adminOrganizationsKeys.list(scope.value))).toEqual({
+      data: [afterOrganization],
+    });
+    expect(queryClient.getQueryData(adminProjectsKeys.list(scope.value))).toContainEqual(expect.objectContaining({
+      id: projectOrionId, isActive: true, name: 'Project Orion (2)',
+    }));
+    expect(await queryClient.fetchQuery({
+      queryKey: summaryKey,
+      queryFn: projectsClient.getManagementSummary,
+    })).toMatchObject({ activeProjects: 2 });
+    expect(Date.now()).toBe(now.getTime());
+    restoredReport.wrapper.unmount();
+    queryClient.clear();
+  });
+
+  it.each(['before', 'after'] as const)('ignores a pre-restore filtered report resolving %s the replacement', async (completionOrder) => {
+    const scope = createScope();
+    const queryClient = createTestQueryClient();
+    const reportsClient = createReportsClientMocks();
+    const options = {
+      enabled: ref(true),
+      membersClient: createMembersClientMocks(),
+      organizationsClient: createOrganizationsClientMocks(),
+      projectsClient: { listProjects: vi.fn().mockResolvedValue(projects) },
+      reportsClient,
+      scope,
+      selectedProjectIds: () => [projectOrionId],
+    };
+    const original = mountReports(options, queryClient);
+    await flushPromises();
+    const key = queryClient.getQueryCache().findAll({
+      queryKey: reportsKeys.all(scope.value),
+      type: 'active',
+    })[0]!.queryKey;
+    expect(original.reports.summary.value.topProjectName).toBe('Project Orion');
+
+    let resolveOld!: (value: TimeReportResponse) => void;
+    reportsClient.getTimeReport.mockReturnValueOnce(new Promise((resolve) => {
+      resolveOld = resolve;
+    }));
+    const pending = queryClient.refetchQueries({ queryKey: key, exact: true });
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(2);
+    original.wrapper.unmount();
+    expect(queryClient.getQueryState(key)?.fetchStatus).toBe('fetching');
+
+    options.projectsClient.listProjects.mockResolvedValue(projects.map((project) =>
+      project.id === projectOrionId ? { ...project, name: 'Project Orion (2)' } : project,
+    ));
+    await cancelAndInvalidateOrganizationUnarchive(queryClient, scope.value);
+    await pending;
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    let resolveReplacement!: (value: TimeReportResponse) => void;
+    reportsClient.getTimeReport.mockReturnValueOnce(new Promise((resolve) => {
+      resolveReplacement = resolve;
+    }));
+    const revisited = mountReports(options, queryClient);
+    await flushPromises();
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
+    const oldResponse = createReportResponse(reportRowsByProject.get(projectOrionId) ?? []);
+    const newResponse = createReportResponse(oldResponse.items.map((row) => ({
+      ...row,
+      project: { id: projectOrionId, name: 'Project Orion (2)' },
+    })));
+    if (completionOrder === 'before') {
+      resolveOld(oldResponse);
+      await flushPromises();
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(key)?.fetchStatus).toBe('fetching');
+    }
+    resolveReplacement(newResponse);
+    await flushPromises();
+    const replacementData = queryClient.getQueryData(key);
+    const replacedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
+    expect(revisited.reports.summary.value.topProjectName).toBe('Project Orion (2)');
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    if (completionOrder === 'after') {
+      vi.setSystemTime(Date.now() + 1);
+      resolveOld(oldResponse);
+      await flushPromises();
+    }
+    expect(queryClient.getQueryData(key)).toEqual(replacementData);
+    expect(queryClient.getQueryState(key)?.dataUpdatedAt).toBe(replacedAt);
+    expect(revisited.reports.summary.value.topProjectName).toBe('Project Orion (2)');
+    expect(reportsClient.getTimeReport).toHaveBeenCalledTimes(3);
+    revisited.wrapper.unmount();
+    queryClient.clear();
+  });
 
   it('loads finest-granularity leaf rows once for every grouping', async () => {
     const enabled = ref(true);

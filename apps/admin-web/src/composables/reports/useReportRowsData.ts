@@ -11,6 +11,7 @@ import {
 import {
   deriveReportSummaryView,
   isReportDateRangeValid,
+  resolveReportProjectNames,
   toReportTableRows,
   toTimeReportQuery,
   type ReportFilterOption,
@@ -35,7 +36,6 @@ interface UseReportRowsDataOptions {
   appliedFilters: Ref<ReportSetupFilters> | ComputedRef<ReportSetupFilters>;
   enabled: Ref<boolean> | ComputedRef<boolean>;
   isAdminScope: ComputedRef<boolean>;
-  memberOptions: ComputedRef<ReportFilterOption[]>;
   membersLoaded: ComputedRef<boolean>;
   membersQuery: QueryStateRefs;
   projectOptions: ComputedRef<ReportFilterOption[]>;
@@ -66,7 +66,6 @@ export function useReportRowsData({
   appliedFilters,
   enabled,
   isAdminScope,
-  memberOptions,
   membersLoaded,
   membersQuery,
   projectOptions,
@@ -85,19 +84,18 @@ export function useReportRowsData({
     filters: ReportSetupFilters,
   ): Promise<ReportTableRow[]> {
     const nextRows: ReportTableRow[] = [];
+    const query = toTimeReportQuery(filters, 1, reportPageLimit);
     let page = 1;
     let totalPages = 1;
 
     while (page <= totalPages) {
       const response = await reportsClient.getTimeReport(
-        toTimeReportQuery(filters, page, reportPageLimit),
+        { ...query, page },
       );
 
       nextRows.push(...toReportTableRows(response, {
-        memberOptions: memberOptions.value,
-        projectOptions: projectOptions.value,
         selectedMemberId: null,
-        selectedProjectIds: filters.projectIds,
+        selectedProjectIds: query.projectIds ?? null,
       }));
       totalPages = Math.max(1, response.meta.totalPages);
       page += 1;
@@ -226,10 +224,12 @@ export function useReportRowsData({
   // Grouping is presentation over the loaded leaf rows: the table folds these
   // into the configured tree, so changing the path never refetches.
   const rows = computed(
-    () =>
+    () => resolveReportProjectNames(
       reportRowsQuery.data.value ??
       (hasCommittedRowsForVisibilityScope.value ? lastCommittedRows.value : []) ??
       [],
+      projectOptions.value,
+    ),
   );
   const hasRetainedRows = computed(
     () =>

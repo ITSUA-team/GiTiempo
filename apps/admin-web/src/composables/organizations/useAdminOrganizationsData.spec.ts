@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@gitiempo/web-shared/http';
 
 import type { AdminServerStateScope } from '@/lib/query-keys';
-import { adminOrganizationsKeys, adminProjectsKeys } from '@/lib/query-keys';
+import { adminDashboardKeys, adminOrganizationsKeys, adminProjectsKeys, reportsKeys } from '@/lib/query-keys';
 import {
 	createTestQueryClient,
 	createTestQueryPlugin,
@@ -99,6 +99,7 @@ function createClientMock() {
 		deleteOrganization: vi.fn(),
 		listOrganizations: vi.fn(),
 		renameOrganization: vi.fn(),
+		unarchiveOrganization: vi.fn(),
 		unlinkFromAllowList: vi.fn(),
 	};
 }
@@ -156,6 +157,95 @@ function mountOrganizationsData(
 }
 
 describe('useAdminOrganizationsData', () => {
+	it.each(['rename', 'archive'] as const)('drops obsolete restoration counts immediately on a legacy %s response', async (action) => {
+		const client = createClientMock();
+		const organization = { ...archivedExternalOrg, isArchived: action === 'rename', inactiveTaskCount: 0 };
+		const legacy = { ...archivedExternalOrg, displayName: 'Legacy response' };
+		client.listOrganizations.mockResolvedValue(listResponse([organization]));
+		const { data } = mountOrganizationsData({ client });
+		await flushPromises();
+		data.selectedOrgId.value = organization.id;
+		let resolveList!: (response: OrganizationsListResponse) => void;
+		client.listOrganizations.mockReturnValueOnce(new Promise((resolve) => { resolveList = resolve; }));
+		if (action === 'rename') {
+			client.renameOrganization.mockResolvedValue(legacy);
+			await data.renameOrganization(organization.id, { displayName: legacy.displayName });
+		} else {
+			client.archiveOrganization.mockResolvedValue({
+				organization: legacy,
+				affectedProjects: 0,
+				affectedTasks: 0,
+				stoppedRunningEntries: 0,
+			});
+			await data.archiveOrganization(organization.id);
+		}
+		expect(data.selectedOrganization.value?.isArchived).toBe(true);
+		expect(data.selectedOrganization.value?.inactiveTaskCount).toBeUndefined();
+		expect(data.selectedOrganization.value?.displayName).toBe(legacy.displayName);
+		resolveList(listResponse([{ ...legacy, inactiveTaskCount: 0 }]));
+		await flushPromises();
+		expect(data.selectedOrganization.value?.inactiveTaskCount).toBe(0);
+	});
+
+	it.each([0, 2])('invalidates all four captured prefixes on success with %s affected projects', async (affectedProjects) => {
+		const client = createClientMock();
+		const archived = { ...archivedExternalOrg, inactiveTaskCount: 3 };
+		const restored = { ...archived, isArchived: false, inactiveTaskCount: 0 };
+		client.listOrganizations.mockResolvedValue(listResponse([archived]));
+		const scope = shallowRef(workspaceScope);
+		const refreshProjects = vi.fn();
+		const onError = vi.fn();
+		const { data, queryClient } = mountOrganizationsData({ client, scope, refreshProjects, onError });
+		primeCaches(queryClient);
+		await flushPromises();
+		const cancel = vi.spyOn(queryClient, 'cancelQueries');
+		const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+		let resolve!: (value: unknown) => void;
+		client.unarchiveOrganization.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+		const pending = data.unarchiveOrganization(archived.id);
+		client.listOrganizations.mockResolvedValue(listResponse([manualOrg]));
+		scope.value = otherScope;
+		await flushPromises();
+		resolve({ organization: restored, affectedProjects, affectedTasks: 0, renamedProjects: [] });
+		await pending;
+		await flushPromises();
+
+		const prefixes = [
+			adminOrganizationsKeys.all(workspaceScope),
+			adminProjectsKeys.all(workspaceScope),
+			adminDashboardKeys.all(workspaceScope),
+			reportsKeys.all(workspaceScope),
+		];
+		expect(cancel.mock.calls.map(([filters]) => filters)).toEqual(prefixes.map((queryKey) => ({ queryKey })));
+		expect(invalidate.mock.calls.map(([filters]) => filters)).toEqual(prefixes.map((queryKey) => ({ queryKey })));
+		expect(data.organizations.value).toEqual([manualOrg]);
+		expect(refreshProjects).not.toHaveBeenCalled();
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it('never invalidates or refreshes after restore rejection, including a stale dialog', async () => {
+		const client = createClientMock();
+		const organization = { ...archivedExternalOrg, inactiveTaskCount: 3 };
+		client.listOrganizations.mockResolvedValue(listResponse([organization]));
+		const onError = vi.fn();
+		const refreshProjects = vi.fn();
+		const { data, queryClient } = mountOrganizationsData({ client, refreshProjects, onError });
+		await flushPromises();
+		const cancel = vi.spyOn(queryClient, 'cancelQueries');
+		const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+		const error = new ApiError('Restore busy', { status: 409 });
+		client.unarchiveOrganization.mockRejectedValueOnce(error);
+		await expect(data.unarchiveOrganization(organization.id)).rejects.toBe(error);
+		expect(onError).toHaveBeenCalledOnce();
+		client.unarchiveOrganization.mockRejectedValueOnce(error);
+		await expect(data.unarchiveOrganization(organization.id, () => false)).rejects.toBe(error);
+		expect(onError).toHaveBeenCalledOnce();
+		expect(cancel).not.toHaveBeenCalled();
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(refreshProjects).not.toHaveBeenCalled();
+		expect(data.organizations.value).toEqual([organization]);
+	});
+
 	it('maps the selection to the shared organizationId query param', () => {
 		expect(organizationIdParamForSelection(null)).toBeUndefined();
 		expect(

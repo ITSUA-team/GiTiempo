@@ -15,10 +15,12 @@ import {
   createDefaultReportTableFilters,
   deriveOrganizationOptionsFromProjects,
   deriveProjectOptions,
+  deriveReportSummaryView,
   filterReportRows,
   filterReportTreeGroups,
   flattenReportTree,
   reconcileProjectSelection,
+  resolveReportProjectNames,
   sumReportRows,
   formatReportPercent,
   sumReportTreeTotals,
@@ -302,8 +304,6 @@ describe('report-view-model', () => {
 
   it('maps backend report rows into validated table rows', () => {
     const rows = toReportTableRows(response, {
-      memberOptions: [],
-      projectOptions: [{ label: 'Project Orion', value: projectId }],
       selectedMemberId: null,
       selectedProjectIds: [projectId],
     });
@@ -314,22 +314,96 @@ describe('report-view-model', () => {
         lastStartedAt: '2026-05-02T10:00:00.000Z',
         memberIds: [userId],
         memberName: 'Alex Admin',
+        fallbackProjectId: projectId,
         projectIds: [projectId],
-        projectName: 'Project Orion',
+        projectName: null,
         taskId: null,
         taskName: null,
         totalSeconds: 7200,
       }),
     ]);
+    const displayed = resolveReportProjectNames(rows, [
+      { label: 'Project Orion (2)', value: projectId },
+    ]);
+    expect(displayed).toEqual([
+      { ...rows[0], projectName: 'Project Orion (2)' },
+    ]);
+    expect(rows[0]?.projectName).toBeNull();
+    expect(buildReportTree(displayed, ['project'])[0]?.id).toBe(
+      buildReportTree(rows, ['project'])[0]?.id,
+    );
+    expect(resolveReportProjectNames(rows, [])).toEqual(rows);
+    expect(resolveReportProjectNames(rows, [
+      { label: 'Unknown project', value: otherProjectId },
+    ])).toEqual(rows);
+    expect(resolveReportProjectNames(rows, [
+      { label: 'Project Orion', value: projectId },
+      { label: 'Project Orion duplicate', value: projectId },
+    ])).toEqual(rows);
+  });
+
+  it('always preserves an explicit server project name', () => {
+    const rows = toReportTableRows({
+      ...response,
+      items: response.items.map((row) => ({
+        ...row,
+        project: { id: projectId, name: 'Server project name' },
+      })),
+    }, {
+      selectedMemberId: null,
+      selectedProjectIds: [otherProjectId],
+    });
+
+    expect(resolveReportProjectNames(rows, [
+      { label: 'Cached option name', value: projectId },
+    ])).toEqual(rows);
+    expect(rows[0]).toMatchObject({
+      projectIds: [projectId],
+      projectName: 'Server project name',
+    });
+  });
+
+  it('prefers an explicit server project name for grouped labels and summary when another row has only a fallback', () => {
+    const fallback = response.items[0]!;
+    const rows = toReportTableRows({
+      ...response,
+      items: [
+        fallback,
+        {
+          ...fallback,
+          project: { id: projectId, name: 'Server project name' },
+          user: { ...fallback.user!, id: otherUserId },
+        },
+      ],
+    }, {
+      selectedMemberId: null,
+      selectedProjectIds: [projectId],
+    });
+    const resolved = resolveReportProjectNames(rows, [
+      { label: 'Stale project option', value: projectId },
+    ]);
+
+    expect(resolved.map((row) => row.projectName)).toEqual([
+      'Stale project option', 'Server project name',
+    ]);
+    const tree = buildReportTree(resolved, ['project', 'member']);
+    expect(tree[0]).toMatchObject({
+      id: `report/project:${projectId}`,
+      label: 'Server project name',
+      totalSeconds: 14400,
+    });
+    expect(tree[0]?.children).toHaveLength(2);
+    expect(deriveReportSummaryView(resolved)).toMatchObject({
+      topProjectName: 'Server project name',
+      topProjectSeconds: 14400,
+    });
+    const withoutOptions = resolveReportProjectNames(rows, []);
+    expect(withoutOptions[0]?.projectName).toBeNull();
+    expect(buildReportTree(withoutOptions, ['project'])[0]?.label).toBe('Server project name');
   });
 
   it('names no project when several projects are selected but the row carries none', () => {
     const rows = toReportTableRows(response, {
-      memberOptions: [],
-      projectOptions: [
-        { label: 'Project Orion', value: projectId },
-        { label: 'Project Hydra', value: otherProjectId },
-      ],
       selectedMemberId: null,
       selectedProjectIds: [projectId, otherProjectId],
     });
@@ -342,12 +416,14 @@ describe('report-view-model', () => {
         projectName: null,
       }),
     ]);
+    expect(resolveReportProjectNames(rows, [
+      { label: 'Project Orion', value: projectId },
+      { label: 'Project Hydra', value: otherProjectId },
+    ])).toEqual(rows);
   });
 
   it('maps an unscoped request without attributing a project', () => {
     const rows = toReportTableRows(response, {
-      memberOptions: [],
-      projectOptions: [{ label: 'Project Orion', value: projectId }],
       selectedMemberId: null,
       selectedProjectIds: null,
     });
@@ -359,6 +435,9 @@ describe('report-view-model', () => {
         projectName: null,
       }),
     ]);
+    expect(resolveReportProjectNames(rows, [
+      { label: 'Project Orion', value: projectId },
+    ])).toEqual(rows);
   });
 
   it('validates table filters before local row filtering', () => {

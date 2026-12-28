@@ -80,8 +80,6 @@ export const reportGroupingDimensions: ReportGroupingDimension[] = [
 ];
 
 interface ReportRowContext {
-  memberOptions: ReportFilterOption[];
-  projectOptions: ReportFilterOption[];
   selectedMemberId: string | null;
   selectedProjectIds: string[] | null;
 }
@@ -152,17 +150,6 @@ function parseReportDateRange(dateRange: ReportDateRange): ReportDateRange {
   }
 
   return result.data;
-}
-
-function getOptionLabel(
-  options: ReportFilterOption[],
-  value: string | null,
-): string | null {
-  if (!value) {
-    return null;
-  }
-
-  return options.find((option) => option.value === value)?.label ?? null;
 }
 
 function sortByLabel<T extends { label: string }>(items: T[]): T[] {
@@ -391,23 +378,15 @@ function formatUserName(user: {
 /**
  * Identities the response does not carry are left null. A row without member
  * identity totals its contributors rather than naming one, so a placeholder
- * label would be a lie. A project label can still come from a
- * single-project filter selection when the grouping path itself carries no
- * project dimension; with several projects selected no single source exists,
- * so the label stays null.
+ * label would be a lie. A missing project label stays null in the cached row;
+ * its fallbackProjectId retains the single selection that produced it.
  */
 function getReportTableRowLabels(
   row: TimeReportRow,
-  context: ReportRowContext,
 ): Pick<ReportTableRow, 'memberName' | 'projectName' | 'taskName'> {
-  const selectedProjectLabel =
-    context.selectedProjectIds && context.selectedProjectIds.length === 1
-      ? getOptionLabel(context.projectOptions, context.selectedProjectIds[0])
-      : null;
-
   return {
     memberName: row.user ? formatUserName(row.user) : null,
-    projectName: row.project?.name ?? selectedProjectLabel,
+    projectName: row.project?.name ?? null,
     taskName: row.task?.title ?? null,
   };
 }
@@ -446,6 +425,9 @@ export function toReportTableRows(
       billableSeconds: row.billableSeconds,
       billableShare: row.billableShare,
       entryCount: row.entryCount,
+      ...(!row.project && context.selectedProjectIds?.length === 1
+        ? { fallbackProjectId: context.selectedProjectIds[0] }
+        : {}),
       id: getReportTableRowId(row, context),
       lastStartedAt: row.lastStartedAt,
       memberIds,
@@ -453,7 +435,7 @@ export function toReportTableRows(
       projectIds,
       taskId: row.task?.id ?? null,
       totalSeconds: row.totalSeconds,
-      ...getReportTableRowLabels(row, context),
+      ...getReportTableRowLabels(row),
     });
   });
 
@@ -468,6 +450,31 @@ export function toReportTableRows(
     );
 }
 
+/**
+ * Resolve missing project names for display, never in the query cache. The
+ * single project ID belongs to the request that produced each row, not to
+ * the current filter, so retained rows can also follow authorized name changes.
+ */
+export function resolveReportProjectNames(
+  rows: ReportTableRow[],
+  projectOptions: ReportFilterOption[],
+): ReportTableRow[] {
+  const labels = new Map<string, string | null>();
+
+  for (const option of projectOptions) {
+    labels.set(option.value, labels.has(option.value) ? null : option.label);
+  }
+
+  return rows.map((row) => {
+    if (row.projectName !== null || row.fallbackProjectId === undefined) {
+      return row;
+    }
+
+    const projectName = labels.get(row.fallbackProjectId) ?? null;
+    return projectName === null ? row : { ...row, projectName };
+  });
+}
+
 export function deriveReportSummaryView(
   rows: ReportTableRow[],
 ): ReportSummaryView {
@@ -476,7 +483,10 @@ export function deriveReportSummaryView(
   let nonBillableSeconds = 0;
   let entryCount = 0;
   const memberIds = new Set<string>();
-  const projectTotals = new Map<string, { name: string; seconds: number }>();
+  const projectTotals = new Map<
+    string,
+    { name: string; seconds: number; authoritative: boolean }
+  >();
 
   for (const row of rows) {
     totalSeconds += row.totalSeconds;
@@ -493,10 +503,16 @@ export function deriveReportSummaryView(
     }
 
     const projectId = row.projectIds[0]!;
+    const authoritative = row.fallbackProjectId === undefined;
     const projectTotal = projectTotals.get(projectId) ?? {
       name: row.projectName,
       seconds: 0,
+      authoritative,
     };
+    if (authoritative && !projectTotal.authoritative) {
+      projectTotal.name = row.projectName;
+      projectTotal.authoritative = true;
+    }
     projectTotal.seconds += row.totalSeconds;
     projectTotals.set(projectId, projectTotal);
   }
@@ -661,6 +677,12 @@ function buildReportTreeLevel(
       : buildReportTreeLevel(groupRows, grouping, level + 1, id);
     const childDimension = grouping[level + 1];
 
+    const labelRow = dimension === 'project'
+      ? groupRows.find((row) =>
+          row.fallbackProjectId === undefined && row.projectName !== null,
+        ) ?? groupRows.find((row) => row.projectName !== null) ?? groupRows[0]!
+      : groupRows[0]!;
+
     return {
       ...sumReportRows(groupRows),
       childCountLabel:
@@ -671,7 +693,7 @@ function buildReportTreeLevel(
       dimension,
       id,
       isLeaf: isLeafLevel,
-      label: getRowDimensionLabel(groupRows[0]!, dimension),
+      label: getRowDimensionLabel(labelRow, dimension),
       level,
     };
   });

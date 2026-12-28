@@ -9,11 +9,13 @@ import {
   organizationsListQuerySchema,
   organizationsListResponseSchema,
   renameOrganizationRequestSchema,
+  unarchiveOrganizationResponseSchema,
 } from './organizations.js';
 
 const baseSummary = {
   activeProjectCount: 3,
   activeTaskCount: 7,
+  inactiveTaskCount: 4,
   avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
   canonicalLogin: 'acme-corp',
   classification: 'allowed',
@@ -97,11 +99,32 @@ describe('organizationSummarySchema', () => {
     const result = organizationSummarySchema.parse({
       ...baseSummary,
       activeTaskCount: 0,
+      inactiveTaskCount: 0,
       runningTimeEntryCount: 0,
     });
 
     expect(result.activeTaskCount).toBe(0);
+    expect(result.inactiveTaskCount).toBe(0);
     expect(result.runningTimeEntryCount).toBe(0);
+  });
+
+  it('accepts legacy summaries without an inactive task count', () => {
+    const legacy: Partial<typeof baseSummary> = { ...baseSummary };
+    delete legacy.inactiveTaskCount;
+    expect(organizationSummarySchema.parse(legacy)).not.toHaveProperty('inactiveTaskCount');
+    expect(organizationsListResponseSchema.parse({ data: [legacy] }).data[0])
+      .not.toHaveProperty('inactiveTaskCount');
+    expect(archiveOrganizationResponseSchema.parse({
+      organization: legacy,
+      affectedProjects: 0,
+      affectedTasks: 0,
+      stoppedRunningEntries: 0,
+    }).organization).not.toHaveProperty('inactiveTaskCount');
+  });
+
+  it.each([-1, 1.5, '0', null])('rejects invalid inactive task count %s', (count) => {
+    expect(organizationSummarySchema.safeParse({ ...baseSummary, inactiveTaskCount: count }).success)
+      .toBe(false);
   });
 
   it('rejects a malformed avatar URL', () => {
@@ -286,6 +309,56 @@ describe('archiveOrganizationResponseSchema', () => {
 
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(['affectedProjects']);
+  });
+});
+
+describe('unarchiveOrganizationResponseSchema', () => {
+  const response = {
+    organization: { ...baseSummary, inactiveTaskCount: 0 },
+    affectedProjects: 2,
+    affectedTasks: 4,
+    renamedProjects: [{
+      projectId: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9002',
+      oldName: 'Atlas',
+      newName: 'Atlas (2)',
+    }],
+  };
+
+  it('parses counts and exact rename records', () => {
+    expect(unarchiveOrganizationResponseSchema.parse(response)).toEqual(response);
+  });
+
+  it('accepts a zero-change response', () => {
+    expect(unarchiveOrganizationResponseSchema.parse({
+      ...response,
+      affectedProjects: 0,
+      affectedTasks: 0,
+      renamedProjects: [],
+    }).renamedProjects).toEqual([]);
+  });
+
+  it('requires the inactive task count in the restored summary', () => {
+    const legacy: Partial<typeof response.organization> = { ...response.organization };
+    delete legacy.inactiveTaskCount;
+    expect(unarchiveOrganizationResponseSchema.safeParse({ ...response, organization: legacy }).success)
+      .toBe(false);
+  });
+
+  it.each([-1, 1.5, '0', null])('rejects invalid transition and preview counts %s', (count) => {
+    expect(unarchiveOrganizationResponseSchema.safeParse({ ...response, affectedProjects: count }).success).toBe(false);
+    expect(unarchiveOrganizationResponseSchema.safeParse({ ...response, affectedTasks: count }).success).toBe(false);
+    expect(unarchiveOrganizationResponseSchema.safeParse({
+      ...response, organization: { ...response.organization, inactiveTaskCount: count },
+    }).success).toBe(false);
+  });
+
+  it.each([
+    { projectId: 'not-a-uuid', oldName: 'Atlas', newName: 'Atlas (2)' },
+    { projectId: response.renamedProjects[0]!.projectId, oldName: 'Atlas' },
+    { projectId: response.renamedProjects[0]!.projectId, oldName: 5, newName: 'Atlas (2)' },
+  ])('rejects an invalid rename record %#', (record) => {
+    expect(unarchiveOrganizationResponseSchema.safeParse({ ...response, renamedProjects: [record] }).success)
+      .toBe(false);
   });
 });
 

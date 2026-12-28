@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { getErrorMessage } from '@gitiempo/web-shared';
+import type { OrganizationSummary } from '@gitiempo/shared';
 
 export const ORGANIZATION_NAME_MAX_LENGTH = 100;
 
@@ -31,6 +32,21 @@ export function renameOrganizationErrorMessage(error: unknown): string {
 
 export function archiveOrganizationErrorMessage(error: unknown): string {
   return getErrorMessage(error, 'Unable to archive this organization.');
+}
+
+export function canUnarchiveOrganization(
+  organization: OrganizationSummary | null | undefined,
+): organization is OrganizationSummary & { inactiveTaskCount: number } {
+  return Boolean(
+    organization?.isArchived &&
+      typeof organization.inactiveTaskCount === 'number' &&
+      Number.isInteger(organization.inactiveTaskCount) &&
+      organization.inactiveTaskCount >= 0,
+  );
+}
+
+export function unarchiveOrganizationErrorMessage(error: unknown): string {
+  return getErrorMessage(error, 'Unable to unarchive this organization.');
 }
 
 export function unlinkOrganizationErrorMessage(error: unknown): string {

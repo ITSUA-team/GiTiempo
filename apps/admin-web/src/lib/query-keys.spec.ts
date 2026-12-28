@@ -1,6 +1,8 @@
 import { createTestQueryClient } from '@/test/query-client';
 import { invalidateQueryKeys } from '@/composables/query';
-import { describe, expect, it } from 'vitest';
+import { QueryObserver } from '@tanstack/vue-query';
+import { describe, expect, it, vi } from 'vitest';
+import { cancelAndInvalidateOrganizationUnarchive } from '@/composables/organizations/organization-unarchive-refresh';
 
 import {
   adminDashboardKeys,
@@ -325,6 +327,92 @@ describe('admin-web query keys', () => {
     for (const key of unchanged) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(false);
     }
+  });
+
+  it('cancels then invalidates the four restore prefixes exactly once in the original scope', async () => {
+    const client = createTestQueryClient();
+    const prefixes = [
+      adminOrganizationsKeys.all(scope),
+      adminProjectsKeys.all(scope),
+      adminDashboardKeys.all(scope),
+      reportsKeys.all(scope),
+    ];
+    const changed = [
+      adminOrganizationsKeys.list(scope),
+      adminProjectsKeys.list(scope),
+      adminProjectsKeys.summary(scope),
+      adminDashboardKeys.overview(scope, { dateFrom: '2026-05-01' }),
+      adminDashboardKeys.overview(scope, { dateFrom: '2026-05-08' }),
+      reportsKeys.visibility(scope, ['project-1'], ['org-1']),
+      reportsKeys.time(scope, { groupBy: ['project'], page: 1 }, ['project-1'], ['org-1']),
+      reportsKeys.time(scope, { groupBy: ['project'], page: 2 }, ['project-1'], ['org-1']),
+    ];
+    const otherScopes = [
+      { ...scope, workspaceId: 'workspace-2' },
+      { ...scope, userId: 'user-2' },
+      { ...scope, role: 'pm' },
+    ];
+    const unchanged = [
+      ...otherScopes.flatMap((other) => [
+        adminOrganizationsKeys.list(other),
+        adminProjectsKeys.list(other),
+        adminDashboardKeys.overview(other),
+        reportsKeys.time(other),
+      ]),
+      adminSettingsKeys.workspace(scope),
+      adminInvoicesKeys.list(scope),
+    ];
+    for (const key of [...changed, ...unchanged]) client.setQueryData(key, {});
+    const cancel = vi.spyOn(client, 'cancelQueries');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    expect(adminMutationInvalidationKeys.afterOrganizationUnarchive(scope)).toEqual(prefixes);
+    await cancelAndInvalidateOrganizationUnarchive(client, scope);
+
+    expect(cancel.mock.calls.map(([filters]) => filters)).toEqual(prefixes.map((queryKey) => ({ queryKey })));
+    expect(invalidate.mock.calls.map(([filters]) => filters)).toEqual(prefixes.map((queryKey) => ({ queryKey })));
+    expect(Math.max(...cancel.mock.invocationCallOrder)).toBeLessThan(Math.min(...invalidate.mock.invocationCallOrder));
+    for (const key of changed) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    for (const key of unchanged) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    client.clear();
+  });
+
+  it('discards late active and inactive report reads even when transports ignore abort', async () => {
+    const client = createTestQueryClient();
+    const activeKey = reportsKeys.time(scope, { groupBy: ['project'], page: 1 });
+    const inactiveKey = reportsKeys.time(scope, { groupBy: ['project'], page: 2 });
+    const otherKey = reportsKeys.time({ ...scope, workspaceId: 'workspace-2' });
+    let resolveActive!: (value: string) => void;
+    let resolveInactive!: (value: string) => void;
+    let resolveOther!: (value: string) => void;
+    const activeRequest = new Promise<string>((resolve) => { resolveActive = resolve; });
+    const inactiveRequest = new Promise<string>((resolve) => { resolveInactive = resolve; });
+    const otherRequest = new Promise<string>((resolve) => { resolveOther = resolve; });
+    const readActive = vi.fn().mockReturnValueOnce(activeRequest).mockResolvedValue('fresh active');
+    client.setQueryData(activeKey, 'cached active');
+    client.setQueryData(inactiveKey, 'cached inactive');
+    const observer = new QueryObserver(client, { queryKey: activeKey, queryFn: readActive, staleTime: 0 });
+    const unsubscribe = observer.subscribe(() => undefined);
+    const pendingInactive = client.fetchQuery({ queryKey: inactiveKey, queryFn: () => inactiveRequest, staleTime: 0 }).catch(() => undefined);
+    const pendingOther = client.fetchQuery({ queryKey: otherKey, queryFn: () => otherRequest });
+
+    await cancelAndInvalidateOrganizationUnarchive(client, scope);
+    await pendingInactive;
+    expect(readActive).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(activeKey)).toBe('fresh active');
+    expect(client.getQueryState(inactiveKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherKey)?.fetchStatus).toBe('fetching');
+    await client.fetchQuery({ queryKey: inactiveKey, queryFn: async () => 'fresh inactive' });
+    resolveActive('stale active');
+    resolveInactive('stale inactive');
+    resolveOther('other result');
+    await pendingOther;
+    await Promise.resolve();
+    expect(client.getQueryData(activeKey)).toBe('fresh active');
+    expect(client.getQueryData(inactiveKey)).toBe('fresh inactive');
+    expect(client.getQueryData(otherKey)).toBe('other result');
+    unsubscribe();
+    client.clear();
   });
 });
 

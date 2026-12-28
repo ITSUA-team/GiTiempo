@@ -15,6 +15,7 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiConflictResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -33,6 +34,7 @@ import { ListOrganizationsQueryDto } from '../dto/list-organizations-query.dto';
 import { OrganizationSummaryResponseDto } from '../dto/organization-summary-response.dto';
 import { OrganizationsListResponseDto } from '../dto/organizations-list-response.dto';
 import { RenameOrganizationDto } from '../dto/rename-organization.dto';
+import { UnarchiveOrganizationResponseDto } from '../dto/unarchive-organization-response.dto';
 import { OrganizationsService } from '../services/organizations.service';
 
 @ApiTags('organizations')
@@ -95,6 +97,23 @@ export class OrganizationsController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<ArchiveOrganizationResponseDto> {
     return this.organizations.archiveOrganization(user, id);
+  }
+
+  @Post(':id/unarchive')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Unarchive an organization with all its projects and tasks',
+  })
+  @ApiOkResponse({ type: UnarchiveOrganizationResponseDto })
+  @ApiForbiddenResponse({ description: 'Admin role required' })
+  @ApiNotFoundResponse({ description: 'Organization not found' })
+  @ApiConflictResponse({ description: 'Organization is busy; try again' })
+  @ZodSerializerDto(UnarchiveOrganizationResponseDto)
+  unarchiveOrganization(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<UnarchiveOrganizationResponseDto> {
+    return this.organizations.unarchiveOrganization(user, id);
   }
 
   @Delete(':id')

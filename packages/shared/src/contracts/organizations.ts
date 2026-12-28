@@ -26,6 +26,7 @@ export const organizationSummarySchema = z.object({
   // runningTimeEntryCount mirrors stoppedRunningEntries (open-ended
   // time entries, running = ended_at still null).
   activeTaskCount: z.number().int().min(0),
+  inactiveTaskCount: z.number().int().min(0).optional(),
   runningTimeEntryCount: z.number().int().min(0),
   avatarUrl: z.string().url().nullable(),
   createdAt: z.iso.datetime(),
@@ -77,6 +78,19 @@ export const archiveOrganizationResponseSchema = z.object({
   stoppedRunningEntries: z.number().int().min(0),
 });
 
+export const unarchiveOrganizationResponseSchema = z.object({
+  organization: organizationSummarySchema.extend({
+    inactiveTaskCount: z.number().int().min(0),
+  }),
+  affectedProjects: z.number().int().min(0),
+  affectedTasks: z.number().int().min(0),
+  renamedProjects: z.array(z.object({
+    projectId: z.uuid(),
+    oldName: z.string(),
+    newName: z.string(),
+  })),
+});
+
 export const deleteOrganizationResponseSchema = z.object({
   deletedProjects: z.number().int().min(0),
   deletedTasks: z.number().int().min(0),
@@ -118,6 +132,9 @@ export type RenameOrganizationInput = z.infer<
 >;
 export type ArchiveOrganizationResponse = z.infer<
   typeof archiveOrganizationResponseSchema
+>;
+export type UnarchiveOrganizationResponse = z.infer<
+  typeof unarchiveOrganizationResponseSchema
 >;
 export type DeleteOrganizationResponse = z.infer<
   typeof deleteOrganizationResponseSchema

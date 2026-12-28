@@ -27,6 +27,8 @@ import OrganizationCreateDialog from '@/components/organizations/OrganizationCre
 import OrganizationDeleteConfirm from '@/components/organizations/OrganizationDeleteConfirm.vue';
 import OrganizationRenameDialog from '@/components/organizations/OrganizationRenameDialog.vue';
 import OrganizationUnlinkConfirm from '@/components/organizations/OrganizationUnlinkConfirm.vue';
+import OrganizationUnarchiveConfirm from '@/components/organizations/OrganizationUnarchiveConfirm.vue';
+import { canUnarchiveOrganization } from '@/components/organizations/organization-dialog-helpers';
 import {
   canConvertToAllowed,
   canUnlinkFromAllowList,
@@ -118,7 +120,9 @@ async function refreshWorkspaceProjectCounts(): Promise<void> {
   } catch {
     // The tag bar keeps its committed counts; the next mutation refresh or
     // All projects load re-commits them.
-    console.warn('[ProjectsView] Failed to refresh workspace project counts');
+    if (request === workspaceCountsRequest) {
+      console.warn('[ProjectsView] Failed to refresh workspace project counts');
+    }
   }
 }
 
@@ -136,10 +140,12 @@ const {
   retryOrganizations,
   selectedOrganization,
   selectedOrgId,
+  unarchiveOrganization,
   unlinkFromAllowList,
 } = useAdminOrganizationsData({
   onError: notifyOrganizationsError,
   refreshProjects: () => void refreshProjectsData?.(),
+  refreshAfterUnarchive: refreshProjectsAfterUnarchive,
   scope,
 });
 
@@ -175,11 +181,12 @@ const {
 refreshProjectsData = refreshProjects;
 
 watch(
-  [projects, selectedOrgId, projectsDataOrganizationId],
-  ([loadedProjects, selection, dataOrganizationId]) => {
+  [projects, selectedOrgId, projectsDataOrganizationId, initialLoaded],
+  ([loadedProjects, selection, dataOrganizationId, loaded]) => {
     // Counts update only from a committed "All projects" fetch: skipping
     // in-flight and switched-away selections keeps the preset labels stable.
-    if (selection !== null || dataOrganizationId !== null) return;
+    if (!loaded || selection !== null || dataOrganizationId !== null) return;
+    workspaceCountsRequest += 1;
     allProjectsCount.value = loadedProjects.length;
     ungroupedProjectCount.value = loadedProjects.filter(
       (project) => !project.organization,
@@ -188,6 +195,17 @@ watch(
   },
   { flush: 'sync' },
 );
+
+function refreshProjectsAfterUnarchive(): void {
+  workspaceCountsRequest += 1;
+  workspaceCountsCommitted = false;
+  if (initialLoaded.value && selectedOrgId.value !== null) {
+    void refreshWorkspaceProjectCounts();
+  }
+  // Initial organization-specific loads run the preset-count watcher once;
+  // an All projects load supplies both preset counts itself.
+  void refreshProjects();
+}
 
 // Landing on an organization (e.g. returning from Add Project) never commits
 // a workspace-wide load, so the presets need their own one-time fetch.
@@ -515,10 +533,14 @@ const {
   submitCreateOrganization,
   submitDeleteOrganization,
   submitRenameOrganization,
+  submitUnarchiveOrganization,
   submitUnlinkOrganization,
   syncGitHubOrganizationLogin,
+  unarchiveSubmitting,
 } = useProjectsOrganizationDialogs({
+  getVisit,
   navigateToExternalHref,
+  onUnarchiveRenames: successToast,
   organizations: {
     archiveOrganization,
     convertToAllowed,
@@ -528,9 +550,10 @@ const {
     renameOrganization,
     selectedOrgId,
     selectedOrganization,
+    unarchiveOrganization,
     unlinkFromAllowList,
   },
-  reloadOrganizations: () => void loadOrganizations(),
+  reloadOrganizations: loadOrganizations,
   reloadWorkspaceCounts: () => void refreshWorkspaceProjectCounts(),
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
@@ -666,6 +689,12 @@ const manageMenuItems = computed<MenuItem[]>(() => {
       title: 'Archive the organization first to enable deletion.',
     });
   } else {
+    if (canUnarchiveOrganization(organization)) {
+      items.push({
+        label: 'Unarchive',
+        command: () => openOrganizationDialog('unarchive', organization.id),
+      });
+    }
     items.push({
       label: 'Delete permanently',
       command: () => openOrganizationDialog('delete', organization.id),
@@ -791,6 +820,7 @@ watch(
 
 onScopeDispose(() => {
   visit += 1;
+  workspaceCountsRequest += 1;
   resetProjectsData();
 });
 </script>
@@ -1015,6 +1045,14 @@ onScopeDispose(() => {
       :organization="activeOrganization"
       @archive="submitArchiveOrganization"
       @close="closeOrganizationDialog"
+    />
+    <OrganizationUnarchiveConfirm
+      :busy="unarchiveSubmitting"
+      :error="organizationDialogError"
+      :is-open="openOrganizationDialogKind === 'unarchive'"
+      :organization="activeOrganization"
+      @close="closeOrganizationDialog"
+      @unarchive="submitUnarchiveOrganization"
     />
     <OrganizationDeleteConfirm
       :busy="organizationMutating"
