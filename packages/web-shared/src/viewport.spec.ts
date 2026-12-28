@@ -1,8 +1,10 @@
 import { mount } from '@vue/test-utils';
-import { defineComponent, h, nextTick } from 'vue';
+import { defineComponent, h, nextTick, type Ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useIsMobileViewport } from './viewport';
+import { useIsCompactViewport, useIsMobileViewport } from './viewport';
+
+type ViewportFlagHook = () => Ref<boolean>;
 
 type MatchMediaChangeHandler = (event: MediaQueryListEvent) => void;
 type MatchMediaListener = MatchMediaChangeHandler;
@@ -17,14 +19,14 @@ type MockMediaQueryList = {
   removeListener: ReturnType<typeof vi.fn>;
 };
 
-function createProbeComponent() {
+function createProbeComponent(hook: ViewportFlagHook, dataAttribute: string) {
   return defineComponent({
     setup() {
-      const isMobileViewport = useIsMobileViewport();
+      const matchesQuery = hook();
 
       return () =>
         h('div', {
-          'data-mobile': String(isMobileViewport.value),
+          [dataAttribute]: String(matchesQuery.value),
         });
     },
   });
@@ -94,7 +96,7 @@ describe('useIsMobileViewport', () => {
 
   it('uses the shared mobile breakpoint and reacts to matchMedia change events', async () => {
     const controller = installMatchMedia(false);
-    const wrapper = mount(createProbeComponent());
+    const wrapper = mount(createProbeComponent(useIsMobileViewport, 'data-mobile'));
 
     expect(controller.matchMedia).toHaveBeenCalledWith('(max-width: 639px)');
     expect(wrapper.attributes('data-mobile')).toBe('false');
@@ -114,7 +116,7 @@ describe('useIsMobileViewport', () => {
 
   it('falls back to the legacy listener API when addEventListener is unavailable', async () => {
     const controller = installMatchMedia(true, true);
-    const wrapper = mount(createProbeComponent());
+    const wrapper = mount(createProbeComponent(useIsMobileViewport, 'data-mobile'));
 
     expect(wrapper.attributes('data-mobile')).toBe('true');
 
@@ -131,8 +133,59 @@ describe('useIsMobileViewport', () => {
   it('returns a safe non-mobile fallback when matchMedia is unavailable', () => {
     Reflect.deleteProperty(window, 'matchMedia');
 
-    const wrapper = mount(createProbeComponent());
+    const wrapper = mount(createProbeComponent(useIsMobileViewport, 'data-mobile'));
 
     expect(wrapper.attributes('data-mobile')).toBe('false');
+  });
+});
+
+describe('useIsCompactViewport', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'matchMedia');
+    vi.restoreAllMocks();
+  });
+
+  it('uses the shared compact breakpoint and reacts to matchMedia change events', async () => {
+    const controller = installMatchMedia(false);
+    const wrapper = mount(createProbeComponent(useIsCompactViewport, 'data-compact'));
+
+    expect(controller.matchMedia).toHaveBeenCalledWith('(max-height: 480px)');
+    expect(wrapper.attributes('data-compact')).toBe('false');
+
+    controller.setMatches(true);
+    await nextTick();
+
+    expect(wrapper.attributes('data-compact')).toBe('true');
+
+    wrapper.unmount();
+
+    expect(controller.mediaQueryList.removeEventListener).toHaveBeenCalledWith(
+      'change',
+      expect.any(Function),
+    );
+  });
+
+  it('falls back to the legacy listener API when addEventListener is unavailable', async () => {
+    const controller = installMatchMedia(true, true);
+    const wrapper = mount(createProbeComponent(useIsCompactViewport, 'data-compact'));
+
+    expect(wrapper.attributes('data-compact')).toBe('true');
+
+    controller.setMatches(false);
+    await nextTick();
+
+    expect(wrapper.attributes('data-compact')).toBe('false');
+
+    wrapper.unmount();
+
+    expect(controller.mediaQueryList.removeListener).toHaveBeenCalledWith(expect.any(Function));
+  });
+
+  it('returns a safe non-compact fallback when matchMedia is unavailable', () => {
+    Reflect.deleteProperty(window, 'matchMedia');
+
+    const wrapper = mount(createProbeComponent(useIsCompactViewport, 'data-compact'));
+
+    expect(wrapper.attributes('data-compact')).toBe('false');
   });
 });
