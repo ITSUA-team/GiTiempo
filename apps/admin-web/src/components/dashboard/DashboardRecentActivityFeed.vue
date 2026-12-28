@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { CalendarIcon, FolderIcon, TagIcon, UserIcon } from '@heroicons/vue/24/outline';
 import {
   EmptyStateBlock,
   managementTableFilterMultiSelectPt,
@@ -79,10 +80,41 @@ const typeMultiSelectPt = {
   },
 };
 
+const leadingIconClass = 'text-text-muted pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2';
+const labeledControlLabelClass = 'min-w-0 truncate pl-9 pr-3 py-0 font-sans text-[14px] font-medium';
+
 const multiSelectPt = computed(() =>
   isMobileViewport.value
     ? { ...typeMultiSelectPt, ...touchOptionPt }
-    : typeMultiSelectPt,
+    : { ...typeMultiSelectPt, label: { class: `${labeledControlLabelClass} leading-none text-text-dark` } },
+);
+
+// Desktop bottom-row selects sit behind a leading icon, so their label text
+// clears it while the mobile branch keeps the standard px-3 label padding.
+const labeledSelectPt = {
+  ...giTiempoFieldWidthSelectPt,
+  label: { class: `${labeledControlLabelClass} text-text-dark` },
+} as const;
+
+// PrimeVue's tooltip directive ignores falsy bindings, so placeholder
+// states resolve to null instead of rendering an empty tooltip.
+const selectedTypesTooltip = computed(() => {
+  if (props.filters.types.length === 0) {
+    return null;
+  }
+  const labels = props.typeOptions
+    .filter((option) => props.filters.types.includes(option.value))
+    .map((option) => option.label);
+  return labels.join(', ') || null;
+});
+const selectedDateRangeTooltip = computed(
+  () => props.dateRangeOptions.find((option) => option.value === props.filters.dateRange)?.label ?? null,
+);
+const selectedProjectTooltip = computed(
+  () => props.projectOptions.find((option) => option.value === props.filters.projectId)?.label ?? null,
+);
+const selectedUserTooltip = computed(
+  () => props.userOptions.find((option) => option.value === props.filters.userId)?.label ?? null,
 );
 
 function updateTypes(types: AdminDashboardActivityType[] | null): void {
@@ -188,7 +220,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             <label
               id="mobile-activity-date-filter-label"
               class="text-text-muted text-[12px] font-medium"
-            >Date range</label>
+            >Date</label>
             <Select
               aria-labelledby="mobile-activity-date-filter-label"
               :model-value="filters.dateRange"
@@ -225,7 +257,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             <label
               id="mobile-activity-project-filter-label"
               class="text-text-muted text-[12px] font-medium"
-            >Project</label>
+            >Projects</label>
             <Select
               aria-labelledby="mobile-activity-project-filter-label"
               :model-value="filters.projectId"
@@ -246,7 +278,7 @@ function getDotClass(type: AdminDashboardActivityType): string {
             <label
               id="mobile-activity-user-filter-label"
               class="text-text-muted text-[12px] font-medium"
-            >User</label>
+            >Users</label>
             <Select
               aria-labelledby="mobile-activity-user-filter-label"
               :model-value="filters.userId"
@@ -276,97 +308,164 @@ function getDotClass(type: AdminDashboardActivityType): string {
       </div>
 
       <template v-else>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="w-[150px] shrink-0">
-            <MultiSelect
-              :model-value="filters.types"
-              :options="typeOptions"
-              aria-label="Filter activity by type"
-              :max-selected-labels="1"
-              selected-items-label="{0} types selected"
-              option-label="label"
-              option-value="value"
-              placeholder="All types"
-              show-clear
-              :pt="multiSelectPt"
-              @update:model-value="updateTypes"
-            />
-          </div>
-
-          <div class="w-[150px] shrink-0">
-            <Select
-              :model-value="filters.dateRange"
-              :options="dateRangeOptions"
-              aria-label="Filter activity by date range"
-              option-label="label"
-              option-value="value"
-              placeholder="Any time"
-              show-clear
-              :pt="selectPt"
-              @update:model-value="updateDateRange"
-            />
-          </div>
-
-          <div class="w-[190px] shrink-0">
-            <Select
-              :model-value="filters.projectId"
-              :options="projectOptions"
-              aria-label="Filter activity by project"
-              option-label="label"
-              option-value="value"
-              placeholder="All projects"
-              show-clear
-              :pt="selectPt"
-              @update:model-value="updateProject"
-            />
-          </div>
-
+        <div class="flex flex-col gap-6">
           <div
-            v-if="showUserFilter"
-            class="w-[190px] shrink-0"
+            data-filter-search-row
+            class="flex items-center gap-5"
           >
-            <Select
-              :model-value="filters.userId"
-              :options="userOptions"
-              aria-label="Filter activity by user"
-              option-label="label"
-              option-value="value"
-              placeholder="All users"
-              show-clear
-              :pt="selectPt"
-              @update:model-value="updateUser"
-            />
+            <IconField class="max-w-[576px] min-w-[150px] flex-1">
+              <InputIcon class="pi pi-search text-text-muted" />
+              <InputText
+                data-filter-search
+                :model-value="filters.search"
+                aria-label="Search activity"
+                class="h-[38px] w-full rounded-[6px] text-[14px]"
+                placeholder="Search activity..."
+                @update:model-value="updateSearch"
+              />
+            </IconField>
+
+            <div class="ml-auto flex shrink-0 items-center gap-3">
+              <div class="w-[150px] shrink-0">
+                <Select
+                  :model-value="filters.sort"
+                  :options="sortOptions"
+                  aria-label="Sort activity"
+                  option-label="label"
+                  option-value="value"
+                  placeholder="Newest first"
+                  :pt="selectPt"
+                  @update:model-value="updateSort"
+                />
+              </div>
+
+              <ClearFiltersButton
+                v-if="hasActiveFilters"
+                outlined
+                @clear="emit('clearFilters')"
+              />
+            </div>
           </div>
 
-          <IconField class="max-w-[360px] min-w-[150px] flex-1">
-            <InputIcon class="pi pi-search text-text-muted" />
-            <InputText
-              data-filter-search
-              :model-value="filters.search"
-              aria-label="Search activity"
-              class="h-[38px] w-full rounded-[6px] text-[14px]"
-              placeholder="Search activity..."
-              @update:model-value="updateSearch"
-            />
-          </IconField>
+          <!-- Projects and Users grow ~2.2x wider than Type and Date to match
+               the issue #691 reference proportions; see design.md. -->
+          <div
+            data-filter-labeled-row
+            class="flex flex-wrap gap-5"
+          >
+            <div class="flex min-w-[150px] grow-[1] basis-[15%] flex-col gap-2">
+              <label
+                id="desktop-activity-type-filter-label"
+                for="desktop-activity-type-filter"
+                class="text-text-muted text-[12px] font-medium"
+              >Type</label>
+              <div class="relative">
+                <TagIcon
+                  aria-hidden="true"
+                  :class="leadingIconClass"
+                />
+                <MultiSelect
+                  v-tooltip.top="selectedTypesTooltip"
+                  input-id="desktop-activity-type-filter"
+                  aria-labelledby="desktop-activity-type-filter-label"
+                  :model-value="filters.types"
+                  :options="typeOptions"
+                  :max-selected-labels="1"
+                  selected-items-label="{0} types selected"
+                  option-label="label"
+                  option-value="value"
+                  placeholder="All types"
+                  show-clear
+                  :pt="multiSelectPt"
+                  @update:model-value="updateTypes"
+                />
+              </div>
+            </div>
 
-          <div class="w-[170px] shrink-0">
-            <Select
-              :model-value="filters.sort"
-              :options="sortOptions"
-              aria-label="Sort activity"
-              option-label="label"
-              option-value="value"
-              placeholder="Newest first"
-              :pt="selectPt"
-              @update:model-value="updateSort"
-            />
+            <div class="flex min-w-[150px] grow-[1] basis-[15%] flex-col gap-2">
+              <label
+                id="desktop-activity-date-filter-label"
+                for="desktop-activity-date-filter"
+                class="text-text-muted text-[12px] font-medium"
+              >Date</label>
+              <div class="relative">
+                <CalendarIcon
+                  aria-hidden="true"
+                  :class="leadingIconClass"
+                />
+                <Select
+                  v-tooltip.top="selectedDateRangeTooltip"
+                  input-id="desktop-activity-date-filter"
+                  aria-labelledby="desktop-activity-date-filter-label"
+                  :model-value="filters.dateRange"
+                  :options="dateRangeOptions"
+                  option-label="label"
+                  option-value="value"
+                  placeholder="Any time"
+                  show-clear
+                  :pt="labeledSelectPt"
+                  @update:model-value="updateDateRange"
+                />
+              </div>
+            </div>
+
+            <div class="flex min-w-[220px] grow-[2.25] basis-[30%] flex-col gap-2">
+              <label
+                id="desktop-activity-project-filter-label"
+                for="desktop-activity-project-filter"
+                class="text-text-muted text-[12px] font-medium"
+              >Projects</label>
+              <div class="relative">
+                <FolderIcon
+                  aria-hidden="true"
+                  :class="leadingIconClass"
+                />
+                <Select
+                  v-tooltip.top="selectedProjectTooltip"
+                  input-id="desktop-activity-project-filter"
+                  aria-labelledby="desktop-activity-project-filter-label"
+                  :model-value="filters.projectId"
+                  :options="projectOptions"
+                  option-label="label"
+                  option-value="value"
+                  placeholder="All projects"
+                  show-clear
+                  :pt="labeledSelectPt"
+                  @update:model-value="updateProject"
+                />
+              </div>
+            </div>
+
+            <div
+              v-if="showUserFilter"
+              class="flex min-w-[220px] grow-[2] basis-[30%] flex-col gap-2"
+            >
+              <label
+                id="desktop-activity-user-filter-label"
+                for="desktop-activity-user-filter"
+                class="text-text-muted text-[12px] font-medium"
+              >Users</label>
+              <div class="relative">
+                <UserIcon
+                  aria-hidden="true"
+                  :class="leadingIconClass"
+                />
+                <Select
+                  v-tooltip.top="selectedUserTooltip"
+                  input-id="desktop-activity-user-filter"
+                  aria-labelledby="desktop-activity-user-filter-label"
+                  :model-value="filters.userId"
+                  :options="userOptions"
+                  option-label="label"
+                  option-value="value"
+                  placeholder="All users"
+                  show-clear
+                  :pt="labeledSelectPt"
+                  @update:model-value="updateUser"
+                />
+              </div>
+            </div>
           </div>
-
-          <ClearFiltersButton
-            v-if="hasActiveFilters"
-            @clear="emit('clearFilters')"
-          />
         </div>
 
         <p
