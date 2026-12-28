@@ -8,6 +8,13 @@ import { projects } from '../../projects/schemas/projects.schema';
 type RestoreProject = { id: string; name: string; normalizedName: string };
 type RenamedProject = UnarchiveOrganizationResponse['renamedProjects'][number];
 
+async function normalizeName(tx: DbTransaction, name: string): Promise<string> {
+  const result = await tx.execute<{ name: string }>(
+    sql`select lower(${name}::text) as name`,
+  );
+  return result.rows[0]!.name;
+}
+
 /** Allocate names for ID-ordered inactive projects under the workspace name lock. */
 export async function allocateRestoredProjectNames(
   tx: DbTransaction,
@@ -34,26 +41,38 @@ export async function allocateRestoredProjectNames(
 
   const renames: RenamedProject[] = [];
   const nextSuffix = new Map<string, number>();
+  const normalizedBases = new Map(
+    colliding.map((p) => [p.name, p.normalizedName]),
+  );
   for (const project of colliding) {
     const characters = Array.from(project.name);
     const lastSuffix = reserved.size + 2;
     let allocated = false;
-    for (
-      let number = nextSuffix.get(project.name) ?? 2;
-      number <= lastSuffix;
-      number += 1
-    ) {
+    for (let number = 2; number <= lastSuffix; ) {
       const suffix = ` (${number})`;
-      const candidate = `${characters.slice(0, PROJECT_NAME_MAX_LENGTH - suffix.length).join('')}${suffix}`;
-      // Normalize the complete shortened candidate in Postgres using the
-      // same case comparison as the existing workspace name policy.
-      const result = await tx.execute<{ name: string }>(
-        sql`select lower(${candidate}::text) as name`,
-      );
-      const normalized = result.rows[0]!.name;
+      const base = characters
+        .slice(0, PROJECT_NAME_MAX_LENGTH - suffix.length)
+        .join('');
+      let normalizedBase = normalizedBases.get(base);
+      if (normalizedBase === undefined) {
+        normalizedBase = await normalizeName(tx, base);
+        normalizedBases.set(base, normalizedBase);
+      }
+      // Wider suffixes may merge previously distinct bases. Recompute the
+      // truncated base whenever a cursor crosses a digit boundary.
+      const cursorKey = `${suffix.length}:${normalizedBase}`;
+      const next = nextSuffix.get(cursorKey);
+      if (next !== undefined && next > number) {
+        number = next;
+        continue;
+      }
+
+      const candidate = base + suffix;
+      const normalized = await normalizeName(tx, candidate);
+      number += 1;
+      nextSuffix.set(cursorKey, number);
       if (reserved.has(normalized)) continue;
       reserved.add(normalized);
-      nextSuffix.set(project.name, number + 1);
       renames.push({
         projectId: project.id,
         oldName: project.name,

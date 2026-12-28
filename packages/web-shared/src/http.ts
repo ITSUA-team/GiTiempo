@@ -1,6 +1,7 @@
 import type { ZodType } from "zod";
 
 import { SessionContextChangedError } from "./auth/session-context-changed-error";
+import { readAccessTokenServerStateScope } from "./query/scope";
 
 interface RequestJsonOptions<TResponse> {
   accessToken?: string;
@@ -27,7 +28,11 @@ export interface ApiRequestOptions {
 
 export interface ApiRequestJsonOptions<TResponse> extends ApiRequestOptions {
   responseSchema: ZodType<TResponse>;
+  /** Allow a completed write to invalidate its original scope without exposing its payload. */
+  reportDiscardedSuccess?: boolean;
 }
+
+export class DiscardedMutationSuccess extends SessionContextChangedError {}
 
 export interface AuthenticatedApiClient {
   request(options: ApiRequestOptions): Promise<Response>;
@@ -40,6 +45,7 @@ export interface AuthenticatedApiClient {
 export interface AuthenticatedApiClientOptions {
   apiBaseUrl?: string;
   fetchFn?: typeof fetch;
+  getSessionVersion?(): number;
   getToken(): string | null | undefined;
   onRefreshFailed(): Promise<void> | void;
   refreshAccessToken(): Promise<string | null | undefined>;
@@ -202,9 +208,18 @@ function getRequestHeaders({
   return requestHeaders;
 }
 
+function sameAccessScope(previous: string, current: string | null | undefined): boolean {
+  const before = readAccessTokenServerStateScope(previous);
+  const after = readAccessTokenServerStateScope(current);
+  return !!before.userId && !!before.role && !!before.workspaceId &&
+    before.userId === after.userId && before.role === after.role &&
+    before.workspaceId === after.workspaceId;
+}
+
 export function createAuthenticatedApiClient({
   apiBaseUrl,
   fetchFn = getDefaultFetchFn(),
+  getSessionVersion,
   getToken,
   onRefreshFailed,
   refreshAccessToken,
@@ -246,9 +261,17 @@ export function createAuthenticatedApiClient({
     });
   }
 
-  async function request(options: ApiRequestOptions): Promise<Response> {
+  async function executeRequest(options: ApiRequestOptions, trackSession = false) {
     const auth = options.auth !== false;
     const initialToken = auth ? getToken() : null;
+    const sessionVersion = trackSession ? getSessionVersion?.() : undefined;
+    const sessionChanged = () => sessionVersion !== undefined && sessionVersion !== getSessionVersion?.();
+    const contextChanged = (sentToken: typeof initialToken) => {
+      if (!auth) return false;
+      const current = getToken();
+      return sessionChanged() || (current !== sentToken &&
+        !(sessionVersion !== undefined && sentToken && sameAccessScope(sentToken, current)));
+    };
     const response = await sendRequest(options, initialToken);
 
     if (!auth || response.status !== 401) {
@@ -256,7 +279,7 @@ export function createAuthenticatedApiClient({
         throw await createResponseError(response);
       }
 
-      return response;
+      return { response, changed: () => contextChanged(initialToken) };
     }
 
     // Provider credentials can expire independently of the GiTiempo session.
@@ -265,7 +288,7 @@ export function createAuthenticatedApiClient({
       throw initialError;
     }
 
-    if (getToken() !== initialToken) throw new SessionContextChangedError();
+    if (sessionChanged() || getToken() !== initialToken) throw new SessionContextChangedError();
 
     let nextToken: string | null | undefined;
 
@@ -273,11 +296,14 @@ export function createAuthenticatedApiClient({
       nextToken = await refreshOnce();
     } catch (error) {
       if (error instanceof SessionContextChangedError) throw error;
+      if (sessionChanged() || getToken() !== initialToken) throw new SessionContextChangedError();
       await handleRefreshFailure();
       throw new Error("Your session has expired. Please sign in again.");
     }
 
+    if (sessionChanged()) throw new SessionContextChangedError();
     if (!nextToken) {
+      if (getToken() !== initialToken) throw new SessionContextChangedError();
       await handleRefreshFailure();
       throw new Error("Your session has expired. Please sign in again.");
     }
@@ -285,16 +311,24 @@ export function createAuthenticatedApiClient({
     if (getToken() !== nextToken) throw new SessionContextChangedError();
     const retryResponse = await sendRequest(options, nextToken);
 
-    if (getToken() !== nextToken) throw new SessionContextChangedError();
-    if (!retryResponse.ok) {
-      const error = await createResponseError(retryResponse);
+    // A switch may happen while reading the body, even after the headers arrived.
+    const error = retryResponse.ok ? null : await createResponseError(retryResponse);
+    if ((error || !trackSession) && contextChanged(nextToken)) {
+      throw new SessionContextChangedError();
+    }
+    if (error) {
       if (retryResponse.status === 401 && error.code !== "github_authorization_required") {
+        if (getToken() !== nextToken) throw new SessionContextChangedError();
         await handleRefreshFailure();
       }
       throw error;
     }
 
-    return retryResponse;
+    return { response: retryResponse, changed: () => contextChanged(nextToken) };
+  }
+
+  async function request(options: ApiRequestOptions): Promise<Response> {
+    return (await executeRequest(options)).response;
   }
 
   return {
@@ -302,9 +336,16 @@ export function createAuthenticatedApiClient({
     async requestJson<TResponse>(
       options: ApiRequestJsonOptions<TResponse>,
     ): Promise<TResponse> {
-      const response = await request(options);
-
-      return options.responseSchema.parse(await response.json());
+      const { response, changed } = await executeRequest(options, options.reportDiscardedSuccess);
+      let result: TResponse;
+      try {
+        result = options.responseSchema.parse(await response.json());
+      } catch (error) {
+        if (options.reportDiscardedSuccess && changed()) throw new SessionContextChangedError();
+        throw error;
+      }
+      if (options.reportDiscardedSuccess && changed()) throw new DiscardedMutationSuccess();
+      return result;
     },
     async requestNoContent(options) {
       await request(options);

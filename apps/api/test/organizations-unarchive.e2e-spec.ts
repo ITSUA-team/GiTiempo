@@ -618,6 +618,16 @@ describe('Organization unarchive (e2e)', () => {
         .send({ isActive: false });
       expect(independentTask.status).toBe(200);
       const beforeRepeat = await snapshot();
+      expect(
+        beforeRepeat.projects.find((p) => p.id === inactive.id),
+      ).toMatchObject({
+        isActive: false,
+      });
+      expect(
+        beforeRepeat.tasks.find((t) => t.id === archivedTask.id),
+      ).toMatchObject({
+        isActive: false,
+      });
       const repeat = await restore(org.id);
       expect(repeat.status).toBe(200);
       expect(repeat.body).toMatchObject({
@@ -903,8 +913,14 @@ describe('Organization unarchive (e2e)', () => {
     'retries without retaining the name lock while a real PATCH holds a child row (exhaust=%s)',
     async (exhaust) => {
       const org = await organization();
-      const child = await project(org.id, 'Original');
+      const [first, second] = [randomUUID(), randomUUID()].sort() as [
+        string,
+        string,
+      ];
+      const child = await project(org.id, 'Original', { id: first });
+      const sibling = await project(org.id, 'Committed rename', { id: second });
       const childTask = await task(child.id);
+      const siblingTask = await task(sibling.id);
       const before = await snapshot();
       const gate = pausePatchAfterProjectLock(child.id);
       const monitor = observeRetries();
@@ -916,31 +932,42 @@ describe('Organization unarchive (e2e)', () => {
       let restoring: ReturnType<typeof startRestore> | undefined;
       try {
         await gate.locked;
+        const started = Date.now();
         restoring = startRestore(org.id);
         await monitor.first;
         if (exhaust) {
           const blocked = await restoring;
           expect(blocked.status).toBe(409);
           expect(blocked.body.message).toMatch(/try again/i);
+          expect(Date.now() - started).toBeLessThan(5_000);
           expect(await snapshot()).toEqual(before);
         }
         gate.release();
         expect((await patch).status).toBe(200);
-        if (!exhaust) {
-          const success = await restoring;
-          expect(success.status).toBe(200);
-          expect(success.body).toMatchObject({
-            affectedProjects: 1,
-            affectedTasks: 1,
-            renamedProjects: [],
-          });
-        } else {
-          expect((await restore(org.id)).status).toBe(200);
-        }
+        const success = exhaust ? await restore(org.id) : await restoring;
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(success.status).toBe(200);
+        expect(success.body).toMatchObject({
+          affectedProjects: 2,
+          affectedTasks: 2,
+          renamedProjects: [
+            {
+              projectId: sibling.id,
+              oldName: 'Committed rename',
+              newName: 'Committed rename (2)',
+            },
+          ],
+        });
         const after = await snapshot();
         expect(after.projects.find((row) => row.id === child.id)).toMatchObject(
           { name: 'Committed rename', isActive: true },
         );
+        expect(
+          after.projects.find((row) => row.id === sibling.id),
+        ).toMatchObject({ name: 'Committed rename (2)', isActive: true });
+        expect(
+          after.tasks.find((row) => row.id === siblingTask.id)?.isActive,
+        ).toBe(true);
         expect(
           after.tasks.find((row) => row.id === childTask.id)?.isActive,
         ).toBe(true);
@@ -1056,27 +1083,63 @@ describe('Organization unarchive (e2e)', () => {
     const child = await project(org.id, 'Atlas');
     await project(null, 'Atlas', { isActive: true });
     await task(child.id);
-    const results = await Promise.all([
-      startRestore(org.id),
-      startRestore(org.id),
-    ]);
-    expect(results.map((result) => result.status)).toEqual([200, 200]);
-    const sorted = results.sort(
-      (a, b) => a.body.affectedProjects - b.body.affectedProjects,
-    );
-    expect(sorted[0]!.body).toMatchObject({
-      affectedProjects: 0,
-      affectedTasks: 0,
-      renamedProjects: [],
-    });
-    expect(sorted[1]!.body).toMatchObject({
-      affectedProjects: 1,
-      affectedTasks: 1,
-      renamedProjects: [
-        { projectId: child.id, oldName: 'Atlas', newName: 'Atlas (2)' },
-      ],
-    });
-    expect(sorted[0]!.body.organization).toEqual(sorted[1]!.body.organization);
+    const service = app.get(OrganizationsService) as unknown as {
+      readOrganizationRestoreSummary: (
+        executor: unknown,
+        scope: unknown,
+      ) => Promise<{ isArchived: boolean }>;
+    };
+    const original = service.readOrganizationRestoreSummary.bind(service);
+    const commit = deferred();
+    const retry = deferred();
+    let beforeCommit = false;
+    const spy = vi
+      .spyOn(service, 'readOrganizationRestoreSummary')
+      .mockImplementation(async (...args) => {
+        const summary = await original(...args);
+        // The winner sees its own writes while still holding the name lock.
+        if (!summary.isArchived && !beforeCommit) {
+          beforeCommit = true;
+          await commit.promise;
+        }
+        return summary;
+      });
+    const monitor = observeRetries(() => retry.promise);
+    const winner = startRestore(org.id);
+    let competitor: ReturnType<typeof startRestore> | undefined;
+    try {
+      await until(async () => beforeCommit);
+      competitor = startRestore(org.id);
+      await until(async () => monitor.attempts > 0);
+      commit.resolve();
+      const first = await winner;
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({
+        affectedProjects: 1,
+        affectedTasks: 1,
+        renamedProjects: [
+          { projectId: child.id, oldName: 'Atlas', newName: 'Atlas (2)' },
+        ],
+      });
+      const committed = await snapshot();
+      retry.resolve();
+      const second = await competitor;
+      expect(second.status).toBe(200);
+      expect(second.body).toMatchObject({
+        organization: first.body.organization,
+        affectedProjects: 0,
+        affectedTasks: 0,
+        renamedProjects: [],
+      });
+      expect(monitor.attempts).toBe(1);
+      expect(await snapshot()).toEqual(committed);
+    } finally {
+      commit.resolve();
+      retry.resolve();
+      await Promise.allSettled([winner, competitor]);
+      spy.mockRestore();
+      monitor.stop();
+    }
   });
 
   it('bypasses a held name lock for active, foreign and missing targets', async () => {

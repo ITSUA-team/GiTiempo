@@ -226,7 +226,7 @@ export function useProjectsOrganizationDialogs({
       const result = await unarchiveOrganization(organization.id, isCurrent);
       if (!isCurrent()) return;
       closeOrganizationDialog();
-      if (result.renamedProjects.length > 0) {
+      if (result && result.renamedProjects.length > 0) {
         const renamed = result.renamedProjects
           .map(({ oldName, newName }) => `"${oldName}" → "${newName}"`)
           .join(', ');
@@ -238,12 +238,8 @@ export function useProjectsOrganizationDialogs({
       if (!isCurrent()) return;
       organizationDialogError.value = unarchiveOrganizationErrorMessage(error);
       if (isApiErrorStatus(error, [404])) {
-        const loaded = await reloadOrganizations();
-        if (
-          isCurrent() &&
-          loaded &&
-          !canUnarchiveOrganization(activeOrganization.value)
-        ) {
+        await reloadOrganizations();
+        if (isCurrent() && !canUnarchiveOrganization(activeOrganization.value)) {
           closeOrganizationDialog();
         }
       }

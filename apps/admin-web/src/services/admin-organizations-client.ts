@@ -134,6 +134,7 @@ export function createAdminOrganizationsClient({
       return apiClient.requestJson({
         method: 'POST',
         path: `/organizations/${organizationId}/unarchive`,
+        reportDiscardedSuccess: true,
         responseSchema: unarchiveOrganizationResponseSchema,
       });
     },

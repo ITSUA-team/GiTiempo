@@ -11,9 +11,10 @@ import type {
   WorkspaceGitHubOrganizationResponse,
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
-import { ApiError } from '@gitiempo/web-shared/http';
+import { ApiError, createAuthenticatedApiClient } from '@gitiempo/web-shared/http';
 
 import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
+import type * as OrganizationsClient from '@/services/admin-organizations-client';
 import { useAuthStore } from '@/stores/auth';
 
 const testMocks = vi.hoisted(() => ({
@@ -746,6 +747,28 @@ function restoreResponse(organization: OrganizationSummary, renamedProjects: Arr
   };
 }
 
+async function mockRestoreTransport(response: Promise<Response>, retry: boolean) {
+  const { createAdminOrganizationsClient } = await vi.importActual<typeof OrganizationsClient>(
+    '@/services/admin-organizations-client',
+  );
+  const fetchFn = vi.fn<typeof fetch>();
+  if (retry) fetchFn.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+  fetchFn.mockReturnValueOnce(response);
+  const onRefreshFailed = vi.fn();
+  const apiClient = createAuthenticatedApiClient({
+    fetchFn,
+    getToken: () => useAuthStore().accessToken,
+    getSessionVersion: () => useAuthStore().authenticatedSessionVersion,
+    refreshAccessToken: async () => {
+      useAuthStore().accessToken = workspaceToken('A', 1);
+      return useAuthStore().accessToken;
+    },
+    onRefreshFailed,
+  });
+  testMocks.unarchiveOrganization.mockImplementationOnce(createAdminOrganizationsClient({ apiClient }).unarchiveOrganization);
+  return { fetchFn, onRefreshFailed };
+}
+
 async function openUnarchive(
   wrapper: ReturnType<typeof mountProjectsView>,
   organizationId = ARCHIVED_ORG_ID,
@@ -1026,7 +1049,7 @@ describe('ProjectsView', () => {
     }
   });
 
-  it('reports automatic rename names and refresh-only retries after a committed write', async () => {
+  it.each(['listProjects', 'getManagementSummary'] as const)('reports automatic rename names and retries only reads after a committed write when %s fails', async (read) => {
     const organization = restoreFixture();
     testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
     const wrapper = mountProjectsView();
@@ -1039,7 +1062,15 @@ describe('ProjectsView', () => {
       ]);
       testMocks.unarchiveOrganization.mockResolvedValueOnce(response);
       testMocks.listOrganizations.mockResolvedValue({ data: [response.organization] });
-      testMocks.getManagementSummary.mockRejectedValueOnce(new Error('Read failed'));
+      let selectedReads = 0;
+      testMocks[read].mockImplementation(async (query?: { organizationId?: string }) => {
+        if (query?.organizationId === ARCHIVED_ORG_ID && ++selectedReads === 1) {
+          throw new Error('Read failed');
+        }
+        return read === 'listProjects'
+          ? []
+          : { activeProjects: 0, privateProjects: 0, publicProjects: 0 };
+      });
       dialog.vm.$emit('unarchive');
       await flushPromises();
       expect(dialog.props('isOpen')).toBe(false);
@@ -1051,13 +1082,57 @@ describe('ProjectsView', () => {
       await wrapper.getComponent({ name: 'RequestErrorCard' }).vm.$emit('retry');
       await flushPromises();
       expect(wrapper.findComponent({ name: 'RequestErrorCard' }).exists()).toBe(false);
+      expect(selectedReads).toBe(2);
       expect(testMocks.unarchiveOrganization).toHaveBeenCalledTimes(1);
     } finally {
       wrapper.unmount();
     }
   });
 
-  it('reconciles the legacy summary after a 404 without optimistic state or resubmission', async () => {
+  it.each([404, 503])('after a missing restore route keeps only a retryable target on list error %s', async (status) => {
+    testMocks.listOrganizations.mockResolvedValue({ data: [restoreFixture()] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const reads = testMocks.listOrganizations.mock.calls.length;
+      const projectReads = testMocks.listProjects.mock.calls.length;
+      scopeProjectDataByOrganization([], [createProject({ name: 'Recovered project' })]);
+      testMocks.unarchiveOrganization.mockRejectedValueOnce(new ApiError('Missing', { status: 404 }));
+      testMocks.listOrganizations
+        .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+        .mockRejectedValueOnce(new ApiError('Read failed', { status }));
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + 2);
+      expect(dialog.props('isOpen')).toBe(status === 503);
+      expect(dialog.props('busy')).toBe(false);
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(projectReads);
+      if (status === 404) {
+        await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + 3);
+        expect(dialog.props('isOpen')).toBe(false);
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(projectReads + 1);
+        expect(testMocks.listProjects).toHaveBeenLastCalledWith({ organizationId: undefined });
+        expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('All projects');
+        expect(wrapper.get('[data-testid="projects-table"]').text()).toContain('1 rows');
+        expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('12');
+      } else {
+        expect(dialog.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: true });
+      }
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { rotate: false, recheck: false },
+    { rotate: true, recheck: false },
+    { rotate: false, recheck: true },
+    { rotate: true, recheck: true },
+  ])('reconciles the legacy summary after a 404 without resubmission (rotate=$rotate, recheck=$recheck)', async ({ rotate, recheck }) => {
     const organization = restoreFixture({ inactiveTaskCount: undefined });
     testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
     const wrapper = mountProjectsView();
@@ -1072,10 +1147,18 @@ describe('ProjectsView', () => {
       wrapper.getComponent({ name: 'OrganizationRenameDialog' }).vm.$emit('rename', { displayName: 'Legacy Holding' });
       await flushPromises();
       const dialog = await openUnarchive(wrapper);
-      testMocks.unarchiveOrganization.mockRejectedValueOnce(new ApiError('Not Found', { status: 404 }));
+      const pending = createDeferred<Response>();
+      const { fetchFn } = await mockRestoreTransport(pending.promise, rotate);
+      const reads = testMocks.listOrganizations.mock.calls.length;
+      if (recheck) testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('Not Found', { status: 404 }));
       testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
       dialog.vm.$emit('unarchive');
       await flushPromises();
+      if (rotate) useAuthStore().accessToken = workspaceToken('A', 2);
+      pending.resolve(new Response('{}', { status: 404 }));
+      await flushPromises();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + (recheck ? 2 : 1));
+      expect(fetchFn).toHaveBeenCalledTimes(rotate ? 2 : 1);
       expect(dialog.props('isOpen')).toBe(false);
       expect(manageMenuItems(wrapper).map((item) => item.label)).toEqual(['Rename', 'Delete permanently']);
       expect(wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).classes()).toContain('opacity-60');
@@ -1102,18 +1185,80 @@ describe('ProjectsView', () => {
     }
   });
 
+  it.each([false, true])('ignores a retried 401 whose body arrives in a new workspace visit (returnToA=%s)', async (returnToA) => {
+    testMocks.listOrganizations.mockResolvedValue({ data: [restoreFixture()] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const body = createDeferred<unknown>();
+      const unauthorized = new Response(null, { status: 401 });
+      const read = vi.spyOn(unauthorized, 'json').mockReturnValue(body.promise);
+      const { onRefreshFailed } = await mockRestoreTransport(Promise.resolve(unauthorized), true);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(read).toHaveBeenCalledOnce();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      if (returnToA) {
+        useAuthStore().accessToken = workspaceToken('A', 2);
+        await flushPromises();
+      }
+      const current = await openUnarchive(wrapper);
+      body.resolve({ message: 'Old session expired' });
+      await flushPromises();
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(current.props('isOpen')).toBe(true);
+      expect(current.props('error')).toBe('');
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('explains automatic renames when the token rotates again in the same visit during a retry', async () => {
+    const original = restoreFixture();
+    const restored = restoreResponse(original, [{
+      projectId: '11111111-1111-4111-8111-111111111111', oldName: 'Atlas', newName: 'Atlas (2)',
+    }]);
+    testMocks.listOrganizations.mockResolvedValue({ data: [original] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const pending = createDeferred<Response>();
+      const { fetchFn, onRefreshFailed } = await mockRestoreTransport(pending.promise, true);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      testMocks.listOrganizations.mockResolvedValue({ data: [restored.organization] });
+      pending.resolve(new Response(JSON.stringify(restored)));
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.successToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Atlas (2)'));
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it.each([
     { returnToA: false, succeeds: true },
     { returnToA: false, succeeds: false },
     { returnToA: true, succeeds: true },
     { returnToA: true, succeeds: false },
-  ])('isolates an old restore from the current visit and dialog ($returnToA, success=$succeeds)', async ({ returnToA, succeeds }) => {
+  ].flatMap((scenario) => [false, true].map((retry) => ({ ...scenario, retry }))))(
+    'isolates an old restore from the current visit and dialog ($returnToA, success=$succeeds, retry=$retry)',
+  async ({ returnToA, succeeds, retry }) => {
     const original = restoreFixture();
     const other = restoreFixture({ id: MANUAL_ORG_ID, displayName: 'Current confirmation' });
-    const restored = restoreResponse(original, [{ projectId: 'atlas', oldName: 'Atlas', newName: 'Atlas (2)' }]);
+    const restored = restoreResponse(original, [{ projectId: '11111111-1111-4111-8111-111111111111', oldName: 'Atlas', newName: 'Atlas (2)' }]);
     let workspace = 'A';
     let applied = false;
-    const oldPending = createDeferred<unknown>();
+    const oldPending = createDeferred<Response>();
     const newPending = createDeferred<unknown>();
     const aProject = { ...createProject({ name: 'Atlas', isActive: false, organization: original }), id: 'atlas' };
     const bProject = { ...createProject({ name: 'Workspace B project' }), id: 'b-project' };
@@ -1128,7 +1273,8 @@ describe('ProjectsView', () => {
       privateProjects: 0,
       publicProjects: 1,
     }));
-    testMocks.unarchiveOrganization.mockReturnValueOnce(oldPending.promise).mockReturnValueOnce(newPending.promise);
+    const { fetchFn, onRefreshFailed } = await mockRestoreTransport(oldPending.promise, retry);
+    testMocks.unarchiveOrganization.mockReturnValueOnce(newPending.promise);
     const queryClient = createTestQueryClient();
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const wrapper = mountProjectsView(undefined, { queryClient });
@@ -1137,6 +1283,12 @@ describe('ProjectsView', () => {
       const first = await openUnarchive(wrapper);
       first.vm.$emit('unarchive');
       await flushPromises();
+      expect(fetchFn).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(fetchFn).toHaveBeenLastCalledWith(`/organizations/${ARCHIVED_ORG_ID}/unarchive`, expect.objectContaining({
+        method: 'POST',
+        headers: { Authorization: `Bearer ${workspaceToken('A', Number(retry))}` },
+        body: undefined,
+      }));
       workspace = 'B';
       useAuthStore().accessToken = workspaceToken('B');
       await flushPromises();
@@ -1153,14 +1305,14 @@ describe('ProjectsView', () => {
       const initialOrganizationReads = testMocks.listOrganizations.mock.calls.length;
       const initialProjectReads = testMocks.listProjects.mock.calls.length;
       const initialSummaryReads = testMocks.getManagementSummary.mock.calls.length;
-      if (succeeds) {
-        applied = true;
-        oldPending.resolve(restored);
-      } else {
-        oldPending.reject(new ApiError('Old request failed', { status: 409 }));
-      }
+      applied = succeeds;
+      oldPending.resolve(new Response(JSON.stringify(succeeds ? restored : { message: 'Old request failed' }), {
+        status: succeeds ? 200 : 409,
+      }));
       await flushPromises();
 
+      expect(fetchFn).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(onRefreshFailed).not.toHaveBeenCalled();
       expect(current.props('isOpen')).toBe(true);
       expect(current.props('busy')).toBe(true);
       expect(current.props('error')).toBe('');
@@ -1307,7 +1459,8 @@ describe('ProjectsView', () => {
       expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('memberFilterOptions')).toEqual([{ label: 'Fresh member', value: 'fresh' }]);
       expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toContain('2');
       expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toContain('1');
-      expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('2');
+      const stats = wrapper.findAllComponents({ name: 'StatCard' });
+      expect(stats.find((card) => card.props('label') === 'Active Projects')?.props('value')).toBe(2);
       const refresh = createDeferred<unknown[]>();
       testMocks.listProjects.mockReturnValueOnce(refresh.promise);
       await wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).trigger('click');

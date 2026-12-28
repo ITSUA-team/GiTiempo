@@ -384,9 +384,16 @@ describe('report-view-model', () => {
     ]);
 
     expect(resolved.map((row) => row.projectName)).toEqual([
-      'Stale project option', 'Server project name',
+      'Server project name', 'Server project name',
     ]);
-    const tree = buildReportTree(resolved, ['project', 'member']);
+    const search = (global: string) => filterReportRows(resolved, {
+      ...createDefaultReportTableFilters(),
+      global,
+    });
+    expect(search('Stale project option')).toHaveLength(0);
+    expect(search('Server project name')).toHaveLength(2);
+    expect(rows[0]?.projectName).toBeNull();
+    const tree = buildReportTree(search('Server project name'), ['project', 'member']);
     expect(tree[0]).toMatchObject({
       id: `report/project:${projectId}`,
       label: 'Server project name',
@@ -399,6 +406,16 @@ describe('report-view-model', () => {
     });
     const withoutOptions = resolveReportProjectNames(rows, []);
     expect(withoutOptions[0]?.projectName).toBeNull();
+    expect(filterReportRows(withoutOptions, {
+      ...createDefaultReportTableFilters(),
+      global: 'Server project name',
+    })).toHaveLength(2);
+    for (const order of [withoutOptions, [...withoutOptions].reverse()]) {
+      expect(deriveReportSummaryView(order)).toMatchObject({
+        topProjectName: 'Server project name',
+        topProjectSeconds: 14400,
+      });
+    }
     expect(buildReportTree(withoutOptions, ['project'])[0]?.label).toBe('Server project name');
   });
 
@@ -420,6 +437,32 @@ describe('report-view-model', () => {
       { label: 'Project Orion', value: projectId },
       { label: 'Project Hydra', value: otherProjectId },
     ])).toEqual(rows);
+  });
+
+  it('keeps ambiguous time separate from an explicit project in either row order', () => {
+    const rows = toReportTableRows({
+      ...response,
+      items: [
+        response.items[0]!,
+        { ...response.items[0]!, project: { id: projectId, name: 'Orion' } },
+      ],
+    }, {
+      selectedMemberId: null,
+      selectedProjectIds: [projectId, otherProjectId],
+    });
+    for (const order of [rows, [...rows].reverse()]) {
+      const tree = buildReportTree(order, ['project', 'member']);
+      expect(tree).toHaveLength(2);
+      expect(tree).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 'report/project:all-projects', label: 'All projects', totalSeconds: 7200,
+        }),
+        expect.objectContaining({
+          id: `report/project:${projectId}`, label: 'Orion', totalSeconds: 7200,
+        }),
+      ]));
+      expect(deriveReportSummaryView(order).topProjectSeconds).toBe(7200);
+    }
   });
 
   it('maps an unscoped request without attributing a project', () => {

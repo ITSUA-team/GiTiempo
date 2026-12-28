@@ -450,6 +450,20 @@ export function toReportTableRows(
     );
 }
 
+function serverProjectNames(rows: ReportTableRow[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    if (
+      row.fallbackProjectId === undefined &&
+      row.projectIds.length === 1 &&
+      row.projectName !== null
+    ) {
+      names.set(row.projectIds[0]!, row.projectName);
+    }
+  }
+  return names;
+}
+
 /**
  * Resolve missing project names for display, never in the query cache. The
  * single project ID belongs to the request that produced each row, not to
@@ -463,6 +477,10 @@ export function resolveReportProjectNames(
 
   for (const option of projectOptions) {
     labels.set(option.value, labels.has(option.value) ? null : option.label);
+  }
+
+  for (const [id, name] of serverProjectNames(rows)) {
+    if (labels.get(id) != null) labels.set(id, name);
   }
 
   return rows.map((row) => {
@@ -483,10 +501,8 @@ export function deriveReportSummaryView(
   let nonBillableSeconds = 0;
   let entryCount = 0;
   const memberIds = new Set<string>();
-  const projectTotals = new Map<
-    string,
-    { name: string; seconds: number; authoritative: boolean }
-  >();
+  const serverNames = serverProjectNames(rows);
+  const projectTotals = new Map<string, { name: string; seconds: number }>();
 
   for (const row of rows) {
     totalSeconds += row.totalSeconds;
@@ -498,21 +514,14 @@ export function deriveReportSummaryView(
       memberIds.add(memberId);
     }
 
-    if (row.projectIds.length !== 1 || row.projectName === null) {
+    if (row.projectIds.length !== 1) {
       continue;
     }
 
     const projectId = row.projectIds[0]!;
-    const authoritative = row.fallbackProjectId === undefined;
-    const projectTotal = projectTotals.get(projectId) ?? {
-      name: row.projectName,
-      seconds: 0,
-      authoritative,
-    };
-    if (authoritative && !projectTotal.authoritative) {
-      projectTotal.name = row.projectName;
-      projectTotal.authoritative = true;
-    }
+    const name = serverNames.get(projectId) ?? row.projectName;
+    if (name === null) continue;
+    const projectTotal = projectTotals.get(projectId) ?? { name, seconds: 0 };
     projectTotal.seconds += row.totalSeconds;
     projectTotals.set(projectId, projectTotal);
   }
@@ -582,7 +591,9 @@ function getRowDimensionKey(
   row: ReportTableRow,
   dimension: ReportGroupingDimension,
 ): string {
-  if (dimension === 'project') return row.projectIds[0] ?? 'all-projects';
+  if (dimension === 'project') {
+    return row.projectIds.length === 1 ? row.projectIds[0]! : 'all-projects';
+  }
   if (dimension === 'member') return row.memberIds[0] ?? 'all-members';
   if (dimension === 'billable') return row.billable ?? 'unknown-billable';
   return row.taskId ?? 'no-task';
@@ -919,6 +930,7 @@ export function filterReportRows(
 ): ReportTableRow[] {
   const parsedFilters = reportTableFiltersSchema.parse(filters);
   const search = parsedFilters.global.trim().toLowerCase();
+  const serverNames = search ? serverProjectNames(rows) : null;
   const selectedOrganizations = parsedFilters.organizationIds?.length
     ? new Set(parsedFilters.organizationIds)
     : null;
@@ -962,7 +974,9 @@ export function filterReportRows(
     }
 
     const haystack = [
-      row.projectName,
+      row.fallbackProjectId === undefined
+        ? row.projectName
+        : serverNames?.get(row.fallbackProjectId) ?? row.projectName,
       row.memberName,
       row.taskName,
       formatPaddedHoursMinutesDuration(row.totalSeconds),

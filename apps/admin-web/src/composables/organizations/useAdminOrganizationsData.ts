@@ -12,7 +12,7 @@ import type {
   UnarchiveOrganizationResponse,
 } from '@gitiempo/shared';
 import { getErrorMessage } from '@gitiempo/web-shared';
-import { isApiErrorStatus } from '@gitiempo/web-shared/http';
+import { DiscardedMutationSuccess, isApiErrorStatus } from '@gitiempo/web-shared/http';
 import {
   computed,
   onScopeDispose,
@@ -114,6 +114,7 @@ export function useAdminOrganizationsData({
   let restoreRequest = 0;
   let recheckedOrganizations = false;
   let suppressSelectionRefresh = false;
+  let refreshProjectsOnRecovery = false;
 
   const selectedOrganization = computed<OrganizationSummary | undefined>(() => {
     const selection = selectedOrgId.value;
@@ -162,6 +163,7 @@ export function useAdminOrganizationsData({
   });
 
   function notifyProjectsRefresh(): void {
+    refreshProjectsOnRecovery = false;
     void refreshProjects?.();
   }
 
@@ -175,7 +177,7 @@ export function useAdminOrganizationsData({
     selectedOrgId.value = null;
   }
 
-  function handleReadFailure(error: unknown): void {
+  function handleReadFailure(error: unknown): false | Promise<boolean> {
     if (!isApiErrorStatus(error, [401, 403, 404])) {
       organizationsError.value = getErrorMessage(
         error,
@@ -183,9 +185,11 @@ export function useAdminOrganizationsData({
       );
       onError?.(organizationsError.value, error, 'load-organizations');
 
-      return;
+      return false;
     }
     if (recheckedOrganizations) {
+      // Defer the All projects read until the organization list is available again.
+      if (selectedOrgId.value !== null) refreshProjectsOnRecovery = true;
       suppressSelectionRefresh = true;
       selectedOrgId.value = null;
       suppressSelectionRefresh = false;
@@ -196,13 +200,13 @@ export function useAdminOrganizationsData({
       );
       onError?.(organizationsError.value, error, 'load-organizations');
 
-      return;
+      return false;
     }
 
     // A permission/session failure on the list is re-checked once against a fresh fetch
     // before the organizations error state is surfaced.
     recheckedOrganizations = true;
-    void loadOrganizations();
+    return loadOrganizations();
   }
 
   async function loadOrganizations(): Promise<boolean> {
@@ -221,13 +225,12 @@ export function useAdminOrganizationsData({
       organizations.value = response.data;
       recheckedOrganizations = false;
       reselectAfterLoad(response.data);
+      if (refreshProjectsOnRecovery) notifyProjectsRefresh();
 
       return true;
     } catch (error) {
       if (request !== organizationsRequest) return false;
-      handleReadFailure(error);
-
-      return false;
+      return handleReadFailure(error);
     } finally {
       if (request === organizationsRequest) {
         loadingOrganizations.value = false;
@@ -320,7 +323,7 @@ export function useAdminOrganizationsData({
   async function unarchiveOrganization(
     organizationId: string,
     isCurrentDialog: () => boolean = () => true,
-  ): Promise<UnarchiveOrganizationResponse> {
+  ): Promise<UnarchiveOrganizationResponse | null> {
     const request = ++restoreRequest;
     const requestGeneration = generation;
     const requestScope = { ...toValue(scope) };
@@ -329,17 +332,19 @@ export function useAdminOrganizationsData({
       requestGeneration === generation &&
       isCurrentDialog();
 
-    let result: UnarchiveOrganizationResponse;
+    let result: UnarchiveOrganizationResponse | null = null;
     try {
       result = await client.unarchiveOrganization(organizationId);
     } catch (error) {
-      if (isCurrent()) {
-        onError?.(getErrorMessage(error), error, 'unarchive-organization');
+      if (!(error instanceof DiscardedMutationSuccess)) {
+        if (isCurrent()) {
+          onError?.(getErrorMessage(error), error, 'unarchive-organization');
+        }
+        throw error;
       }
-      throw error;
     }
 
-    if (isCurrent()) {
+    if (result && isCurrent()) {
       replaceOrganizationSummary(result.organization);
     }
 
@@ -407,6 +412,7 @@ export function useAdminOrganizationsData({
     () => JSON.stringify(toValue(scope)),
     () => {
       generation += 1;
+      refreshProjectsOnRecovery = false;
       organizationsRequest += 1;
       organizations.value = [];
       suppressSelectionRefresh = true;
@@ -429,6 +435,7 @@ export function useAdminOrganizationsData({
     (requestScope) => {
       if (!sameOrganizationScope(toValue(scope), requestScope)) return;
       void loadOrganizations();
+      refreshProjectsOnRecovery = false;
       if (refreshAfterUnarchive) refreshAfterUnarchive();
       else notifyProjectsRefresh();
     },

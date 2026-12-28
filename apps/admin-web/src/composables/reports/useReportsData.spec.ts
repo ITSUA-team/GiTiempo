@@ -608,7 +608,7 @@ describe('useReportsData', () => {
     await flushPromises();
     const result = await organizationData.unarchiveOrganization(organizationOrionId);
     await flushPromises();
-    expect(result.renamedProjects).toEqual([{
+    expect(result?.renamedProjects).toEqual([{
       projectId: projectOrionId, oldName: 'Project Orion', newName: 'Project Orion (2)',
     }]);
     expect(organizationsClient.unarchiveOrganization).toHaveBeenCalledExactlyOnceWith(organizationOrionId);
