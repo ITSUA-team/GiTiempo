@@ -8,11 +8,38 @@ import { projects } from '../../projects/schemas/projects.schema';
 type RestoreProject = { id: string; name: string; normalizedName: string };
 type RenamedProject = UnarchiveOrganizationResponse['renamedProjects'][number];
 
-async function normalizeName(tx: DbTransaction, name: string): Promise<string> {
-  const result = await tx.execute<{ name: string }>(
-    sql`select lower(${name}::text) as name`,
+function projectNameBase(characters: string[], suffixLength: number): string {
+  return characters.slice(0, PROJECT_NAME_MAX_LENGTH - suffixLength).join('');
+}
+
+async function normalizeProjectBases(
+  tx: DbTransaction,
+  colliding: RestoreProject[],
+  maxSuffix: number,
+): Promise<Map<string, string>> {
+  const normalized = new Map(
+    colliding.map((project) => [project.name, project.normalizedName]),
   );
-  return result.rows[0]!.name;
+  const truncated = new Set<string>();
+  const maxWidth = ` (${maxSuffix})`.length;
+  for (const name of normalized.keys()) {
+    if (name.length + maxWidth <= PROJECT_NAME_MAX_LENGTH) continue;
+    const characters = Array.from(name);
+    for (let width = ' (2)'.length; width <= maxWidth; width++) {
+      const base = projectNameBase(characters, width);
+      if (!normalized.has(base)) truncated.add(base);
+    }
+  }
+  if (!truncated.size) return normalized;
+
+  // PostgreSQL case conversion can change character counts, so shorten
+  // the original spelling first and normalize each distinct stem once.
+  const result = await tx.execute<{ base: string; normalized: string }>(
+    sql`select base, lower(base) as normalized
+        from jsonb_array_elements_text(${JSON.stringify([...truncated])}::jsonb) as names(base)`,
+  );
+  for (const row of result.rows) normalized.set(row.base, row.normalized);
+  return normalized;
 }
 
 /** Allocate names for ID-ordered inactive projects under the workspace name lock. */
@@ -41,42 +68,40 @@ export async function allocateRestoredProjectNames(
 
   const renames: RenamedProject[] = [];
   const nextSuffix = new Map<string, number>();
-  const normalizedBases = new Map(
-    colliding.map((p) => [p.name, p.normalizedName]),
+  // Each allocation grows the reservation set by one. At most N occupied
+  // names can precede the first free suffix in the range 2 through N + 2.
+  const normalizedBases = await normalizeProjectBases(
+    tx,
+    colliding,
+    reserved.size + colliding.length + 1,
   );
   for (const project of colliding) {
     const characters = Array.from(project.name);
     const lastSuffix = reserved.size + 2;
     let allocated = false;
-    for (let number = 2; number <= lastSuffix; ) {
-      const suffix = ` (${number})`;
-      const base = characters
-        .slice(0, PROJECT_NAME_MAX_LENGTH - suffix.length)
-        .join('');
-      let normalizedBase = normalizedBases.get(base);
-      if (normalizedBase === undefined) {
-        normalizedBase = await normalizeName(tx, base);
-        normalizedBases.set(base, normalizedBase);
-      }
+    for (let suffixNumber = 2; suffixNumber <= lastSuffix; ) {
+      const suffix = ` (${suffixNumber})`;
+      const base = projectNameBase(characters, suffix.length);
+      const normalizedBase = normalizedBases.get(base)!;
       // Wider suffixes may merge previously distinct bases. Recompute the
       // truncated base whenever a cursor crosses a digit boundary.
       const cursorKey = `${suffix.length}:${normalizedBase}`;
       const next = nextSuffix.get(cursorKey);
-      if (next !== undefined && next > number) {
-        number = next;
+      if (next !== undefined && next > suffixNumber) {
+        suffixNumber = next;
         continue;
       }
 
-      const candidate = base + suffix;
-      const normalized = await normalizeName(tx, candidate);
-      number += 1;
-      nextSuffix.set(cursorKey, number);
+      // The space-delimited numeric suffix is unchanged by lower().
+      const normalized = normalizedBase + suffix;
+      suffixNumber += 1;
+      nextSuffix.set(cursorKey, suffixNumber);
       if (reserved.has(normalized)) continue;
       reserved.add(normalized);
       renames.push({
         projectId: project.id,
         oldName: project.name,
-        newName: candidate,
+        newName: base + suffix,
       });
       allocated = true;
       break;

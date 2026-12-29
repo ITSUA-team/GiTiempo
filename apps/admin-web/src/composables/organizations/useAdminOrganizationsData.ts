@@ -100,6 +100,8 @@ export function useAdminOrganizationsData({
   const client = organizationsClient;
 
   const organizations = shallowRef<OrganizationSummary[]>([]);
+  const pendingRestoreReads = shallowRef(new Set<string>());
+  const restoreVersions = new Map<string, number>();
   const selectedOrgId = ref<OrganizationSelection>(null);
   const search = ref('');
   const sort = ref<OrganizationListSort>('name');
@@ -115,6 +117,7 @@ export function useAdminOrganizationsData({
   let recheckedOrganizations = false;
   let suppressSelectionRefresh = false;
   let refreshProjectsOnRecovery = false;
+  let restoredSelection: string | null = null;
 
   const selectedOrganization = computed<OrganizationSummary | undefined>(() => {
     const selection = selectedOrgId.value;
@@ -167,7 +170,30 @@ export function useAdminOrganizationsData({
     void refreshProjects?.();
   }
 
+  function selectOrganization(id: OrganizationSelection): void {
+    restoredSelection = null;
+    // A failed list recheck already reset the selection without loading All projects.
+    if (refreshProjectsOnRecovery && selectedOrgId.value === id) {
+      notifyProjectsRefresh();
+      return;
+    }
+    selectedOrgId.value = id;
+  }
+
   function reselectAfterLoad(items: readonly OrganizationSummary[]): void {
+    // Failed permission checks clear visible data. Recover only an ID
+    // confirmed by the new authorized list, unless the admin moved on.
+    const restoredId = restoredSelection;
+    restoredSelection = null;
+    if (
+      refreshProjectsOnRecovery &&
+      restoredId !== null &&
+      (restoredId === UNGROUPED_ORGANIZATION_ID ||
+        items.some((item) => item.id === restoredId))
+    ) {
+      selectedOrgId.value = restoredId;
+      return;
+    }
     const selection = selectedOrgId.value;
 
     if (selection === null || selection === UNGROUPED_ORGANIZATION_ID) return;
@@ -223,6 +249,7 @@ export function useAdminOrganizationsData({
       });
       if (request !== organizationsRequest) return false;
       organizations.value = response.data;
+      pendingRestoreReads.value = new Set();
       recheckedOrganizations = false;
       reselectAfterLoad(response.data);
       if (refreshProjectsOnRecovery) notifyProjectsRefresh();
@@ -243,9 +270,25 @@ export function useAdminOrganizationsData({
     void loadOrganizations();
   }
 
-  function replaceOrganizationSummary(updated: OrganizationSummary): void {
+  function isRestoreAwaitingRead(organizationId: string): boolean {
+    return pendingRestoreReads.value.has(organizationId);
+  }
+
+  function getRestoreVersion(organizationId: string): number {
+    return restoreVersions.get(organizationId) ?? 0;
+  }
+
+  function replaceOrganizationSummary(updated: OrganizationSummary, requestRestoreVersion: number): void {
+    // A successful restore supersedes older mutation responses, even after
+    // the read has succeeded and the pending-read marker is no longer needed.
+    if (requestRestoreVersion !== getRestoreVersion(updated.id)) return;
+    // A cached archived summary cannot authorize another restore until a
+    // fresh list confirms the current state, including after a concurrent rename.
+    const summary = isRestoreAwaitingRead(updated.id) && updated.isArchived
+      ? { ...updated, inactiveTaskCount: undefined }
+      : updated;
     organizations.value = organizations.value.map((organization) =>
-      organization.id === updated.id ? updated : organization,
+      organization.id === updated.id ? summary : organization,
     );
   }
 
@@ -296,11 +339,12 @@ export function useAdminOrganizationsData({
     organizationId: string,
     input: RenameOrganizationInput,
   ): Promise<OrganizationSummary> {
+    const requestRestoreVersion = getRestoreVersion(organizationId);
     return runOrganizationMutation(
       'rename-organization',
       () => client.renameOrganization(organizationId, input),
       (result) => {
-        replaceOrganizationSummary(result);
+        replaceOrganizationSummary(result, requestRestoreVersion);
         void loadOrganizations();
       },
     );
@@ -309,11 +353,12 @@ export function useAdminOrganizationsData({
   function archiveOrganization(
     organizationId: string,
   ): Promise<ArchiveOrganizationResponse> {
+    const requestRestoreVersion = getRestoreVersion(organizationId);
     return runOrganizationMutation(
       'archive-organization',
       () => client.archiveOrganization(organizationId),
       (result) => {
-        replaceOrganizationSummary(result.organization);
+        replaceOrganizationSummary(result.organization, requestRestoreVersion);
         void loadOrganizations();
         notifyProjectsRefresh();
       },
@@ -325,6 +370,7 @@ export function useAdminOrganizationsData({
     isCurrentDialog: () => boolean = () => true,
   ): Promise<UnarchiveOrganizationResponse | null> {
     const request = ++restoreRequest;
+    const requestRestoreVersion = getRestoreVersion(organizationId);
     const requestGeneration = generation;
     const requestScope = { ...toValue(scope) };
     const isCurrent = () =>
@@ -345,12 +391,12 @@ export function useAdminOrganizationsData({
     }
 
     if (result && isCurrent()) {
-      replaceOrganizationSummary(result.organization);
+      replaceOrganizationSummary(result.organization, requestRestoreVersion);
     }
 
     // The write has committed. Background read failures must not turn it into
     // a failed mutation or encourage the admin to submit it again.
-    void cancelAndInvalidateOrganizationUnarchive(queryClient, requestScope)
+    void cancelAndInvalidateOrganizationUnarchive(queryClient, requestScope, organizationId)
       .catch((error: unknown) => {
         console.warn('[Organizations] Failed to refresh restore caches', error);
       });
@@ -412,6 +458,9 @@ export function useAdminOrganizationsData({
     () => JSON.stringify(toValue(scope)),
     () => {
       generation += 1;
+      restoredSelection = null;
+      pendingRestoreReads.value = new Set();
+      restoreVersions.clear();
       refreshProjectsOnRecovery = false;
       organizationsRequest += 1;
       organizations.value = [];
@@ -432,12 +481,23 @@ export function useAdminOrganizationsData({
 
   const unsubscribe = subscribeToOrganizationUnarchive(
     queryClient,
-    (requestScope) => {
+    (requestScope, organizationId) => {
       if (!sameOrganizationScope(toValue(scope), requestScope)) return;
+      const restoreVersion = getRestoreVersion(organizationId) + 1;
+      restoreVersions.set(organizationId, restoreVersion);
+      const previous = organizations.value.find((organization) => organization.id === organizationId);
+      if (previous?.isArchived) {
+        pendingRestoreReads.value = new Set([...pendingRestoreReads.value, organizationId]);
+        replaceOrganizationSummary(previous, restoreVersion);
+      }
+      // The receiver owns the selection, including after a return to this
+      // workspace. A committed restore can outlive its originating view.
+      if (selectedOrgId.value !== null) {
+        restoredSelection = selectedOrgId.value;
+      }
       void loadOrganizations();
-      refreshProjectsOnRecovery = false;
       if (refreshAfterUnarchive) refreshAfterUnarchive();
-      else notifyProjectsRefresh();
+      else void refreshProjects?.();
     },
   );
 
@@ -455,6 +515,7 @@ export function useAdminOrganizationsData({
     createOrganization,
     deleteOrganization,
     filteredOrganizations,
+    isRestoreAwaitingRead,
     loadOrganizations,
     loadingOrganizations,
     mutating,
@@ -463,6 +524,7 @@ export function useAdminOrganizationsData({
     renameOrganization,
     retryOrganizations,
     search,
+    selectOrganization,
     selectedOrganization,
     selectedOrgId,
     sort,

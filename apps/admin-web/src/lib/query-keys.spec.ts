@@ -367,7 +367,7 @@ describe('admin-web query keys', () => {
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
     expect(adminMutationInvalidationKeys.afterOrganizationUnarchive(scope)).toEqual(prefixes);
-    await cancelAndInvalidateOrganizationUnarchive(client, scope);
+    await cancelAndInvalidateOrganizationUnarchive(client, scope, 'org-1');
 
     expect(cancel.mock.calls.map(([filters]) => filters)).toEqual(prefixes.map((queryKey) => ({ queryKey })));
     expect(invalidate.mock.calls.map(([filters]) => filters)).toEqual(prefixes.map((queryKey) => ({ queryKey })));
@@ -396,7 +396,7 @@ describe('admin-web query keys', () => {
     const pendingInactive = client.fetchQuery({ queryKey: inactiveKey, queryFn: () => inactiveRequest, staleTime: 0 }).catch(() => undefined);
     const pendingOther = client.fetchQuery({ queryKey: otherKey, queryFn: () => otherRequest });
 
-    await cancelAndInvalidateOrganizationUnarchive(client, scope);
+    await cancelAndInvalidateOrganizationUnarchive(client, scope, 'org-1');
     await pendingInactive;
     expect(readActive).toHaveBeenCalledTimes(2);
     expect(client.getQueryData(activeKey)).toBe('fresh active');

@@ -7,7 +7,7 @@ import {
   type AdminServerStateScope,
 } from '@/lib/query-keys';
 
-type RestoreListener = (scope: AdminServerStateScope) => void;
+type RestoreListener = (scope: AdminServerStateScope, organizationId: string) => void;
 
 // Local Projects reads live outside the query cache. Keep the signal on the
 // QueryClient so a response from a disposed visit reaches a current visit
@@ -39,6 +39,7 @@ export function sameOrganizationScope(
 export async function cancelAndInvalidateOrganizationUnarchive(
   queryClient: QueryClient,
   scope: AdminServerStateScope,
+  organizationId: string,
 ): Promise<void> {
   const keys = adminMutationInvalidationKeys.afterOrganizationUnarchive(scope);
   const cancellation = Promise.all(
@@ -47,7 +48,7 @@ export async function cancelAndInvalidateOrganizationUnarchive(
 
   // Supersede local reads immediately; cache refetches must wait for
   // cancellation so even a transport that ignores abort cannot commit late.
-  listeners.get(queryClient)?.forEach((listener) => listener(scope));
+  listeners.get(queryClient)?.forEach((listener) => listener(scope, organizationId));
   await cancellation;
   await invalidateQueryKeys(queryClient, keys);
 }

@@ -51,6 +51,10 @@ describe('Registration email worker concurrency across instances (e2e)', () => {
     return `10.47.${forwardedForCounter++}.1`;
   }
 
+  function deliveriesFor(email: string): DeliveredEmail[] {
+    return deliveries.filter((entry) => entry.email === email);
+  }
+
   /**
    * A second "instance" against the same database pool; the module-provided
    * worker shares everything except its polling loop, which stays stopped.
@@ -122,14 +126,17 @@ describe('Registration email worker concurrency across instances (e2e)', () => {
 
   it('delivers exactly one verification link when two instances race the same address', async () => {
     const email = uniqueEmail('worker-race');
-    const before = deliveries.length;
+    const unrelatedEmail = uniqueEmail('worker-neighbor');
+    // A shared E2E database can contain due jobs for other addresses.
+    expect((await postStep1(unrelatedEmail)).status).toBe(202);
     expect((await postStep1(email)).status).toBe(202);
     expect((await postStep1(email)).status).toBe(202);
 
     await Promise.all([manualWorker().runOnce(), manualWorker().runOnce()]);
 
-    const raceDeliveries = deliveries.slice(before);
+    const raceDeliveries = deliveriesFor(email);
     expect(raceDeliveries).toHaveLength(1);
+    expect(deliveriesFor(unrelatedEmail)).toHaveLength(1);
 
     // The winner's token is the only state on the address; the loser never
     // invalidated it.
@@ -143,12 +150,11 @@ describe('Registration email worker concurrency across instances (e2e)', () => {
 
   it('consumes a duplicate job without resending while the cooldown stamp is open', async () => {
     const email = uniqueEmail('worker-cooldown');
-    const before = deliveries.length;
     expect((await postStep1(email)).status).toBe(202);
 
     const worker = manualWorker();
     await worker.runOnce();
-    expect(deliveries.slice(before)).toHaveLength(1);
+    expect(deliveriesFor(email)).toHaveLength(1);
 
     // A later request for the same address queues a second job; the next
     // cycle observes the stamp the first delivery wrote and consumes the job
@@ -156,9 +162,10 @@ describe('Registration email worker concurrency across instances (e2e)', () => {
     expect((await postStep1(email)).status).toBe(202);
     await worker.runOnce();
 
-    expect(deliveries.slice(before)).toHaveLength(1);
+    const cooldownDeliveries = deliveriesFor(email);
+    expect(cooldownDeliveries).toHaveLength(1);
     const pending = await pendingFor(email);
-    expect(pending!.tokenHash).toBe(sha256Hex(deliveries[before]!.token));
+    expect(pending!.tokenHash).toBe(sha256Hex(cooldownDeliveries[0]!.token));
 
     const jobs = await jobsFor(email);
     expect(jobs).toHaveLength(2);
@@ -168,7 +175,6 @@ describe('Registration email worker concurrency across instances (e2e)', () => {
   it('delivers one link per distinct address when their jobs are processed concurrently', async () => {
     const firstEmail = uniqueEmail('worker-distinct-a');
     const secondEmail = uniqueEmail('worker-distinct-b');
-    const before = deliveries.length;
     expect((await postStep1(firstEmail)).status).toBe(202);
     expect((await postStep1(secondEmail)).status).toBe(202);
 
@@ -177,25 +183,16 @@ describe('Registration email worker concurrency across instances (e2e)', () => {
     // race for them.
     await Promise.all([manualWorker().runOnce(), manualWorker().runOnce()]);
 
-    const deliveredAddresses = deliveries
-      .slice(before)
-      .map((entry) => entry.email)
-      .sort();
-    expect(deliveredAddresses).toEqual([firstEmail, secondEmail].sort());
+    const firstDeliveries = deliveriesFor(firstEmail);
+    const secondDeliveries = deliveriesFor(secondEmail);
+    expect(firstDeliveries).toHaveLength(1);
+    expect(secondDeliveries).toHaveLength(1);
 
     const firstPending = await pendingFor(firstEmail);
     const secondPending = await pendingFor(secondEmail);
-    expect(firstPending!.tokenHash).toBe(
-      sha256Hex(
-        deliveries.slice(before).find((entry) => entry.email === firstEmail)!
-          .token,
-      ),
-    );
+    expect(firstPending!.tokenHash).toBe(sha256Hex(firstDeliveries[0]!.token));
     expect(secondPending!.tokenHash).toBe(
-      sha256Hex(
-        deliveries.slice(before).find((entry) => entry.email === secondEmail)!
-          .token,
-      ),
+      sha256Hex(secondDeliveries[0]!.token),
     );
     expect(
       (await jobsFor(firstEmail)).every((job) => job.status === 'processed'),

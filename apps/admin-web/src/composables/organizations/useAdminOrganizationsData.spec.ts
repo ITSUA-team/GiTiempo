@@ -7,6 +7,7 @@ import type {
 } from '@gitiempo/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@gitiempo/web-shared/http';
+import { cancelAndInvalidateOrganizationUnarchive } from './organization-unarchive-refresh';
 
 import type { AdminServerStateScope } from '@/lib/query-keys';
 import { adminDashboardKeys, adminOrganizationsKeys, adminProjectsKeys, reportsKeys } from '@/lib/query-keys';
@@ -221,6 +222,64 @@ describe('useAdminOrganizationsData', () => {
 		expect(data.organizations.value).toEqual([manualOrg]);
 		expect(refreshProjects).not.toHaveBeenCalled();
 		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it('blocks only the stale restored target until a fresh authorized list succeeds', async () => {
+		const client = createClientMock();
+		const archived = { ...archivedExternalOrg, inactiveTaskCount: 3 };
+		const neighbor = { ...manualOrg, isArchived: true, inactiveTaskCount: 2 };
+		client.listOrganizations.mockResolvedValue(listResponse([archived, neighbor]));
+		const { data, queryClient } = mountOrganizationsData({ client });
+		await flushPromises();
+		data.selectOrganization(archived.id);
+		client.listOrganizations.mockRejectedValue(new ApiError('Unavailable', { status: 503 }));
+		await cancelAndInvalidateOrganizationUnarchive(queryClient, otherScope, archived.id);
+		expect(data.selectedOrganization.value?.inactiveTaskCount).toBe(3);
+		await cancelAndInvalidateOrganizationUnarchive(queryClient, workspaceScope, archived.id);
+		await flushPromises();
+		expect(data.isRestoreAwaitingRead(archived.id)).toBe(true);
+		expect(data.selectedOrganization.value?.inactiveTaskCount).toBeUndefined();
+		expect(data.organizations.value.find((item) => item.id === neighbor.id)).toEqual(neighbor);
+		const renamed = { ...archived, displayName: 'Renamed' };
+		client.renameOrganization.mockResolvedValue(renamed);
+		await data.renameOrganization(archived.id, { displayName: renamed.displayName });
+		await flushPromises();
+		expect(data.selectedOrganization.value).toMatchObject({ displayName: 'Renamed', inactiveTaskCount: undefined });
+		client.listOrganizations.mockResolvedValue(listResponse([renamed, neighbor]));
+		data.retryOrganizations();
+		await flushPromises();
+		expect(data.isRestoreAwaitingRead(archived.id)).toBe(false);
+		expect(data.selectedOrganization.value).toEqual(renamed);
+	});
+
+
+	it.each(['rename', 'archive'] as const)('ignores a late %s response superseded by a completed restore read', async (operation) => {
+		const client = createClientMock();
+		const archived = { ...archivedExternalOrg, inactiveTaskCount: 3 };
+		const updated = { ...archived, displayName: 'Renamed' };
+		const active = { ...updated, isArchived: false, inactiveTaskCount: 0 };
+		client.listOrganizations.mockResolvedValue(listResponse([archived]));
+		const { data, queryClient } = mountOrganizationsData({ client });
+		await flushPromises();
+		data.selectOrganization(archived.id);
+		let resolveMutation!: (value: unknown) => void;
+		const pending = new Promise((resolve) => { resolveMutation = resolve; });
+		client.renameOrganization.mockReturnValueOnce(pending);
+		client.archiveOrganization.mockReturnValueOnce(pending);
+		const mutation = operation === 'rename'
+			? data.renameOrganization(archived.id, { displayName: updated.displayName })
+			: data.archiveOrganization(archived.id);
+		client.listOrganizations.mockResolvedValue(listResponse([active]));
+		await cancelAndInvalidateOrganizationUnarchive(queryClient, workspaceScope, archived.id);
+		await flushPromises();
+		expect(data.selectedOrganization.value).toEqual(active);
+		expect(data.isRestoreAwaitingRead(archived.id)).toBe(false);
+		client.listOrganizations.mockRejectedValueOnce(new ApiError('Unavailable', { status: 503 }));
+		resolveMutation(operation === 'rename' ? updated : { organization: updated, affectedProjects: 0, affectedTasks: 0, stoppedRunningEntries: 0 });
+		await mutation;
+		await flushPromises();
+		expect(data.selectedOrganization.value).toEqual(active);
+		expect(data.organizationsError.value).toContain('Unavailable');
 	});
 
 	it('never invalidates or refreshes after restore rejection, including a stale dialog', async () => {

@@ -41,6 +41,8 @@ Use the suffix convention and 255-character length limit from `apps/api/src/proj
 1. Reserve all active workspace names. Visit inactive projects in ascending project ID order. Reserve each still-free original name for its first owner, preserving its spelling. Queue the remaining projects without allocating suffixes yet.
 2. In the same ID order, use numbered suffixes from 2 upwards. With N distinct names reserved at this step, suffixes 2 through N + 2 give N + 1 distinct candidates, guaranteeing a free name even beyond 200. Shorten the original base safely at character boundaries to fit each suffix within 255 characters. Check the complete resulting name against active names, reserved originals and earlier allocations. Reserve the first free candidate immediately and record only actual changes in `renamedProjects`. Track the next suffix per original to avoid rescanning identical occupied candidates. Allocation never changes active names.
 
+Reuse PostgreSQL’s lowercase forms for original names. Normalize distinct shortened bases together in one query before appending the space and numeric suffix. Apply all new names from a parameterized JSONB map keyed by project ID in the same scoped update that activates inactive projects. Leave the name column out when there are no conflicts.
+
 With active `Atlas` and archived `Atlas` and `Atlas (2)`, the latter keeps its original name and the former receives `Atlas (3)`. Keep standalone project behavior outside this change.
 
 ### Admin web
@@ -66,7 +68,7 @@ Projects also maintains local lists outside the query cache. Signal a successful
 
 If restoration supersedes an initial Projects read, the replacement must complete initialization. In `useAdminProjectsData.ts`, pass `setInitialLoaded: true` while the current visit is uninitialized, including on a read retry. Commit readiness only with the latest successful rows, stats, members and selection. Superseded reads cannot reset pending state, errors or readiness. Keep the workspace count refresh coordinated with the existing initialization watcher.
 
-Only the originating visit and dialog may reconcile the mutation payload directly, close the confirmation or show rename feedback. Preserve the current selection and filters. Avoid duplicate reads when an active query already refreshes. Inactive Dashboard and Reports views reload on next use. Handle a successful write separately from refresh errors so retrying only reloads data. Keep ordinary success quiet. Explain automatic renames together and use existing inline error, toast and logging conventions on failure.
+Only the originating visit and dialog may reconcile the mutation payload directly, close the confirmation or show rename feedback. Preserve the current selection and filters. Avoid duplicate reads when an active query already refreshes. Inactive Dashboard and Reports views reload on next use. Handle a successful write separately from refresh errors so retrying only reloads data. Keep ordinary success quiet. Use a short conflict toast for up to two changes within 120 characters. For longer messages, show a dismissible count and a reopenable dialog listing every old and new name. Clear that notice on scope change or the next successful restore. Use existing inline error, toast and logging conventions on failure.
 
 ## Risks / Trade-offs
 

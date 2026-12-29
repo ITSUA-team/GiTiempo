@@ -1,5 +1,5 @@
-import { computed, onScopeDispose, ref, watch } from 'vue';
-import type { OrganizationSummary } from '@gitiempo/shared';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import type { OrganizationSummary, UnarchiveOrganizationResponse } from '@gitiempo/shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
 import {
@@ -33,6 +33,7 @@ type ProjectsOrganizationsData = Pick<
   | 'convertToAllowed'
   | 'createOrganization'
   | 'deleteOrganization'
+  | 'isRestoreAwaitingRead'
   | 'organizations'
   | 'renameOrganization'
   | 'selectedOrgId'
@@ -69,6 +70,18 @@ interface UseProjectsOrganizationDialogsOptions {
 const GITHUB_ADD_FALLBACK_ERROR =
   'Unable to add this organization. Check the connection error above and try again.';
 
+const MAX_TOAST_PAIRS = 2;
+const MAX_TOAST_LENGTH = 120;
+
+function renameToast(renames: UnarchiveOrganizationResponse['renamedProjects']): string | null {
+  if (renames.length > MAX_TOAST_PAIRS) return null;
+  const pairs = renames
+    .map(({ oldName, newName }) => `"${oldName}" → "${newName}"`)
+    .join(', ');
+  const message = `Project names changed because of name conflicts: ${pairs}.`;
+  return message.length <= MAX_TOAST_LENGTH ? message : null;
+}
+
 export function useProjectsOrganizationDialogs({
   getVisit,
   navigateToExternalHref,
@@ -84,6 +97,7 @@ export function useProjectsOrganizationDialogs({
     convertToAllowed,
     createOrganization,
     deleteOrganization,
+    isRestoreAwaitingRead,
     organizations,
     renameOrganization,
     selectedOrgId,
@@ -96,6 +110,7 @@ export function useProjectsOrganizationDialogs({
   const organizationDialogTargetId = ref<string | null>(null);
   const organizationDialogError = ref('');
   const unarchiveSubmitting = ref(false);
+  const unarchiveRenameNotice = shallowRef<UnarchiveOrganizationResponse | null>(null);
   let dialogIdentity = 0;
 
   const activeOrganization = computed<OrganizationSummary | null>(() => {
@@ -226,13 +241,11 @@ export function useProjectsOrganizationDialogs({
       const result = await unarchiveOrganization(organization.id, isCurrent);
       if (!isCurrent()) return;
       closeOrganizationDialog();
+      unarchiveRenameNotice.value = null;
       if (result && result.renamedProjects.length > 0) {
-        const renamed = result.renamedProjects
-          .map(({ oldName, newName }) => `"${oldName}" → "${newName}"`)
-          .join(', ');
-        onUnarchiveRenames(
-          `Project names changed because of name conflicts: ${renamed}.`,
-        );
+        const message = renameToast(result.renamedProjects);
+        if (message) onUnarchiveRenames(message);
+        else unarchiveRenameNotice.value = result;
       }
     } catch (error) {
       if (!isCurrent()) return;
@@ -251,6 +264,10 @@ export function useProjectsOrganizationDialogs({
   async function submitDeleteOrganization(): Promise<void> {
     const organization = activeOrganization.value;
     if (!organization) return;
+    if (isRestoreAwaitingRead(organization.id)) {
+      organizationDialogError.value = 'Refresh the organization before changing its archive state.';
+      return;
+    }
 
     try {
       await deleteOrganization(organization.id);
@@ -361,6 +378,7 @@ export function useProjectsOrganizationDialogs({
     submitUnarchiveOrganization,
     submitUnlinkOrganization,
     syncGitHubOrganizationLogin,
+    unarchiveRenameNotice,
     unarchiveSubmitting,
   };
 }

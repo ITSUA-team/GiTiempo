@@ -639,30 +639,59 @@ describe('Organization unarchive (e2e)', () => {
     },
   );
 
-  it.each([false, true])(
-    'reserves original names and case-insensitive collisions independent of insertion order (reverse=%s)',
-    async (reverse) => {
+  it('keeps a name taken only by an active project in another workspace', async () => {
+    const org = await organization();
+    const local = await project(org.id, 'Atlas');
+    await project(null, 'ATLAS', {
+      workspaceId: foreignWorkspaceId,
+      isActive: true,
+    });
+    const foreignBefore = await snapshot([foreignWorkspaceId]);
+
+    const response = await restore(org.id);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      affectedProjects: 1,
+      renamedProjects: [],
+    });
+    expect((await snapshot([workspaceId])).projects).toMatchObject([
+      { id: local.id, name: 'Atlas', isActive: true },
+    ]);
+    expect(await snapshot([foreignWorkspaceId])).toEqual(foreignBefore);
+  });
+
+  it.each([
+    { suffixedFirst: false, reverseInsert: false },
+    { suffixedFirst: false, reverseInsert: true },
+    { suffixedFirst: true, reverseInsert: false },
+    { suffixedFirst: true, reverseInsert: true },
+  ])(
+    'reserves original names across ID and insertion orders (suffixedFirst=$suffixedFirst, reverseInsert=$reverseInsert)',
+    async ({ suffixedFirst, reverseInsert }) => {
       const org = await organization();
       const activeAtlas = await project(null, 'Atlas', { isActive: true });
       const [firstId, secondId, thirdId, fourthId, fifthId] = Array.from(
         { length: 5 },
         () => randomUUID(),
       ).sort() as [string, string, string, string, string];
+      const atlasId = suffixedFirst ? secondId : firstId;
+      const suffixedId = suffixedFirst ? firstId : secondId;
       const values = [
-        { id: firstId, name: 'Atlas' },
-        { id: secondId, name: 'Atlas (2)' },
+        { id: atlasId, name: 'Atlas' },
+        { id: suffixedId, name: 'Atlas (2)' },
         { id: thirdId, name: 'ATLAS' },
         { id: fourthId, name: 'Nova' },
         { id: fifthId, name: 'NOVA' },
       ];
-      for (const row of reverse ? values.slice().reverse() : values)
+      for (const row of reverseInsert ? values.slice().reverse() : values)
         await project(org.id, row.name, { id: row.id });
       const response = await restore(org.id);
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({
         affectedProjects: 5,
         renamedProjects: [
-          { projectId: firstId, oldName: 'Atlas', newName: 'Atlas (3)' },
+          { projectId: atlasId, oldName: 'Atlas', newName: 'Atlas (3)' },
           { projectId: thirdId, oldName: 'ATLAS', newName: 'ATLAS (4)' },
           { projectId: fifthId, oldName: 'NOVA', newName: 'NOVA (2)' },
         ],
@@ -671,7 +700,7 @@ describe('Organization unarchive (e2e)', () => {
       expect(after.projects.find((row) => row.id === activeAtlas.id)).toEqual(
         activeAtlas,
       );
-      expect(after.projects.find((row) => row.id === secondId)?.name).toBe(
+      expect(after.projects.find((row) => row.id === suffixedId)?.name).toBe(
         'Atlas (2)',
       );
       expect(after.projects.find((row) => row.id === fourthId)?.name).toBe(
@@ -718,9 +747,17 @@ describe('Organization unarchive (e2e)', () => {
     expect(after.projects.find((p) => p.id === shortReserved.id)?.name).toBe(
       shortReserved.name,
     );
+    for (const [id, name] of [
+      [duplicate.id, `${'A'.repeat(251)} (3)`],
+      [emojiDuplicate.id, `${'😀'.repeat(251)} (3)`],
+    ] as const) {
+      const restored = after.projects.find((p) => p.id === id);
+      expect(restored).toMatchObject({ id, name, isActive: true });
+      expect(Array.from(restored!.name)).toHaveLength(255);
+    }
   });
 
-  it('restores 201 identically named projects without a suffix cap', async () => {
+  it('restores 201 identically named projects in one update without a suffix cap', async () => {
     const org = await organization();
     const seeded = await db
       .insert(projects)
@@ -734,8 +771,21 @@ describe('Organization unarchive (e2e)', () => {
       )
       .returning();
     const ordered = seeded.sort((a, b) => a.id.localeCompare(b.id));
+    const transaction = db.transaction.bind(db);
+    let projectUpdates = 0;
+    vi.spyOn(db, 'transaction').mockImplementation((fn, config) =>
+      transaction(async (tx) => {
+        const updates = vi.spyOn(tx, 'update');
+        const result = await fn(tx);
+        projectUpdates += updates.mock.calls.filter(
+          ([table]) => table === projects,
+        ).length;
+        return result;
+      }, config),
+    );
     const res = await restore(org.id);
     expect(res.status).toBe(200);
+    expect(projectUpdates).toBe(1);
     expect(res.body).toMatchObject({
       affectedProjects: 201,
       affectedTasks: 0,
@@ -746,9 +796,13 @@ describe('Organization unarchive (e2e)', () => {
       })),
     });
     const after = await snapshot();
-    expect(after.projects.every((p) => p.isActive)).toBe(true);
-    expect(after.projects[0]!.name).toBe('Atlas');
-    expect(new Set(after.projects.map((p) => p.name)).size).toBe(201);
+    expect(after.projects).toMatchObject(
+      ordered.map((p, i) => ({
+        id: p.id,
+        isActive: true,
+        name: i === 0 ? 'Atlas' : `Atlas (${i + 1})`,
+      })),
+    );
   });
 
   it('rolls back all changes on a mid-write failure', async () => {

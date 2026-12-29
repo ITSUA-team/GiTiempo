@@ -24,6 +24,8 @@ const emit = defineEmits<{
   unarchive: [];
 }>();
 
+const alreadyActive = computed(() => props.organization?.isArchived === false);
+
 const impact = computed(() => {
   const organization = props.organization;
   if (!canUnarchiveOrganization(organization)) return null;
@@ -55,7 +57,23 @@ function handleUnarchive(): void {
     @update:is-open="emit('close')"
   >
     <div class="flex flex-col gap-3">
-      <p class="text-text-muted text-sm">
+      <p
+        v-if="alreadyActive"
+        class="text-text-muted text-sm"
+      >
+        {{ organization?.displayName }} is already active.
+      </p>
+      <p
+        v-else-if="impact === null"
+        class="text-text-muted text-sm"
+      >
+        Organization restoration details are unavailable. Close this dialog and
+        refresh the organization list before trying again.
+      </p>
+      <p
+        v-else
+        class="text-text-muted text-sm"
+      >
         This will activate {{ organization?.displayName }} and all its projects
         and tasks, including those archived separately. Stopped timers will
         stay stopped.
@@ -71,7 +89,7 @@ function handleUnarchive(): void {
       <Button
         data-testid="organization-unarchive-confirm-cancel"
         :disabled="busy"
-        label="Cancel"
+        :label="impact === null ? 'Close' : 'Cancel'"
         severity="secondary"
         variant="text"
         @click="emit('close')"

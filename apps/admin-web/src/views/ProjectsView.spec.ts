@@ -1089,6 +1089,277 @@ describe('ProjectsView', () => {
     }
   });
 
+  it.each([false, true])('reopens all 200 project name changes and clears them on workspace switch (mobile=%s)', async (mobile) => {
+    const organization = restoreFixture({ projectCount: 201 });
+    const renames = Array.from({ length: 200 }, (_, index) => ({
+      projectId: String(index),
+      oldName: 'Atlas',
+      newName: `Atlas (${index + 2})`,
+    }));
+    const response = restoreResponse(organization, renames);
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.unarchiveOrganization.mockResolvedValueOnce(response);
+    const wrapper = mountProjectsView(undefined, { mobile });
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      testMocks.listOrganizations.mockResolvedValue({ data: [response.organization] });
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      const notice = '[data-testid="organization-rename-notice"]';
+      expect(wrapper.get(notice).text()).toContain('Legacy Holding renamed 200 projects because of name conflicts');
+      const show = wrapper.get('[data-testid="view-renamed-projects"]');
+      const list = () => document.querySelector('[data-testid="renamed-projects"]');
+      expect(list()).toBeNull();
+      await show.trigger('click');
+      await flushPromises();
+      expect(list()?.getAttribute('tabindex')).toBe('0');
+      expect(Array.from(list()!.children, (row) => row.lastElementChild?.textContent))
+        .toEqual(renames.map(({ newName }) => `New name: ${newName}`));
+      expect(list()?.firstElementChild?.textContent).toContain('Previous name: Atlas');
+      list()!.closest('[role="dialog"]')!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      await flushPromises();
+      expect(list()).toBeNull();
+      await show.trigger('click');
+      await flushPromises();
+      expect(list()?.children).toHaveLength(200);
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      expect(list()).toBeNull();
+      expect(wrapper.find(notice).exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps even one long rename readable and lets the admin dismiss the notice', async () => {
+    const organization = restoreFixture();
+    const original = 'A'.repeat(255);
+    const renamed = `${original.slice(0, 251)} (2)`;
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.unarchiveOrganization.mockResolvedValueOnce(restoreResponse(organization, [
+      { projectId: 'first', oldName: original, newName: renamed },
+    ]));
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      const notice = wrapper.get('[data-testid="organization-rename-notice"]');
+      expect(notice.text()).toContain('renamed 1 project because of name conflicts');
+      expect(notice.text()).not.toContain(original);
+      await notice.get('[data-testid="view-renamed-projects"]').trigger('click');
+      await flushPromises();
+      const list = document.querySelector('[data-testid="renamed-projects"]')!;
+      expect(list.textContent).toContain(original);
+      expect(list.textContent).toContain(renamed);
+      list.closest('[role="dialog"]')!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      await flushPromises();
+      await notice.get('button[aria-label="Close"]').trigger('click');
+      expect(wrapper.find('[data-testid="organization-rename-notice"]').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['Rename', 'Archive'])('hides Unarchive immediately after a legacy %s until a count returns', async (action) => {
+    const organization = restoreFixture({ isArchived: action === 'Rename', inactiveTaskCount: 0 });
+    const legacy = restoreFixture();
+    delete legacy.inactiveTaskCount;
+    testMocks.listOrganizations.mockResolvedValueOnce({ data: [organization] });
+    const pending = createDeferred<{ data: OrganizationSummary[] }>();
+    testMocks.listOrganizations.mockReturnValueOnce(pending.promise);
+    testMocks.renameOrganization.mockResolvedValueOnce(legacy);
+    testMocks.archiveOrganization.mockResolvedValueOnce({
+      organization: legacy, affectedProjects: 0, affectedTasks: 0, stoppedRunningEntries: 0,
+    });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      await wrapper.get(`[data-testid="organization-tag-${organization.id}"]`).trigger('click');
+      await flushPromises();
+      const labels = () => manageMenuItems(wrapper).map((item) => item.label);
+      if (action === 'Rename') expect(labels()).toContain('Unarchive');
+      manageMenuItem(wrapper, action).command?.();
+      await flushPromises();
+      const submit = action === 'Rename' ? 'organization-rename-dialog-submit' : 'organization-archive-confirm-submit';
+      await wrapper.get(`[data-testid="${submit}"]`).trigger('click');
+      await flushPromises();
+      expect(labels()).toEqual(['Rename', 'Delete permanently']);
+      pending.resolve({ data: [{ ...legacy, inactiveTaskCount: 0 }] });
+      await flushPromises();
+      expect(labels()).toEqual(['Rename', 'Unarchive', 'Delete permanently']);
+      expect(testMocks.unarchiveOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { present: true, chooseAll: false },
+    { present: false, chooseAll: false },
+    { present: true, chooseAll: true },
+  ])('recovers only a still-visible restore selection (present=$present, chooseAll=$chooseAll)', async ({ present, chooseAll }) => {
+    const organization = restoreFixture();
+    const result = restoreResponse(organization);
+    testMocks.listOrganizations.mockResolvedValueOnce({ data: [organization] })
+      .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+      .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+      .mockResolvedValueOnce({ data: present ? [result.organization] : [] });
+    testMocks.unarchiveOrganization.mockResolvedValueOnce(result);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(wrapper.find(`[data-testid="organization-tag-${organization.id}"]`).exists()).toBe(false);
+      const reads = testMocks.listProjects.mock.calls.length;
+      if (chooseAll) {
+        await wrapper.get('[data-testid="organization-tag-all"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+        expect(testMocks.listProjects).toHaveBeenLastCalledWith({ organizationId: undefined });
+      }
+      await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+      await flushPromises();
+      const expectedId = present && !chooseAll ? organization.id : undefined;
+      expect(wrapper.get(`[data-testid="organization-tag-${expectedId ?? 'all'}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('orion');
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      expect(testMocks.listProjects).toHaveBeenLastCalledWith({ organizationId: expectedId });
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { selection: ARCHIVED_ORG_ID, present: true, chooseAll: false },
+    { selection: MANUAL_ORG_ID, present: true, chooseAll: false },
+    { selection: MANUAL_ORG_ID, present: false, chooseAll: false },
+    { selection: ARCHIVED_ORG_ID, present: true, chooseAll: true },
+    { selection: 'ungrouped', present: true, chooseAll: false },
+  ])('recovers the current selection after a late restore and list errors ($selection, present=$present, chooseAll=$chooseAll)', async ({ selection, present, chooseAll }) => {
+    const organization = restoreFixture();
+    const other = restoreFixture({ id: MANUAL_ORG_ID, displayName: 'Other organization' });
+    const restored = restoreResponse(organization, [{ projectId: 'atlas', oldName: 'Atlas', newName: 'Atlas (2)' }]);
+    const pending = createDeferred<unknown>();
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization, other] });
+    testMocks.unarchiveOrganization.mockReturnValueOnce(pending.promise);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const first = await openUnarchive(wrapper);
+      first.vm.$emit('unarchive');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      await flushPromises();
+      await wrapper.get(`[data-testid="organization-tag-${selection}"]`).trigger('click');
+      await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.get(`[data-testid="organization-tag-${selection}"]`).attributes('aria-pressed')).toBe('true');
+
+      const fresh = present ? [restored.organization, other] : [restored.organization];
+      testMocks.listOrganizations
+        .mockResolvedValue({ data: fresh })
+        .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+        .mockRejectedValueOnce(new ApiError('Read failed', { status: 404 }));
+      pending.resolve(restored);
+      await flushPromises();
+      expect(wrapper.find(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).exists()).toBe(false);
+      expect(wrapper.find('[data-testid="organizations-retry"]').exists()).toBe(true);
+      const reads = testMocks.listProjects.mock.calls.length;
+      if (chooseAll) {
+        await wrapper.get('[data-testid="organization-tag-all"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      }
+      await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+      await flushPromises();
+      const expected = present && !chooseAll ? selection : 'all';
+      expect(wrapper.get(`[data-testid="organization-tag-${expected}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('orion');
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+        organizationId: expected === 'all' ? undefined : expected === 'ungrouped' ? 'none' : expected,
+      });
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([null, 404, 503])('keeps a new confirmation of the same organization accurate after late success from an earlier visit (readError=%s)', async (readError) => {
+    const organization = restoreFixture();
+    const restored = restoreResponse(organization);
+    const pending = createDeferred<unknown>();
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.unarchiveOrganization.mockReturnValueOnce(pending.promise);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const first = await openUnarchive(wrapper);
+      first.vm.$emit('unarchive');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      await flushPromises();
+      const current = await openUnarchive(wrapper);
+      expect(current.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: true });
+      testMocks.listOrganizations.mockResolvedValue({ data: [restored.organization] });
+      if (readError === 404) {
+        testMocks.listOrganizations
+          .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+          .mockRejectedValueOnce(new ApiError('Read failed', { status: 404 }));
+      } else if (readError === 503) {
+        testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('Unavailable', { status: 503 }));
+      }
+      pending.resolve(restored);
+      await flushPromises();
+      expect(current.props('isOpen')).toBe(true);
+      expect(current.props('busy')).toBe(false);
+      expect(current.props('error')).toBe('');
+      if (readError !== null) {
+        if (readError === 404) {
+          expect(current.props('organization')).toBeNull();
+        } else {
+          expect(current.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: true, inactiveTaskCount: undefined });
+          expect(manageMenuItems(wrapper).map((item) => item.label)).not.toContain('Unarchive');
+          expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+        }
+        current.vm.$emit('unarchive');
+        await flushPromises();
+        expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+        await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        await flushPromises();
+        expect(current.props('isOpen')).toBe(true);
+      }
+      expect(current.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: false });
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toContain('Archive');
+      current.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      current.vm.$emit('close');
+      await flushPromises();
+      expect(current.props('isOpen')).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it.each([404, 503])('after a missing restore route keeps only a retryable target on list error %s', async (status) => {
     testMocks.listOrganizations.mockResolvedValue({ data: [restoreFixture()] });
     const wrapper = mountProjectsView();
@@ -1261,7 +1532,7 @@ describe('ProjectsView', () => {
     const oldPending = createDeferred<Response>();
     const newPending = createDeferred<unknown>();
     const aProject = { ...createProject({ name: 'Atlas', isActive: false, organization: original }), id: 'atlas' };
-    const bProject = { ...createProject({ name: 'Workspace B project' }), id: 'b-project' };
+    const bProject = { ...createProject({ name: 'Workspace B Orion', organization: other }), id: 'b-project' };
     testMocks.listOrganizations.mockImplementation(async () => ({
       data: workspace === 'A' ? [applied ? restored.organization : original, other] : [other],
     }));
@@ -1270,8 +1541,8 @@ describe('ProjectsView', () => {
       : [bProject]);
     testMocks.getManagementSummary.mockImplementation(async () => ({
       activeProjects: workspace === 'A' ? Number(applied) : 1,
-      privateProjects: 0,
-      publicProjects: 1,
+      privateProjects: workspace === 'A' ? 1 : 0,
+      publicProjects: workspace === 'A' ? 0 : 1,
     }));
     const { fetchFn, onRefreshFailed } = await mockRestoreTransport(oldPending.promise, retry);
     testMocks.unarchiveOrganization.mockReturnValueOnce(newPending.promise);
@@ -1305,6 +1576,15 @@ describe('ProjectsView', () => {
       const initialOrganizationReads = testMocks.listOrganizations.mock.calls.length;
       const initialProjectReads = testMocks.listProjects.mock.calls.length;
       const initialSummaryReads = testMocks.getManagementSummary.mock.calls.length;
+      function expectWorkspaceBData() {
+        expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('rows')).toMatchObject([
+          { project: { id: 'b-project', name: 'Workspace B Orion', isActive: true } },
+        ]);
+        const stats = wrapper.findAllComponents({ name: 'StatCard' });
+        expect(Object.fromEntries(stats.map((card) => [card.props('label'), card.props('value')])))
+          .toEqual({ 'Active Projects': 1, Private: 0, Public: 1 });
+      }
+      if (!returnToA) expectWorkspaceBData();
       applied = succeeds;
       oldPending.resolve(new Response(JSON.stringify(succeeds ? restored : { message: 'Old request failed' }), {
         status: succeeds ? 200 : 409,
@@ -1334,6 +1614,7 @@ describe('ProjectsView', () => {
         expect(wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).classes().includes('opacity-60')).toBe(!succeeds);
       } else {
         expect(wrapper.find(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).exists()).toBe(false);
+        expectWorkspaceBData();
       }
       newPending.reject(new ApiError('Current retry', { status: 409 }));
       await flushPromises();

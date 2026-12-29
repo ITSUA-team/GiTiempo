@@ -28,6 +28,7 @@ import OrganizationDeleteConfirm from '@/components/organizations/OrganizationDe
 import OrganizationRenameDialog from '@/components/organizations/OrganizationRenameDialog.vue';
 import OrganizationUnlinkConfirm from '@/components/organizations/OrganizationUnlinkConfirm.vue';
 import OrganizationUnarchiveConfirm from '@/components/organizations/OrganizationUnarchiveConfirm.vue';
+import OrganizationRenameNotice from '@/components/organizations/OrganizationRenameNotice.vue';
 import { canUnarchiveOrganization } from '@/components/organizations/organization-dialog-helpers';
 import {
   canConvertToAllowed,
@@ -131,6 +132,7 @@ const {
   convertToAllowed,
   createOrganization,
   deleteOrganization,
+  isRestoreAwaitingRead,
   loadOrganizations,
   loadingOrganizations,
   mutating: organizationMutating,
@@ -138,6 +140,7 @@ const {
   organizationsError,
   renameOrganization,
   retryOrganizations,
+  selectOrganization,
   selectedOrganization,
   selectedOrgId,
   unarchiveOrganization,
@@ -536,6 +539,7 @@ const {
   submitUnarchiveOrganization,
   submitUnlinkOrganization,
   syncGitHubOrganizationLogin,
+  unarchiveRenameNotice,
   unarchiveSubmitting,
 } = useProjectsOrganizationDialogs({
   getVisit,
@@ -546,6 +550,7 @@ const {
     convertToAllowed,
     createOrganization,
     deleteOrganization,
+    isRestoreAwaitingRead,
     organizations,
     renameOrganization,
     selectedOrgId,
@@ -646,10 +651,6 @@ function handleUnarchive(project: ProjectResponse): void {
   void projectArchiveActions.handleUnarchive(project);
 }
 
-function selectOrganization(id: string | null): void {
-  selectedOrgId.value = id;
-}
-
 const createMenu = ref<InstanceType<typeof Menu>>();
 
 const createMenuItems = computed<MenuItem[]>(() => [
@@ -677,6 +678,15 @@ const manageMenuItems = computed<MenuItem[]>(() => {
       command: () => openOrganizationDialog('rename', organization.id),
     },
   ];
+
+  if (isRestoreAwaitingRead(organization.id)) {
+    items.push({
+      label: 'Delete permanently',
+      disabled: true,
+      title: 'Refresh the organization before changing its archive state.',
+    });
+    return items;
+  }
 
   if (!organization.isArchived) {
     items.push({
@@ -803,6 +813,7 @@ watch(
     dismissConfirmation?.();
     resetProjectsData();
     closeOrganizationDialog();
+    unarchiveRenameNotice.value = null;
     handledInstallationCallback.value = false;
     projectTableFilters.memberIds = [];
     setProjectTableExpandedRows({});
@@ -840,6 +851,13 @@ onScopeDispose(() => {
       @create="createMenu?.toggle($event)"
       @retry="retryOrganizations"
       @select="selectOrganization"
+    />
+
+    <OrganizationRenameNotice
+      v-if="unarchiveRenameNotice"
+      :organization-name="unarchiveRenameNotice.organization.displayName"
+      :renames="unarchiveRenameNotice.renamedProjects"
+      @dismiss="unarchiveRenameNotice = null"
     />
 
     <div

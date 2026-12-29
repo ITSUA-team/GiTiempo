@@ -4,11 +4,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DbTransaction } from '../../db/db.types';
 import { allocateRestoredProjectNames } from './organization-unarchive-names';
 
-function mockTransaction(activeNames: string[] = []) {
+function mockTransaction(
+  activeNames: string[] = [],
+  lower = (name: string) => name.toLowerCase(),
+) {
   const dialect = new PgDialect();
   const execute = vi.fn((query: SQL) => {
-    const [candidate] = dialect.sqlToQuery(query).params as [string];
-    return Promise.resolve({ rows: [{ name: candidate.toLowerCase() }] });
+    const [input] = dialect.sqlToQuery(query).params as [string];
+    const bases = JSON.parse(input) as string[];
+    return Promise.resolve({
+      rows: bases.map((base) => ({ base, normalized: lower(base) })),
+    });
   });
   const tx = {
     select: () => ({
@@ -22,7 +28,7 @@ function mockTransaction(activeNames: string[] = []) {
 }
 
 describe('allocateRestoredProjectNames', () => {
-  it('checks each suffix once across 201 case variants and keeps their spelling', async () => {
+  it('keeps the spelling of 201 case variants without per-suffix queries', async () => {
     const { tx, execute } = mockTransaction();
     const normalizedName = 'abcdefgh';
     const projects = Array.from({ length: 201 }, (_, index) => ({
@@ -46,7 +52,7 @@ describe('allocateRestoredProjectNames', () => {
         newName: `${name} (${index + 2})`,
       })),
     );
-    expect(execute).toHaveBeenCalledTimes(200);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it.each(['x', 'İ'])(
@@ -74,11 +80,50 @@ describe('allocateRestoredProjectNames', () => {
           return prefix.slice(0, 255 - suffix.length) + suffix;
         }),
       );
-      expect(execute.mock.calls.length).toBeLessThanOrEqual(
-        projects.length + 3,
-      );
+      expect(execute).toHaveBeenCalledOnce();
     },
   );
+
+  it('uses database case rules across suffix widths with one batch for distinct truncated stems', async () => {
+    const projects = Array.from({ length: 100 }, (_, index) => {
+      const prefix = String(index).padStart(3, '0') + 'I'.repeat(252);
+      return {
+        id: String(index),
+        name: prefix,
+        normalizedName: prefix.toLowerCase(),
+      };
+    });
+    const active = projects.flatMap(({ normalizedName }) => [
+      normalizedName,
+      ...Array.from(
+        { length: 8 },
+        (_, i) => `${normalizedName.slice(0, 251)} (${i + 2})`,
+      ),
+    ]);
+    const { tx, execute } = mockTransaction(active);
+    const renamed = await allocateRestoredProjectNames(
+      tx,
+      'workspace',
+      projects,
+    );
+    expect(renamed.map(({ newName }) => newName)).toEqual(
+      projects.map(({ name }) => `${name.slice(0, 250)} (10)`),
+    );
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('honors database case conversion when it differs from JavaScript', async () => {
+    const name = 'I'.repeat(255);
+    const normalizedName = 'ı'.repeat(255);
+    const { tx } = mockTransaction(
+      [normalizedName, `${normalizedName.slice(0, 251)} (2)`],
+      (base) => base.toLocaleLowerCase('tr'),
+    );
+    const renamed = await allocateRestoredProjectNames(tx, 'workspace', [
+      { id: '1', name, normalizedName },
+    ]);
+    expect(renamed[0]?.newName).toBe(`${name.slice(0, 251)} (3)`);
+  });
 
   it('searches single digits independently when a wider suffix shortens another stem to the same name', async () => {
     const prefix = 'x'.repeat(250);

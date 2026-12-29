@@ -702,7 +702,7 @@ describe('useReportsData', () => {
     options.projectsClient.listProjects.mockResolvedValue(projects.map((project) =>
       project.id === projectOrionId ? { ...project, name: 'Project Orion (2)' } : project,
     ));
-    await cancelAndInvalidateOrganizationUnarchive(queryClient, scope.value);
+    await cancelAndInvalidateOrganizationUnarchive(queryClient, scope.value, 'org-1');
     await pending;
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
     let resolveReplacement!: (value: TimeReportResponse) => void;

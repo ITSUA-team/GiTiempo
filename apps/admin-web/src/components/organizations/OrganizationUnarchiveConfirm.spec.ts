@@ -65,6 +65,43 @@ describe('OrganizationUnarchiveConfirm', () => {
     wrapper.unmount();
   });
 
+  it('explains when a pending confirmation target becomes active in a fresh read', async () => {
+    const wrapper = await mountDialog();
+    try {
+      await wrapper.setProps({ organization: { ...organization, isArchived: false, activeProjectCount: 2, inactiveTaskCount: 0 } });
+      expect(wrapper.text()).toContain('Acme Corp is already active.');
+      expect(wrapper.text()).not.toContain('This will activate');
+      expect(wrapper.get(submit).attributes('disabled')).toBeDefined();
+      expect(wrapper.get(cancel).text()).toBe('Close');
+      await wrapper.get(submit).trigger('click');
+      expect(wrapper.emitted('unarchive')).toBeUndefined();
+      await wrapper.get(cancel).trigger('click');
+      expect(wrapper.emitted('close')).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    null,
+    { ...organization, inactiveTaskCount: undefined },
+  ])('explains unavailable restoration details and prevents submission (%s)', async (target) => {
+    const wrapper = await mountDialog();
+    try {
+      await wrapper.setProps({ organization: target });
+      expect(wrapper.text()).toContain('Organization restoration details are unavailable.');
+      expect(wrapper.text()).not.toContain('This will activate');
+      expect(wrapper.get(submit).attributes('disabled')).toBeDefined();
+      expect(wrapper.get(cancel).text()).toBe('Close');
+      await wrapper.get(submit).trigger('click');
+      expect(wrapper.emitted('unarchive')).toBeUndefined();
+      await wrapper.get(cancel).trigger('click');
+      expect(wrapper.emitted('close')).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('focuses Cancel initially and cancels without submission via button or Escape', async () => {
     const wrapper = await mountDialog();
     try {

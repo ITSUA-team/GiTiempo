@@ -537,25 +537,24 @@ export class OrganizationsService {
           );
           const now = new Date();
           let affectedProjects = 0;
-          for (const rename of renamedProjects) {
+          if (inactiveProjects.length > 0) {
+            const namesById = Object.fromEntries(
+              renamedProjects.map(({ projectId, newName }) => [
+                projectId,
+                newName,
+              ]),
+            );
             const result = await tx
               .update(projects)
-              .set({ name: rename.newName, isActive: true, updatedAt: now })
-              .where(
-                and(
-                  projectScope,
-                  eq(projects.id, rename.projectId),
-                  eq(projects.isActive, false),
-                ),
-              );
-            affectedProjects += result.rowCount ?? 0;
-          }
-          if (inactiveProjects.length > renamedProjects.length) {
-            const result = await tx
-              .update(projects)
-              .set({ isActive: true, updatedAt: now })
+              .set({
+                name: renamedProjects.length
+                  ? sql`coalesce(${JSON.stringify(namesById)}::jsonb ->> ${projects.id}::text, ${projects.name})`
+                  : undefined,
+                isActive: true,
+                updatedAt: now,
+              })
               .where(and(projectScope, eq(projects.isActive, false)));
-            affectedProjects += result.rowCount ?? 0;
+            affectedProjects = result.rowCount ?? 0;
           }
           let affectedTasks = 0;
           if (linkedProjects.length > 0) {

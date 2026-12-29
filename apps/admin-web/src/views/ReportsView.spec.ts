@@ -1825,7 +1825,7 @@ describe('ReportsView', () => {
     projectsRead.mockReturnValueOnce(new Promise((resolve) => {
       resolveProjects = resolve;
     }));
-    const refreshing = cancelAndInvalidateOrganizationUnarchive(queryClient, scope);
+    const refreshing = cancelAndInvalidateOrganizationUnarchive(queryClient, scope, 'org-1');
     await flushPromises();
     expect(rowsRead).toHaveBeenCalledTimes(3);
     expect(queryClient.getQueryData<ReportTableRow[]>(filteredKey)).toEqual([
