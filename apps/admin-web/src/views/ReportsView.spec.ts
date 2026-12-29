@@ -29,6 +29,8 @@ import { adminProjectsClient } from '@/services/admin-projects-client';
 import { adminMembersClient } from '@/services/admin-members-client';
 import { adminOrganizationsClient } from '@/services/admin-organizations-client';
 import { adminReportsClient } from '@/services/admin-reports-client';
+import { cancelAndInvalidateOrganizationUnarchive } from '@/composables/organizations/organization-unarchive-refresh';
+import { reportsKeys } from '@/lib/query-keys';
 
 const reportMocks = vi.hoisted(() => ({
   createSavedReport: vi.fn(),
@@ -1772,6 +1774,88 @@ describe('ReportsView', () => {
     expect(rowsRead).toHaveBeenCalledTimes(3);
     expect(wrapper.text()).not.toContain('Members unavailable');
     expect(table.text()).toContain('Current project');
+  }, 30_000);
+
+  it('updates a missing report project label on screen when restored project options arrive after the report', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const originalProject = createPmProject(projectId, 'Project Orion');
+    const renamedProject = { ...originalProject, name: 'Project Orion (2)' };
+    reportMocks.useRealReportsData = true;
+    const projectsRead = vi.spyOn(adminProjectsClient, 'listProjects').mockResolvedValue([originalProject]);
+    const organizationsRead = vi.spyOn(adminOrganizationsClient, 'listOrganizations').mockResolvedValue({ data: [] });
+    const membersRead = vi.spyOn(adminMembersClient, 'listMembers').mockResolvedValue([]);
+    const initialResponse = createPopulatedTimeReportResponse(projectId, originalProject.name);
+    const missingProjectResponse = {
+      ...initialResponse,
+      items: initialResponse.items.map((row) => ({ ...row, project: null })),
+    };
+    const rowsRead = vi.spyOn(adminReportsClient, 'getTimeReport').mockImplementation(async (query) =>
+      query?.projectIds?.length ? missingProjectResponse : initialResponse,
+    );
+    const queryClient = createTestQueryClient();
+    const wrapper = mountReportsView(undefined, { realTable: true, queryClient });
+    onTestFinished(() => {
+      wrapper.unmount();
+      queryClient.clear();
+      projectsRead.mockRestore();
+      organizationsRead.mockRestore();
+      membersRead.mockRestore();
+      rowsRead.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    await flushPromises();
+    const table = wrapper.getComponent(ReportsTable);
+    table.vm.$emit('update:filters', {
+      ...createDefaultReportTableFilters(), projectIds: [projectId],
+    });
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledTimes(2);
+    expect(table.text()).toContain('Project Orion');
+    const rowIds = (table.props('rows') as ReportTableRow[]).map((row) => row.id);
+    expect(rowIds).toHaveLength(1);
+    const scope = { role: 'admin', userId: 'admin', workspaceId: 'workspace-a' };
+    const filteredKey = queryClient.getQueryCache().findAll({
+      type: 'active', queryKey: reportsKeys.all(scope),
+    })[0]!.queryKey;
+
+    let resolveProjects!: (value: ProjectResponse[]) => void;
+    projectsRead.mockReturnValueOnce(new Promise((resolve) => {
+      resolveProjects = resolve;
+    }));
+    const refreshing = cancelAndInvalidateOrganizationUnarchive(queryClient, scope, 'org-1');
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledTimes(3);
+    expect(queryClient.getQueryData<ReportTableRow[]>(filteredKey)).toEqual([
+      expect.objectContaining({
+        projectIds: [projectId],
+        projectName: null,
+      }),
+    ]);
+    expect(table.text()).toContain('Project Orion');
+    expect(table.text()).not.toContain('Project Orion (2)');
+
+    resolveProjects([renamedProject]);
+    await refreshing;
+    await flushPromises();
+    expect(table.text()).toContain('Project Orion (2)');
+    expect((table.props('rows') as ReportTableRow[]).map((row) => row.id)).toEqual(rowIds);
+    expect(rowsRead).toHaveBeenCalledTimes(3);
+    expect(queryClient.getQueryData<ReportTableRow[]>(filteredKey)?.[0]?.projectName).toBeNull();
+
+    // Return to the identical filtered key after a date change: the cache
+    // remains reusable and its retained raw row gets today's authorized name.
+    const originalDate = table.props('dateRange');
+    table.vm.$emit('update:dateRange', [new Date(2026, 0, 1), new Date(2026, 0, 2)]);
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledTimes(4);
+    table.vm.$emit('update:dateRange', originalDate);
+    await flushPromises();
+    expect(rowsRead).toHaveBeenCalledTimes(4);
+    expect(table.text()).toContain('Project Orion (2)');
+    expect((table.props('rows') as ReportTableRow[]).map((row) => row.id)).toEqual(rowIds);
   }, 30_000);
 
   it.each(['scope', 'date'] as const)('does not re-request the current report when Retry is superseded by a %s change', async (change) => {

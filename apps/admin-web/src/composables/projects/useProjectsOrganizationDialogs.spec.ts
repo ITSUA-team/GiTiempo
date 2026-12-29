@@ -46,12 +46,14 @@ function createOrganizationsData(
     convertToAllowed: vi.fn(),
     createOrganization: vi.fn().mockResolvedValue(undefined),
     deleteOrganization: vi.fn().mockResolvedValue(undefined),
+    isRestoreAwaitingRead: vi.fn().mockReturnValue(false),
     organizations: shallowRef<OrganizationSummary[]>(
       overrides.list ?? [firstOrg, secondOrg],
     ),
     renameOrganization: vi.fn().mockResolvedValue(undefined),
     selectedOrgId: ref<string | null>(null),
     selectedOrganization: computed(() => overrides.selected ?? undefined),
+    unarchiveOrganization: vi.fn(),
     unlinkFromAllowList: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -94,6 +96,8 @@ function mountDialogs(options: {
     defineComponent({
       setup() {
         dialogs = useProjectsOrganizationDialogs({
+          getVisit: () => 0,
+          onUnarchiveRenames: vi.fn(),
           navigateToExternalHref:
             options.navigateToExternalHref ?? vi.fn(),
           organizations: options.organizationsData ?? createOrganizationsData(),
@@ -278,6 +282,17 @@ describe('useProjectsOrganizationDialogs', () => {
     );
     expect(dialogs.openOrganizationDialogKind.value).toBeNull();
     expect(reloadWorkspaceCounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not delete from a confirmation opened before the restore read completed', async () => {
+    const organizationsData = createOrganizationsData({ list: [{ ...firstOrg, isArchived: true }] });
+    const dialogs = mountDialogs({ organizationsData });
+    dialogs.openOrganizationDialog('delete', FIRST_ORG_ID);
+    organizationsData.isRestoreAwaitingRead.mockReturnValue(true);
+    await dialogs.submitDeleteOrganization();
+    expect(organizationsData.deleteOrganization).not.toHaveBeenCalled();
+    expect(dialogs.openOrganizationDialogKind.value).toBe('delete');
+    expect(dialogs.organizationDialogError.value).toContain('Refresh the organization');
   });
 
   it('unlinks the active organization without refreshing the workspace counts', async () => {

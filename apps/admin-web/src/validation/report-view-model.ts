@@ -122,6 +122,9 @@ export const reportTableRowSchema = z.object({
   billableSeconds: z.number().int().min(0),
   billableShare: z.number().min(0).max(1).nullable(),
   entryCount: z.number().int().min(0),
+  // A missing server project identity can use only the single project from
+  // the request that produced the row; the fallback label is display-only.
+  fallbackProjectId: z.string().optional(),
   id: z.string(),
   lastStartedAt: z.string().nullable(),
   memberIds: z.array(z.string()),
