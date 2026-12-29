@@ -22472,7 +22472,7 @@
                                           "justifyContent": "center",
                                           "alignItems": "center",
                                           "cornerRadius": "$radius-sm",
-                                          "context": "Bordered reset per issue #691 reference: white surface, hairline divider border, dark text. Visible only with active filters; keyboard activation returns focus to search.",
+                                          "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
                                           "children": [
                                             {
                                               "type": "icon",
@@ -22482,22 +22482,19 @@
                                               "height": 14,
                                               "library": "lucide",
                                               "icon": "x",
-                                              "fill": "$color-text-dark"
+                                              "fill": "$color-brand"
                                             },
                                             {
                                               "type": "text",
                                               "id": "xEhbc",
                                               "name": "clearFilters",
-                                              "fill": "$color-text-dark",
+                                              "fill": "$color-brand",
                                               "fontFamily": "Inter",
                                               "fontSize": 13,
-                                              "fontWeight": "500",
+                                              "fontWeight": "600",
                                               "content": "Clear filters"
                                             }
                                           ],
-                                          "stroke": "$color-divider",
-                                          "strokeWidth": 1,
-                                          "fill": "$color-surface",
                                           "gap": 4
                                         }
                                       ]
