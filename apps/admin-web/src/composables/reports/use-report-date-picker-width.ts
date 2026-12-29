@@ -17,10 +17,10 @@ export const REPORT_DATE_PICKER_MIN_WIDTH_PX = 220;
 export const REPORT_DATE_PICKER_MAX_WIDTH_PX = 360;
 
 // Left padding (ps-3 = 12 px) + 1 px border each side + the input's explicit
-// 72 px padding-inline-end that reserves the calendar icon and clear glyph
+// 56 px padding-inline-end that reserves the calendar icon and clear glyph
 // strip (see the pickerPt override in DateRangePicker.vue). Keep in sync with
-// that pe-[72px] class.
-const INPUT_NON_TEXT_PX = 12 + 2 + 72;
+// that pe-[56px] class.
+const INPUT_NON_TEXT_PX = 12 + 2 + 56;
 
 // Must match the DatePicker input font: font-medium (500) + text-[14px] +
 // font-sans (Inter).

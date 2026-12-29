@@ -738,6 +738,14 @@ describe("DateRangePicker", () => {
       expect(stubProps(wrapper).modelValue).toBe(null);
       expect(stub.overlayVisible).toBe(true);
       expect(emittedValues(wrapper)).toEqual([null]);
+
+      // The button hides instead of unmounting (v-show): an empty
+      // #clearicon slot would let PrimeVue render its default gray
+      // TimesIcon fallback on the just-cleared field.
+      const hiddenClear = wrapper.find('[aria-label="Clear date range"]');
+      expect(hiddenClear.exists()).toBe(true);
+      await nextTick();
+      expect(hiddenClear.isVisible()).toBe(false);
     });
 
     it("restores the pre-open value when cancel follows a clear", async () => {
@@ -770,12 +778,16 @@ describe("DateRangePicker", () => {
       expect(stub.overlayVisible).toBe(false);
     });
 
-    it("hides the clear affordance while no range is applied", () => {
+    it("hides the clear affordance while no range is applied", async () => {
       const wrapper = mountPicker();
 
-      expect(
-        wrapper.find('[aria-label="Clear date range"]').exists(),
-      ).toBe(false);
+      // v-show, not unmount: PrimeVue renders its default TimesIcon
+      // fallback when the #clearicon slot yields no content, so the button
+      // must stay mounted (display: none) on an empty field.
+      const clearButton = wrapper.find('[aria-label="Clear date range"]');
+      expect(clearButton.exists()).toBe(true);
+      await nextTick();
+      expect(clearButton.isVisible()).toBe(false);
     });
   });
 
