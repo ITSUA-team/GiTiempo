@@ -570,6 +570,72 @@ describe('useAdminOrganizationsData', () => {
 		expect(refreshProjects).toHaveBeenCalledTimes(2);
 	});
 
+	it('never releases a delete-conflict block from a list read started before rejection', async () => {
+		const client = createClientMock();
+		const empty = { ...manualOrg, projectCount: 0, activeProjectCount: 0 };
+		const message = 'The organization must be archived before it can be deleted';
+		client.listOrganizations.mockResolvedValue(listResponse([empty, allowedOrg]));
+		const refreshProjects = vi.fn();
+		const { data } = mountOrganizationsData({ client, refreshProjects });
+		await flushPromises();
+		data.selectedOrgId.value = empty.id;
+		refreshProjects.mockClear();
+
+		let resolveStale!: (result: OrganizationsListResponse) => void;
+		let rejectFresh!: (error: Error) => void;
+		client.listOrganizations
+			.mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve; }))
+			.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFresh = reject; }));
+		const stale = data.loadOrganizations();
+		const conflict = new ApiError(message, { status: 409, body: { message } });
+		client.deleteOrganization.mockRejectedValueOnce(conflict);
+		await expect(data.deleteOrganization(empty.id)).rejects.toBe(conflict);
+		expect(data.isDeleteAwaitingRead(empty.id)).toBe(true);
+		expect(data.isDeleteAwaitingRead(allowedOrg.id)).toBe(false);
+		expect(data.selectedOrgId.value).toBe(empty.id);
+
+		resolveStale(listResponse([empty, allowedOrg]));
+		await stale;
+		await flushPromises();
+		expect(data.isDeleteAwaitingRead(empty.id)).toBe(true);
+
+		rejectFresh(new ApiError('Unavailable', { status: 503 }));
+		await flushPromises();
+		expect(data.isDeleteAwaitingRead(empty.id)).toBe(true);
+		expect(data.organizationsError.value).toContain('Unavailable');
+		client.listOrganizations.mockResolvedValueOnce(listResponse([empty, allowedOrg]));
+		data.retryOrganizations();
+		await flushPromises();
+		expect(data.isDeleteAwaitingRead(empty.id)).toBe(false);
+		expect(data.selectedOrgId.value).toBe(empty.id);
+		expect(client.deleteOrganization).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not resurrect a successfully deleted organization from an earlier list read', async () => {
+		const client = createClientMock();
+		client.listOrganizations.mockResolvedValue(listResponse(fullList));
+		const { data } = mountOrganizationsData({ client });
+		await flushPromises();
+		data.selectedOrgId.value = externalOrg.id;
+		let resolveStale!: (result: OrganizationsListResponse) => void;
+		client.listOrganizations.mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve; }));
+		const stale = data.loadOrganizations();
+		client.listOrganizations.mockRejectedValueOnce(new ApiError('Unavailable', { status: 503 }));
+		client.deleteOrganization.mockResolvedValueOnce({
+			deletedProjects: 2,
+			deletedTasks: 3,
+			deletedTimeEntries: 4,
+		});
+		await data.deleteOrganization(externalOrg.id);
+		await flushPromises();
+		resolveStale(listResponse(fullList));
+		await stale;
+		await flushPromises();
+		expect(data.selectedOrgId.value).toBeNull();
+		expect(data.organizations.value).not.toContainEqual(externalOrg);
+		expect(data.organizationsError.value).toContain('Unavailable');
+	});
+
 	it('resets the selection to All projects when the selected organization is deleted', async () => {
 		const client = createClientMock();
 		client.listOrganizations

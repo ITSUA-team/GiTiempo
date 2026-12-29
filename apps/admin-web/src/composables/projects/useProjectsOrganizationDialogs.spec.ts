@@ -47,6 +47,7 @@ function createOrganizationsData(
     createOrganization: vi.fn().mockResolvedValue(undefined),
     deleteOrganization: vi.fn().mockResolvedValue(undefined),
     isRestoreAwaitingRead: vi.fn().mockReturnValue(false),
+    isDeleteAwaitingRead: vi.fn().mockReturnValue(false),
     organizations: shallowRef<OrganizationSummary[]>(
       overrides.list ?? [firstOrg, secondOrg],
     ),
@@ -266,8 +267,8 @@ describe('useProjectsOrganizationDialogs', () => {
     expect(reloadWorkspaceCounts).not.toHaveBeenCalled();
   });
 
-  it('deletes the active organization and refreshes the workspace counts', async () => {
-    const organizationsData = createOrganizationsData();
+  it('deletes the active empty organization and leaves count reconciliation to the data layer', async () => {
+    const organizationsData = createOrganizationsData({ list: [{ ...firstOrg, projectCount: 0, activeProjectCount: 0 }] });
     const reloadWorkspaceCounts = vi.fn();
     const dialogs = mountDialogs({
       organizationsData,
@@ -281,7 +282,29 @@ describe('useProjectsOrganizationDialogs', () => {
       FIRST_ORG_ID,
     );
     expect(dialogs.openOrganizationDialogKind.value).toBeNull();
-    expect(reloadWorkspaceCounts).toHaveBeenCalledTimes(1);
+    expect(reloadWorkspaceCounts).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1])('refuses a direct submit for an active populated organization (%s active projects)', async (activeProjectCount) => {
+    const organizationsData = createOrganizationsData({
+      list: [{ ...firstOrg, activeProjectCount }],
+    });
+    const dialogs = mountDialogs({ organizationsData });
+    dialogs.openOrganizationDialog('delete', FIRST_ORG_ID);
+    await dialogs.submitDeleteOrganization();
+    expect(organizationsData.deleteOrganization).not.toHaveBeenCalled();
+  });
+
+  it('refuses a direct submit while delete conflict recovery is pending', async () => {
+    const organizationsData = createOrganizationsData({
+      list: [{ ...firstOrg, projectCount: 0, activeProjectCount: 0 }],
+    });
+    const dialogs = mountDialogs({ organizationsData });
+    dialogs.openOrganizationDialog('delete', FIRST_ORG_ID);
+    organizationsData.isDeleteAwaitingRead.mockReturnValue(true);
+    await dialogs.submitDeleteOrganization();
+    expect(organizationsData.deleteOrganization).not.toHaveBeenCalled();
+    expect(dialogs.openOrganizationDialogKind.value).toBe('delete');
   });
 
   it('does not delete from a confirmation opened before the restore read completed', async () => {

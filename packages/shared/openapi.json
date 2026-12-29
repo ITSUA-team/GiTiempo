@@ -2123,7 +2123,7 @@
             "bearer": []
           }
         ],
-        "summary": "Delete an archived organization and its data",
+        "summary": "Delete an archived organization and its data, or an active organization without projects",
         "tags": [
           "organizations"
         ]

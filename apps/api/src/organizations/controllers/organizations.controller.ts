@@ -118,7 +118,10 @@ export class OrganizationsController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Delete an archived organization and its data' })
+  @ApiOperation({
+    summary:
+      'Delete an archived organization and its data, or an active organization without projects',
+  })
   @ApiOkResponse({ type: DeleteOrganizationResponseDto })
   @ApiForbiddenResponse({ description: 'Admin role required' })
   @ApiNotFoundResponse({ description: 'Organization not found' })

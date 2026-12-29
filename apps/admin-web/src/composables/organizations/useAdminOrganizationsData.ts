@@ -61,10 +61,21 @@ interface UseAdminOrganizationsDataOptions {
   /** Re-fetches the projects and summary data after a selection change or project-affecting mutation. */
   refreshProjects?: () => Promise<unknown> | unknown;
   refreshAfterUnarchive?: () => void;
+  refreshAfterDelete?: () => void;
+  refreshAfterDeleteConflict?: () => void;
   scope: MaybeRefOrGetter<AdminServerStateScope>;
 }
 
 const ORGANIZATIONS_FALLBACK_ERROR = 'Unable to load organizations.';
+const ARCHIVE_BEFORE_DELETE_MESSAGE = 'The organization must be archived before it can be deleted';
+
+export function isArchiveBeforeDeleteConflict(error: unknown): boolean {
+  return isApiErrorStatus(error, [409]) &&
+    error.body !== null &&
+    typeof error.body === 'object' &&
+    'message' in error.body &&
+    error.body.message === ARCHIVE_BEFORE_DELETE_MESSAGE;
+}
 
 function byDisplayName(a: OrganizationSummary, b: OrganizationSummary): number {
   const nameA = a.displayName.toLowerCase();
@@ -94,6 +105,8 @@ export function useAdminOrganizationsData({
   organizationsClient = adminOrganizationsClient,
   refreshProjects,
   refreshAfterUnarchive,
+  refreshAfterDelete,
+  refreshAfterDeleteConflict,
   scope,
 }: UseAdminOrganizationsDataOptions) {
   const queryClient = useQueryClient();
@@ -101,6 +114,7 @@ export function useAdminOrganizationsData({
 
   const organizations = shallowRef<OrganizationSummary[]>([]);
   const pendingRestoreReads = shallowRef(new Set<string>());
+  const pendingDeleteReads = shallowRef(new Set<string>());
   const restoreVersions = new Map<string, number>();
   const selectedOrgId = ref<OrganizationSelection>(null);
   const search = ref('');
@@ -118,6 +132,7 @@ export function useAdminOrganizationsData({
   let suppressSelectionRefresh = false;
   let refreshProjectsOnRecovery = false;
   let restoredSelection: string | null = null;
+  let allProjectsReadForRequest: number | null = null;
 
   const selectedOrganization = computed<OrganizationSummary | undefined>(() => {
     const selection = selectedOrgId.value;
@@ -167,6 +182,9 @@ export function useAdminOrganizationsData({
 
   function notifyProjectsRefresh(): void {
     refreshProjectsOnRecovery = false;
+    if (selectedOrgId.value === null && pendingDeleteReads.value.size > 0) {
+      allProjectsReadForRequest = organizationsRequest;
+    }
     void refreshProjects?.();
   }
 
@@ -248,11 +266,28 @@ export function useAdminOrganizationsData({
         includeArchived: true,
       });
       if (request !== organizationsRequest) return false;
+      const recoveredDeleteIds = pendingDeleteReads.value;
+      const allProjectsRead = allProjectsReadForRequest === request;
+      const previousSelection = selectedOrgId.value;
+      const hadProjectsRecovery = refreshProjectsOnRecovery;
       organizations.value = response.data;
       pendingRestoreReads.value = new Set();
+      pendingDeleteReads.value = new Set();
       recheckedOrganizations = false;
       reselectAfterLoad(response.data);
       if (refreshProjectsOnRecovery) notifyProjectsRefresh();
+      if (recoveredDeleteIds.size > 0) {
+        const selection = selectedOrgId.value;
+        // A selection change or a pending All projects load already supplies
+        // the panel refresh; unchanged affected selections need an explicit read.
+        if (
+          selection === previousSelection && !hadProjectsRecovery &&
+          (selection === null ? !allProjectsRead : recoveredDeleteIds.has(selection))
+        ) {
+          notifyProjectsRefresh();
+        }
+        refreshAfterDeleteConflict?.();
+      }
 
       return true;
     } catch (error) {
@@ -272,6 +307,10 @@ export function useAdminOrganizationsData({
 
   function isRestoreAwaitingRead(organizationId: string): boolean {
     return pendingRestoreReads.value.has(organizationId);
+  }
+
+  function isDeleteAwaitingRead(organizationId: string): boolean {
+    return pendingDeleteReads.value.has(organizationId);
   }
 
   function getRestoreVersion(organizationId: string): number {
@@ -404,22 +443,46 @@ export function useAdminOrganizationsData({
     return result;
   }
 
-  function deleteOrganization(
+  async function deleteOrganization(
     organizationId: string,
   ): Promise<DeleteOrganizationResponse> {
-    return runOrganizationMutation(
-      'delete-organization',
-      () => client.deleteOrganization(organizationId),
-      () => {
-        if (selectedOrgId.value === organizationId) {
-          // The selection watcher notifies the projects data layer with the reset selection.
-          selectedOrgId.value = null;
-        } else {
-          notifyProjectsRefresh();
+    const requestGeneration = generation;
+    const requestScope = { ...toValue(scope) };
+    let result: DeleteOrganizationResponse;
+    try {
+      result = await client.deleteOrganization(organizationId);
+    } catch (error) {
+      if (requestGeneration === generation) {
+        if (isArchiveBeforeDeleteConflict(error)) {
+          pendingDeleteReads.value = new Set([...pendingDeleteReads.value, organizationId]);
+          // Supersede every read started before the server confirmed the conflict.
+          void loadOrganizations();
         }
-        void loadOrganizations();
-      },
-    );
+        onError?.(getErrorMessage(error), error, 'delete-organization');
+      }
+      throw error;
+    }
+
+    if (requestGeneration === generation) {
+      organizationsRequest += 1;
+      organizations.value = organizations.value.filter((organization) => organization.id !== organizationId);
+      if (selectedOrgId.value === organizationId) {
+        selectedOrgId.value = null;
+      } else {
+        notifyProjectsRefresh();
+      }
+      if (result.deletedProjects > 0) refreshAfterDelete?.();
+      void loadOrganizations();
+    }
+
+    // The deletion is committed even when cache reconciliation fails.
+    await invalidateQueryKeys(
+      queryClient,
+      adminMutationInvalidationKeys.afterOrganizationMutation(requestScope),
+    ).catch((error: unknown) => {
+      console.warn('[Organizations] Failed to refresh deletion caches', error);
+    });
+    return result;
   }
 
   function convertToAllowed(
@@ -460,6 +523,7 @@ export function useAdminOrganizationsData({
       generation += 1;
       restoredSelection = null;
       pendingRestoreReads.value = new Set();
+      pendingDeleteReads.value = new Set();
       restoreVersions.clear();
       refreshProjectsOnRecovery = false;
       organizationsRequest += 1;
@@ -515,6 +579,7 @@ export function useAdminOrganizationsData({
     createOrganization,
     deleteOrganization,
     filteredOrganizations,
+    isDeleteAwaitingRead,
     isRestoreAwaitingRead,
     loadOrganizations,
     loadingOrganizations,

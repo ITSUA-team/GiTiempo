@@ -45,6 +45,16 @@ export function canUnarchiveOrganization(
   );
 }
 
+export function canDeleteOrganization(
+  organization: OrganizationSummary | null | undefined,
+  awaitingRead = false,
+): organization is OrganizationSummary {
+  return Boolean(
+    !awaitingRead && organization &&
+      (organization.isArchived || organization.projectCount === 0),
+  );
+}
+
 export function unarchiveOrganizationErrorMessage(error: unknown): string {
   return getErrorMessage(error, 'Unable to unarchive this organization.');
 }

@@ -29,7 +29,7 @@ import OrganizationRenameDialog from '@/components/organizations/OrganizationRen
 import OrganizationUnlinkConfirm from '@/components/organizations/OrganizationUnlinkConfirm.vue';
 import OrganizationUnarchiveConfirm from '@/components/organizations/OrganizationUnarchiveConfirm.vue';
 import OrganizationRenameNotice from '@/components/organizations/OrganizationRenameNotice.vue';
-import { canUnarchiveOrganization } from '@/components/organizations/organization-dialog-helpers';
+import { canDeleteOrganization, canUnarchiveOrganization } from '@/components/organizations/organization-dialog-helpers';
 import {
   canConvertToAllowed,
   canUnlinkFromAllowList,
@@ -104,10 +104,18 @@ const ungroupedProjectCount = ref(0);
 let refreshProjectsData: (() => Promise<void>) | undefined;
 let workspaceCountsRequest = 0;
 let workspaceCountsCommitted = false;
+let workspaceCountsInFlight: number | null = null;
+
+function invalidateWorkspaceProjectCounts(): void {
+  workspaceCountsRequest += 1;
+  workspaceCountsInFlight = null;
+  workspaceCountsCommitted = false;
+}
 
 async function refreshWorkspaceProjectCounts(): Promise<void> {
   if (!accessToken.value) return;
   const request = ++workspaceCountsRequest;
+  workspaceCountsInFlight = request;
   try {
     const workspaceProjects = await adminProjectsClient.listProjects({
       organizationId: undefined,
@@ -124,6 +132,8 @@ async function refreshWorkspaceProjectCounts(): Promise<void> {
     if (request === workspaceCountsRequest) {
       console.warn('[ProjectsView] Failed to refresh workspace project counts');
     }
+  } finally {
+    if (workspaceCountsInFlight === request) workspaceCountsInFlight = null;
   }
 }
 
@@ -132,6 +142,7 @@ const {
   convertToAllowed,
   createOrganization,
   deleteOrganization,
+  isDeleteAwaitingRead,
   isRestoreAwaitingRead,
   loadOrganizations,
   loadingOrganizations,
@@ -149,6 +160,8 @@ const {
   onError: notifyOrganizationsError,
   refreshProjects: () => void refreshProjectsData?.(),
   refreshAfterUnarchive: refreshProjectsAfterUnarchive,
+  refreshAfterDelete: reconcileWorkspaceCountsAfterDelete,
+  refreshAfterDeleteConflict: reconcileWorkspaceCountsAfterDelete,
   scope,
 });
 
@@ -184,24 +197,32 @@ const {
 refreshProjectsData = refreshProjects;
 
 watch(
-  [projects, selectedOrgId, projectsDataOrganizationId, initialLoaded],
-  ([loadedProjects, selection, dataOrganizationId, loaded]) => {
+  [projects, projectsDataOrganizationId, initialLoaded],
+  ([loadedProjects, dataOrganizationId, loaded]) => {
     // Counts update only from a committed "All projects" fetch: skipping
     // in-flight and switched-away selections keeps the preset labels stable.
-    if (!loaded || selection !== null || dataOrganizationId !== null) return;
+    if (!loaded || selectedOrgId.value !== null || dataOrganizationId !== null) return;
     workspaceCountsRequest += 1;
+    workspaceCountsInFlight = null;
     allProjectsCount.value = loadedProjects.length;
     ungroupedProjectCount.value = loadedProjects.filter(
       (project) => !project.organization,
     ).length;
     workspaceCountsCommitted = true;
   },
-  { flush: 'sync' },
 );
 
+function reconcileWorkspaceCountsAfterDelete(): void {
+  if (selectedOrgId.value !== null) {
+    void refreshWorkspaceProjectCounts();
+  } else if (projectsLoading.value || projectsLoadError.value) {
+    // A selection change can supersede the panel before it commits the new counts.
+    invalidateWorkspaceProjectCounts();
+  }
+}
+
 function refreshProjectsAfterUnarchive(): void {
-  workspaceCountsRequest += 1;
-  workspaceCountsCommitted = false;
+  invalidateWorkspaceProjectCounts();
   if (initialLoaded.value && selectedOrgId.value !== null) {
     void refreshWorkspaceProjectCounts();
   }
@@ -219,7 +240,8 @@ watch(
       !canAccess ||
       selection === null ||
       !loaded ||
-      workspaceCountsCommitted
+      workspaceCountsCommitted ||
+      workspaceCountsInFlight !== null
     ) {
       return;
     }
@@ -526,6 +548,8 @@ const {
   archiveImpact,
   beginSelectedOrganizationInstallation,
   closeOrganizationDialog,
+  deleteAwaitingRead,
+  deleteSubmitting,
   openOrganizationDialog,
   openOrganizationDialogKind,
   organizationDialogError,
@@ -550,6 +574,7 @@ const {
     convertToAllowed,
     createOrganization,
     deleteOrganization,
+    isDeleteAwaitingRead,
     isRestoreAwaitingRead,
     organizations,
     renameOrganization,
@@ -559,7 +584,9 @@ const {
     unlinkFromAllowList,
   },
   reloadOrganizations: loadOrganizations,
-  reloadWorkspaceCounts: () => void refreshWorkspaceProjectCounts(),
+  reloadWorkspaceCounts: () => {
+    if (selectedOrgId.value !== null) void refreshWorkspaceProjectCounts();
+  },
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
 });
@@ -693,11 +720,6 @@ const manageMenuItems = computed<MenuItem[]>(() => {
       label: 'Archive',
       command: () => openOrganizationDialog('archive', organization.id),
     });
-    items.push({
-      label: 'Delete permanently',
-      disabled: true,
-      title: 'Archive the organization first to enable deletion.',
-    });
   } else {
     if (canUnarchiveOrganization(organization)) {
       items.push({
@@ -705,11 +727,22 @@ const manageMenuItems = computed<MenuItem[]>(() => {
         command: () => openOrganizationDialog('unarchive', organization.id),
       });
     }
-    items.push({
-      label: 'Delete permanently',
-      command: () => openOrganizationDialog('delete', organization.id),
-    });
   }
+
+  const awaitingDeleteRead = isDeleteAwaitingRead(organization.id);
+  items.push(canDeleteOrganization(organization, awaitingDeleteRead)
+    ? {
+        label: 'Delete permanently',
+        command: () => openOrganizationDialog('delete', organization.id),
+      }
+    : {
+        label: 'Delete permanently',
+        disabled: true,
+        title: awaitingDeleteRead
+          ? 'Refresh the organization before deleting.'
+          : 'Archive the organization first to enable deletion.',
+      },
+  );
 
   if (canConvertToAllowed(organization)) {
     items.push({
@@ -822,8 +855,7 @@ watch(
     savingProjectEditId.value = null;
     allProjectsCount.value = 0;
     ungroupedProjectCount.value = 0;
-    workspaceCountsRequest += 1;
-    workspaceCountsCommitted = false;
+    invalidateWorkspaceProjectCounts();
     if (canAccessProjects.value) void fetchAll();
   },
   { immediate: true, flush: 'sync' },
@@ -1073,7 +1105,8 @@ onScopeDispose(() => {
       @unarchive="submitUnarchiveOrganization"
     />
     <OrganizationDeleteConfirm
-      :busy="organizationMutating"
+      :awaiting-read="deleteAwaitingRead"
+      :busy="deleteSubmitting"
       :error="organizationDialogError"
       :is-open="openOrganizationDialogKind === 'delete'"
       :organization="activeOrganization"

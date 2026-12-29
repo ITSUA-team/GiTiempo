@@ -592,6 +592,7 @@ function mountProjectsView(
   options: {
     mobile?: boolean;
     realProjectEditor?: boolean;
+    realDeleteDialog?: boolean;
     queryClient?: ReturnType<typeof createTestQueryClient>;
   } = {},
 ) {
@@ -620,7 +621,8 @@ function mountProjectsView(
         OrganizationArchiveConfirm: OrganizationArchiveConfirmStub,
         OrganizationConvertDialog: OrganizationConvertDialogStub,
         OrganizationCreateDialog: OrganizationCreateDialogStub,
-        OrganizationDeleteConfirm: OrganizationDeleteConfirmStub,
+        OrganizationDeleteConfirm: options.realDeleteDialog ? false : OrganizationDeleteConfirmStub,
+        ...(options.realDeleteDialog ? { Teleport: true } : {}),
         OrganizationInstallStatus: OrganizationInstallStatusStub,
         OrganizationRenameDialog: OrganizationRenameDialogStub,
         OrganizationUnlinkConfirm: OrganizationUnlinkConfirmStub,
@@ -778,6 +780,52 @@ async function openUnarchive(
   manageMenuItem(wrapper, 'Unarchive').command?.();
   await flushPromises();
   return wrapper.getComponent({ name: 'OrganizationUnarchiveConfirm' });
+}
+
+const DELETE_ARCHIVE_REQUIRED = 'The organization must be archived before it can be deleted';
+const EMPTY_DELETE_RESULT = { deletedProjects: 0, deletedTasks: 0, deletedTimeEntries: 0 };
+const DELETE_SUBMIT = '[data-testid="organization-delete-confirm-submit"]';
+const DELETE_CANCEL = '[data-testid="organization-delete-confirm-cancel"]';
+
+async function openDelete(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  organizationId = MANUAL_ORG_ID,
+) {
+  await wrapper.get(`[data-testid="organization-tag-${organizationId}"]`).trigger('click');
+  await flushPromises();
+  const item = manageMenuItem(wrapper, 'Delete permanently');
+  expect(item.disabled).toBeFalsy();
+  item.command?.();
+  await flushPromises();
+  return wrapper.getComponent({ name: 'OrganizationDeleteConfirm' });
+}
+
+async function mockDeleteConflict(message: string, status = 409) {
+  const { createAdminOrganizationsClient } = await vi.importActual<typeof OrganizationsClient>(
+    '@/services/admin-organizations-client',
+  );
+  const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(
+    new Response(JSON.stringify({ statusCode: status, message, error: 'Conflict' }), { status }),
+  );
+  const apiClient = createAuthenticatedApiClient({
+    fetchFn,
+    getToken: () => useAuthStore().accessToken,
+    getSessionVersion: () => useAuthStore().authenticatedSessionVersion,
+    refreshAccessToken: async () => useAuthStore().accessToken,
+    onRefreshFailed: vi.fn(),
+  });
+  testMocks.deleteOrganization.mockImplementationOnce(createAdminOrganizationsClient({ apiClient }).deleteOrganization);
+  return fetchFn;
+}
+
+function expectProjectBranch(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  mobile: boolean,
+  projectId: string,
+) {
+  expect(wrapper.find(`[data-testid="project-mobile-name-${projectId}"]`).exists()).toBe(mobile);
+  expect(wrapper.find(`[data-testid="project-name-${projectId}"]`).exists()).toBe(!mobile);
+  expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(!mobile);
 }
 
 describe('ProjectsView', () => {
@@ -2123,6 +2171,688 @@ describe('ProjectsView', () => {
       wrapper.find('[data-testid="organization-archive-confirm"]').exists(),
     ).toBe(false);
   });
+
+  it.each([false, true].flatMap(mobile => [false, true].map(readFails => ({ mobile, readFails }))))(
+    'cancels and confirms active empty deletion even if the list refresh fails ($mobile, $readFails)',
+    async ({ mobile, readFails }) => {
+      const remaining = createOrganizationsFixture().filter(org => org.id !== MANUAL_ORG_ID);
+      const pendingRead = createDeferred<{ data: OrganizationSummary[] }>();
+      const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true, realProjectEditor: true });
+      try {
+        await flushPromises();
+        const dialog = await openDelete(wrapper);
+        const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
+        await search.setValue('Orion');
+        expect(dialog.text()).toContain('This action cannot be undone.');
+        expect(dialog.text()).not.toContain('Archive this organization first before deleting.');
+        expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeUndefined();
+        expect(manageMenuItem(wrapper, 'Archive').disabled).toBeFalsy();
+
+        await dialog.get(DELETE_CANCEL).trigger('click');
+        await flushPromises();
+        expect(dialog.props('isOpen')).toBe(false);
+        expect(wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).attributes('aria-pressed')).toBe('true');
+        expect(testMocks.deleteOrganization).not.toHaveBeenCalled();
+        expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+
+        manageMenuItem(wrapper, 'Delete permanently').command?.();
+        await flushPromises();
+        const pendingDelete = createDeferred<typeof EMPTY_DELETE_RESULT>();
+        testMocks.deleteOrganization.mockReturnValueOnce(pendingDelete.promise);
+        testMocks.listOrganizations.mockReturnValueOnce(pendingRead.promise);
+        await dialog.get(DELETE_SUBMIT).trigger('click');
+        await flushPromises();
+        expect(dialog.props('busy')).toBe(true);
+        expect(dialog.get(DELETE_CANCEL).attributes('disabled')).toBeDefined();
+        dialog.vm.$emit('delete');
+        await flushPromises();
+        expect(testMocks.deleteOrganization.mock.calls).toEqual([[MANUAL_ORG_ID]]);
+        pendingDelete.resolve(EMPTY_DELETE_RESULT);
+        await flushPromises();
+
+        // The confirmed ID disappears even before the new list has arrived.
+        expect(dialog.props('isOpen')).toBe(false);
+        expect(wrapper.find(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).exists()).toBe(false);
+        expect(wrapper.get('[data-testid="organization-tag-all"]').attributes('aria-pressed')).toBe('true');
+        expect(testMocks.deleteOrganization.mock.calls).toEqual([[MANUAL_ORG_ID]]);
+        if (readFails) {
+          pendingRead.reject(new ApiError('Unavailable', { status: 503 }));
+          await flushPromises();
+          expect(wrapper.find('[data-testid="organizations-retry"]').exists()).toBe(true);
+          expect(wrapper.find(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).exists()).toBe(false);
+          testMocks.listOrganizations.mockResolvedValueOnce({ data: remaining });
+          await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        } else {
+          pendingRead.resolve({ data: remaining });
+        }
+        await flushPromises();
+        expect(wrapper.find(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).exists()).toBe(false);
+        expect(wrapper.get('[data-testid="organization-tag-all"]').attributes('aria-pressed')).toBe('true');
+        expect(dialog.props('isOpen')).toBe(false);
+        expect(testMocks.listOrganizations).toHaveBeenCalledTimes(readFails ? 3 : 2);
+        expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+        expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+        expect(search.element.value).toBe('Orion');
+        expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('isMobileViewport')).toBe(mobile);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each([false, true])('disables deletion when every project is archived or filtered out (mobile=%s)', async mobile => {
+    const organization = { ...createOrganizationsFixture()[2]!, projectCount: 1, activeProjectCount: 0 };
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.listProjects.mockResolvedValue([createProject({ isActive: false, organization })]);
+    const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true, realProjectEditor: true });
+    try {
+      await flushPromises();
+      await wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).trigger('click');
+      await flushPromises();
+      await wrapper.get('input[aria-label="Search projects"]').setValue('Does not match');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('rows')).toHaveLength(0);
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+      expect(manageMenuItem(wrapper, 'Delete permanently').title).toBe('Archive the organization first to enable deletion.');
+      expect(testMocks.deleteOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true].flatMap(mobile => [false, true].map(listFails => ({ mobile, listFails }))))(
+    'reconciles a stale empty count and both scoped and workspace aggregates ($mobile, $listFails)',
+    async ({ mobile, listFails }) => {
+      const empty = createOrganizationsFixture()[2]!;
+      const populated = { ...empty, projectCount: 1, activeProjectCount: 1 };
+      const unrelated = { ...createProject({ name: 'Unrelated' }), id: 'unrelated-project' };
+      const fresh = { ...createProject({ name: 'Orion fresh', organization: populated }), id: 'fresh-project' };
+      let projectExists = false;
+      testMocks.listOrganizations.mockResolvedValue({ data: [empty] });
+      testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) =>
+        query?.organizationId === MANUAL_ORG_ID
+          ? (projectExists ? [fresh] : [])
+          : (projectExists ? [unrelated, fresh] : [unrelated]),
+      );
+      testMocks.getManagementSummary.mockImplementation(async (query?: { organizationId?: string }) => {
+        const activeProjects = Number(projectExists) + Number(!query?.organizationId);
+        return { activeProjects, privateProjects: 0, publicProjects: activeProjects };
+      });
+
+      const freshList = createDeferred<{ data: OrganizationSummary[] }>();
+      const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true, realProjectEditor: true });
+      try {
+        await flushPromises();
+        const dialog = await openDelete(wrapper);
+        const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
+        await search.setValue('Orion');
+        const allTag = wrapper.get('[data-testid="organization-tag-all"]');
+        const ungroupedTag = wrapper.get('[data-testid="organization-tag-ungrouped"]');
+        const organizationTag = wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`);
+        expect(allTag.text()).toBe('All projects1');
+        expect(ungroupedTag.text()).toBe('Ungrouped1');
+        expect(organizationTag.text()).toBe('Field Crews0');
+        const initialProjectReads = testMocks.listProjects.mock.calls.length;
+        const initialSummaryReads = testMocks.getManagementSummary.mock.calls.length;
+        const fetchFn = await mockDeleteConflict(DELETE_ARCHIVE_REQUIRED);
+        testMocks.listOrganizations.mockReturnValueOnce(freshList.promise);
+        projectExists = true;
+        await dialog.get(DELETE_SUBMIT).trigger('click');
+        await flushPromises();
+
+        expect(fetchFn).toHaveBeenCalledWith(`/organizations/${MANUAL_ORG_ID}`, expect.objectContaining({
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${workspaceToken('A')}` },
+        }));
+        expect(dialog.props('error')).toBe(DELETE_ARCHIVE_REQUIRED);
+        expect(dialog.get('[role="alert"]').text()).toContain(DELETE_ARCHIVE_REQUIRED);
+        expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeDefined();
+        expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+        expect(organizationTag.attributes('aria-pressed')).toBe('true');
+        expect(testMocks.listOrganizations).toHaveBeenCalledTimes(2);
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(initialProjectReads);
+        // A queued or stale confirm event must not bypass the disabled button.
+        dialog.vm.$emit('delete');
+        await flushPromises();
+        expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+
+        if (listFails) {
+          freshList.reject(new ApiError('List unavailable', { status: 503 }));
+          await flushPromises();
+          expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeDefined();
+          expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+          expect(wrapper.find('[data-testid="organizations-retry"]').exists()).toBe(true);
+          await dialog.get(DELETE_CANCEL).trigger('click');
+          await flushPromises();
+          expect(dialog.props('isOpen')).toBe(false);
+          expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+          testMocks.listOrganizations.mockResolvedValueOnce({ data: [populated] });
+          await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        } else {
+          freshList.resolve({ data: [populated] });
+        }
+        await flushPromises();
+
+        expect(organizationTag.text()).toBe('Field Crews1');
+        expect(organizationTag.attributes('aria-pressed')).toBe('true');
+        expect(allTag.text()).toBe('All projects2');
+        expect(ungroupedTag.text()).toBe('Ungrouped1');
+        expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+        if (!listFails) {
+          expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeDefined();
+          expect(dialog.text()).toContain('Archive this organization first before deleting.');
+          await dialog.get(DELETE_CANCEL).trigger('click');
+          await flushPromises();
+          expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+        }
+        expect(testMocks.listProjects.mock.calls.slice(initialProjectReads)).toHaveLength(2);
+        expect(testMocks.listProjects.mock.calls.slice(initialProjectReads)).toEqual(expect.arrayContaining([
+          [{ organizationId: undefined }],
+          [{ organizationId: MANUAL_ORG_ID }],
+        ]));
+        expect(testMocks.getManagementSummary.mock.calls.slice(initialSummaryReads)).toEqual([[{ organizationId: MANUAL_ORG_ID }]]);
+        expect(search.element.value).toBe('Orion');
+        expectProjectBranch(wrapper, mobile, 'fresh-project');
+        if (!mobile) {
+          const stats = wrapper.findAllComponents({ name: 'StatCard' });
+          expect(stats.find(card => card.props('label') === 'Active Projects')?.props('value')).toBe(1);
+        }
+        const reads = testMocks.listProjects.mock.calls.length;
+        await allTag.trigger('click');
+        await flushPromises();
+        expect(testMocks.listProjects.mock.calls.slice(reads)).toEqual([[{ organizationId: undefined }]]);
+        expect(allTag.text()).toBe('All projects2');
+        expect(ungroupedTag.text()).toBe('Ungrouped1');
+        expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+        expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each([false, true].flatMap(mobile => [0, 1].map(projectCount => ({ mobile, projectCount }))))(
+    'reconciles the open delete dialog with the refreshed count ($mobile, $projectCount)',
+    async ({ mobile, projectCount }) => {
+      const empty = createOrganizationsFixture()[2]!;
+      const refresh = createDeferred<{ data: OrganizationSummary[] }>();
+      testMocks.listOrganizations.mockResolvedValue({ data: [empty] });
+      const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true });
+      try {
+        await flushPromises();
+        const dialog = await openDelete(wrapper);
+        await mockDeleteConflict(DELETE_ARCHIVE_REQUIRED);
+        testMocks.listOrganizations.mockReturnValueOnce(refresh.promise);
+        await dialog.get(DELETE_SUBMIT).trigger('click');
+        await flushPromises();
+        expect(dialog.get('[role="alert"]').text()).toContain(DELETE_ARCHIVE_REQUIRED);
+        expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeDefined();
+
+        refresh.resolve({ data: [{ ...empty, projectCount, activeProjectCount: projectCount }] });
+        await flushPromises();
+        expect(dialog.props('isOpen')).toBe(true);
+        expect(dialog.props('organization')?.id).toBe(empty.id);
+        expect(dialog.props('error')).toBe(projectCount === 0 ? '' : DELETE_ARCHIVE_REQUIRED);
+        expect(dialog.find('[role="alert"]').exists()).toBe(projectCount > 0);
+        expect(dialog.get(DELETE_SUBMIT).attributes('disabled') !== undefined).toBe(projectCount > 0);
+        expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+        expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each([false, true])('restores direct deletion only after a failed conflict read is retried with a fresh zero (mobile=%s)', async mobile => {
+    const empty = createOrganizationsFixture()[2]!;
+    testMocks.listOrganizations.mockResolvedValue({ data: [empty] });
+    const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true });
+    try {
+      await flushPromises();
+      const dialog = await openDelete(wrapper);
+      await mockDeleteConflict(DELETE_ARCHIVE_REQUIRED);
+      testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('Unavailable', { status: 503 }));
+      await dialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeDefined();
+      expect(dialog.props('error')).toBe(DELETE_ARCHIVE_REQUIRED);
+      await dialog.get(DELETE_CANCEL).trigger('click');
+      await flushPromises();
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+      const retry = createDeferred<{ data: OrganizationSummary[] }>();
+      testMocks.listOrganizations.mockReturnValueOnce(retry.promise);
+      await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+      await flushPromises();
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+      retry.resolve({ data: [empty] });
+      await flushPromises();
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBeFalsy();
+      manageMenuItem(wrapper, 'Delete permanently').command?.();
+      await flushPromises();
+      expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeUndefined();
+      expect(dialog.props('error')).toBe('');
+      expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+      expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { message: 'Projects are linked to invoices', status: 409 },
+    { message: 'Different conflict', status: 409 },
+    { message: DELETE_ARCHIVE_REQUIRED, status: 503 },
+  ])('keeps other deletion failures on their existing retry path ($message / $status)', async ({ message, status }) => {
+    const wrapper = mountProjectsView(undefined, { realDeleteDialog: true });
+    try {
+      await flushPromises();
+      const dialog = await openDelete(wrapper);
+      await mockDeleteConflict(message, status);
+      await dialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      expect(dialog.props('error')).toBe(message.includes('invoices')
+        ? 'Time entries are linked to invoices. Remove invoice links before deleting.'
+        : message);
+      expect(dialog.get(DELETE_SUBMIT).attributes('disabled')).toBeUndefined();
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBeFalsy();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(1);
+      expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['A-B', 'A-B-A', 'replacement'].flatMap(navigation =>
+    [false, true].map(succeeds => ({ navigation, succeeds })),
+  ))('isolates late delete outcomes from the current dialog and visit ($navigation, succeeds=$succeeds)', async ({ navigation, succeeds }) => {
+    const original = createOrganizationsFixture()[2]!;
+    const other = createOrganizationSummary({
+      id: EXTERNAL_ORG_ID,
+      displayName: 'Current organization',
+      projectCount: 0,
+      activeProjectCount: 0,
+    });
+    let currentList = [original, other];
+    testMocks.listOrganizations.mockImplementation(async () => ({ data: currentList }));
+    const currentProject = { ...createProject({ name: 'Current project' }), id: 'current-project' };
+    testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) =>
+      query?.organizationId ? [] : [currentProject],
+    );
+    const oldDelete = createDeferred<typeof EMPTY_DELETE_RESULT>();
+    testMocks.deleteOrganization.mockReturnValueOnce(oldDelete.promise);
+    const wrapper = mountProjectsView(undefined, { realDeleteDialog: true });
+    try {
+      await flushPromises();
+      const oldDialog = await openDelete(wrapper);
+      await oldDialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      if (navigation !== 'replacement') {
+        currentList = [other];
+        useAuthStore().accessToken = workspaceToken('B');
+        await flushPromises();
+        if (navigation === 'A-B-A') {
+          currentList = [original, other];
+          useAuthStore().accessToken = workspaceToken('A', 2);
+          await flushPromises();
+        }
+      }
+      // A replacement dialog must be independent even when the original DELETE
+      // is still pending and the two actions share the same kind.
+      const currentDialog = await openDelete(wrapper, EXTERNAL_ORG_ID);
+      testMocks.deleteOrganization.mockRejectedValueOnce(new ApiError('Current error', { status: 409 }));
+      await currentDialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      expect(currentDialog.props('error')).toBe('Current error');
+      await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+
+      const organizationReads = testMocks.listOrganizations.mock.calls.length;
+      const projectReads = testMocks.listProjects.mock.calls.length;
+      const summaryReads = testMocks.getManagementSummary.mock.calls.length;
+      const allTag = wrapper.get('[data-testid="organization-tag-all"]').text();
+      const ungroupedTag = wrapper.get('[data-testid="organization-tag-ungrouped"]').text();
+      const targetTag = wrapper.get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`).text();
+
+      if (navigation === 'replacement') {
+        currentList = succeeds ? [other] : [{ ...original, projectCount: 1, activeProjectCount: 1 }, other];
+      }
+      if (succeeds) {
+        oldDelete.resolve(EMPTY_DELETE_RESULT);
+      } else {
+        oldDelete.reject(new ApiError(DELETE_ARCHIVE_REQUIRED, {
+          status: 409, body: { message: DELETE_ARCHIVE_REQUIRED },
+        }));
+      }
+      await flushPromises();
+
+      expect(currentDialog.props('isOpen')).toBe(true);
+      expect(currentDialog.props('error')).toBe('Current error');
+      expect(currentDialog.props('organization')?.id).toBe(EXTERNAL_ORG_ID);
+      expect(currentDialog.get(DELETE_SUBMIT).attributes('disabled')).toBeUndefined();
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBeFalsy();
+      expect(wrapper.get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('orion');
+      expect(wrapper.get(`[data-testid="organization-tag-${EXTERNAL_ORG_ID}"]`).text()).toBe(targetTag);
+      expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toBe(allTag);
+      expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toBe(ungroupedTag);
+      if (navigation !== 'replacement') {
+        expect(testMocks.listOrganizations).toHaveBeenCalledTimes(organizationReads);
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(projectReads);
+        expect(testMocks.getManagementSummary).toHaveBeenCalledTimes(summaryReads);
+        if (navigation === 'A-B-A') {
+          expect(wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).text()).toBe('Field Crews0');
+          await currentDialog.get(DELETE_CANCEL).trigger('click');
+          await flushPromises();
+          await openDelete(wrapper);
+        } else {
+          expect(wrapper.find(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).exists()).toBe(false);
+        }
+      } else if (succeeds) {
+        expect(wrapper.find(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).exists()).toBe(false);
+      } else {
+        expect(wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).text()).toBe('Field Crews1');
+      }
+      expect(testMocks.deleteOrganization.mock.calls).toEqual([[MANUAL_ORG_ID], [EXTERNAL_ORG_ID]]);
+      expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true])('keeps the workspace total fresh when switching away during the post-cascade load (mobile=%s)', async mobile => {
+    const archived = { ...createOrganizationsFixture()[3]!, projectCount: 1 };
+    const other = createOrganizationsFixture()[2]!;
+    const standalone = { ...createProject({ name: 'Standalone' }), id: 'standalone' };
+    const removed = { ...createProject({ isActive: false, organization: archived }), id: 'removed' };
+    const pendingAll = createDeferred<typeof standalone[]>();
+    testMocks.listOrganizations.mockResolvedValue({ data: [archived, other] });
+    testMocks.listProjects.mockResolvedValue([standalone, removed]);
+    const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true });
+    try {
+      await flushPromises();
+      const all = wrapper.get('[data-testid="organization-tag-all"]');
+      expect(all.text()).toBe('All projects2');
+      testMocks.listProjects.mockResolvedValue([removed]);
+      const dialog = await openDelete(wrapper, archived.id);
+      testMocks.deleteOrganization.mockResolvedValueOnce({ ...EMPTY_DELETE_RESULT, deletedProjects: 1 });
+      testMocks.listOrganizations.mockResolvedValue({ data: [other] });
+      testMocks.listProjects.mockClear().mockResolvedValueOnce(pendingAll.promise)
+        .mockImplementation(async (query?: { organizationId?: string }) => query?.organizationId ? [] : [standalone]);
+      await dialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      expect(all.attributes('aria-pressed')).toBe('true');
+      expect(testMocks.listProjects.mock.calls).toEqual([[{ organizationId: undefined }]]);
+      const otherTag = wrapper.get(`[data-testid="organization-tag-${other.id}"]`);
+      await otherTag.trigger('click');
+      await flushPromises();
+      expect(all.text()).toBe('All projects1');
+      pendingAll.resolve([standalone, removed]);
+      await flushPromises();
+      expect(all.text()).toBe('All projects1');
+      expect(otherTag.attributes('aria-pressed')).toBe('true');
+      expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toBe('Ungrouped1');
+      expect(testMocks.listProjects.mock.calls.filter(([query]) => !query?.organizationId)).toHaveLength(2);
+      expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('reconciles workspace counts after a populated archived organization is deleted with a replacement dialog open', async () => {
+    const archived = { ...createOrganizationsFixture()[3]!, projectCount: 2 };
+    const other = createOrganizationsFixture()[2]!;
+    const unrelated = { ...createProject({ name: 'Standalone' }), id: 'standalone' };
+    const archivedProjects = [
+      { ...createProject({ isActive: false, organization: archived }), id: 'archived-1' },
+      { ...createProject({ isActive: false, organization: archived }), id: 'archived-2' },
+    ];
+    let currentList = [archived, other];
+    let workspaceProjects = [unrelated, ...archivedProjects];
+    testMocks.listOrganizations.mockImplementation(async () => ({ data: currentList }));
+    testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) =>
+      query?.organizationId
+        ? workspaceProjects.filter(project => project.organization?.id === query.organizationId)
+        : workspaceProjects,
+    );
+    const oldDelete = createDeferred<typeof EMPTY_DELETE_RESULT>();
+    testMocks.deleteOrganization.mockReturnValueOnce(oldDelete.promise);
+    const wrapper = mountProjectsView(undefined, { realDeleteDialog: true });
+    try {
+      await flushPromises();
+      expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toBe('All projects3');
+      expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toBe('Ungrouped1');
+      const oldDialog = await openDelete(wrapper, archived.id);
+      await oldDialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      const currentDialog = await openDelete(wrapper, other.id);
+      testMocks.deleteOrganization.mockRejectedValueOnce(new ApiError('Current error', { status: 409 }));
+      await currentDialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      expect(currentDialog.props('error')).toBe('Current error');
+
+      currentList = [other];
+      workspaceProjects = [unrelated];
+      const unfilteredReads = testMocks.listProjects.mock.calls.filter(([query]) => !query?.organizationId).length;
+      oldDelete.resolve({ ...EMPTY_DELETE_RESULT, deletedProjects: 2 });
+      await flushPromises();
+
+      expect(currentDialog.props('isOpen')).toBe(true);
+      expect(currentDialog.props('error')).toBe('Current error');
+      expect(currentDialog.props('organization')?.id).toBe(other.id);
+      expect(wrapper.find(`[data-testid="organization-tag-${archived.id}"]`).exists()).toBe(false);
+      expect(wrapper.get(`[data-testid="organization-tag-${other.id}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toBe('All projects1');
+      expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toBe('Ungrouped1');
+      expect(testMocks.listProjects.mock.calls.filter(([query]) => !query?.organizationId)).toHaveLength(unfilteredReads + 1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true].flatMap(mobile => [false, true].map(switchSelection => ({ mobile, switchSelection }))))(
+    'keeps scoped rows and workspace counts safe when conflict refresh fails or is superseded ($mobile, $switchSelection)',
+    async ({ mobile, switchSelection }) => {
+      const empty = createOrganizationsFixture()[2]!;
+      const populated = { ...empty, projectCount: 1, activeProjectCount: 1 };
+      const other = createOrganizationsFixture()[0]!;
+      const standalone = { ...createProject({ name: 'Standalone Orion' }), id: 'standalone-project' };
+      const fresh = { ...createProject({ name: 'Orion fresh', organization: populated }), id: 'fresh-project' };
+      const another = { ...createProject({ name: 'Orion other', organization: other }), id: 'other-project' };
+      let recovered = false;
+      let retry = false;
+      const pendingScoped = createDeferred<unknown[]>();
+      const pendingTotal = createDeferred<unknown[]>();
+      testMocks.listOrganizations.mockImplementation(async () => ({ data: [recovered ? populated : empty, other] }));
+      testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) => {
+        if (query?.organizationId === MANUAL_ORG_ID) {
+          if (!recovered) return [];
+          return retry ? [fresh] : pendingScoped.promise;
+        }
+        if (query?.organizationId === ALLOWED_ORG_ID) return [another];
+        if (!recovered) return [standalone];
+        return retry ? [standalone, fresh] : pendingTotal.promise;
+      });
+      testMocks.getManagementSummary.mockImplementation(async (query?: { organizationId?: string }) => {
+        const activeProjects = query?.organizationId === MANUAL_ORG_ID ? Number(recovered) : 1;
+        return { activeProjects, privateProjects: 0, publicProjects: activeProjects };
+      });
+      const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true, realProjectEditor: true });
+      try {
+        await flushPromises();
+        const dialog = await openDelete(wrapper);
+        const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
+        await search.setValue('Orion');
+        const allTag = wrapper.get('[data-testid="organization-tag-all"]');
+        recovered = true;
+        await mockDeleteConflict(DELETE_ARCHIVE_REQUIRED);
+        await dialog.get(DELETE_SUBMIT).trigger('click');
+        await flushPromises();
+        expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+        expect(allTag.text()).toBe('All projects1');
+        await dialog.get(DELETE_CANCEL).trigger('click');
+        await flushPromises();
+        if (switchSelection) {
+          retry = true;
+          // A fresh All projects panel supplies current counts and wins over
+          // both the obsolete scoped response and the delayed unfiltered read.
+          await allTag.trigger('click');
+          await flushPromises();
+          expect(allTag.text()).toBe('All projects2');
+          pendingScoped.resolve([another]);
+          pendingTotal.resolve([standalone]);
+          await flushPromises();
+          expect(allTag.text()).toBe('All projects2');
+          expectProjectBranch(wrapper, mobile, 'fresh-project');
+          expect(wrapper.find(`[data-testid="${mobile ? 'project-mobile-name' : 'project-name'}-other-project"]`).exists()).toBe(false);
+        } else {
+          pendingScoped.reject(new ApiError('Panel unavailable', { status: 503 }));
+          pendingTotal.reject(new ApiError('Count unavailable', { status: 503 }));
+          await flushPromises();
+          expect(allTag.text()).toBe('All projects1');
+          expect(wrapper.text()).toContain('Panel unavailable');
+          expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+          retry = true;
+          const reads = testMocks.listProjects.mock.calls.length;
+          wrapper.getComponent({ name: 'RequestErrorCard' }).vm.$emit('retry');
+          await flushPromises();
+          expect(testMocks.listProjects.mock.calls.slice(reads)).toEqual([[{ organizationId: MANUAL_ORG_ID }]]);
+          expectProjectBranch(wrapper, mobile, 'fresh-project');
+        }
+        expect(search.element.value).toBe('Orion');
+        expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+        expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each([false, true].flatMap(mobile => [false, true].map(retry => ({ mobile, retry }))))(
+    'shares All projects reads only within one conflict recovery attempt ($mobile, $retry)', async ({ mobile, retry }) => {
+    const empty = createOrganizationsFixture()[2]!;
+    const populated = { ...empty, projectCount: 1, activeProjectCount: 1 };
+    const standalone = { ...createProject({ name: 'Standalone Orion' }), id: 'standalone-project' };
+    const fresh = { ...createProject({ name: 'Orion fresh', organization: populated }), id: 'fresh-project' };
+    let hasNewProject = false;
+    testMocks.listOrganizations.mockResolvedValue({ data: [empty] });
+    testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) =>
+      query?.organizationId ? [] : (hasNewProject ? [standalone, fresh] : [standalone]),
+    );
+    testMocks.getManagementSummary.mockImplementation(async () => ({
+      activeProjects: hasNewProject ? 2 : 1, privateProjects: 0, publicProjects: hasNewProject ? 2 : 1,
+    }));
+    const list = createDeferred<{ data: OrganizationSummary[] }>();
+    const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true, realProjectEditor: true });
+    try {
+      await flushPromises();
+      const dialog = await openDelete(wrapper);
+      await wrapper.get('input[aria-label="Search projects"]').setValue('Orion');
+      await mockDeleteConflict(DELETE_ARCHIVE_REQUIRED);
+      if (retry) testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('List unavailable', { status: 503 }));
+      testMocks.listOrganizations.mockReturnValueOnce(list.promise);
+      hasNewProject = true;
+      await dialog.get(DELETE_SUBMIT).trigger('click');
+      await flushPromises();
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+      await dialog.get(DELETE_CANCEL).trigger('click');
+      await flushPromises();
+      const reads = testMocks.listProjects.mock.calls.length;
+      const summaries = testMocks.getManagementSummary.mock.calls.length;
+      await wrapper.get('[data-testid="organization-tag-all"]').trigger('click');
+      await flushPromises();
+      if (!retry) list.resolve({ data: [populated] });
+      await flushPromises();
+      expect(testMocks.listProjects.mock.calls.slice(reads)).toEqual([[{ organizationId: undefined }]]);
+      expect(testMocks.getManagementSummary.mock.calls.slice(summaries)).toEqual([[{ organizationId: undefined }]]);
+      expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toBe('All projects2');
+      expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toBe('Ungrouped1');
+      expectProjectBranch(wrapper, mobile, 'fresh-project');
+      if (retry) {
+        hasNewProject = false;
+        await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        list.resolve({ data: [empty] });
+        await flushPromises();
+        expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toBe('All projects1');
+        expect(testMocks.listProjects.mock.calls.slice(reads)).toHaveLength(2);
+        expect(testMocks.getManagementSummary.mock.calls.slice(summaries)).toHaveLength(2);
+      }
+      expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+      expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true].flatMap(mobile => [
+    { mobile, retry: false, initialReadPending: false },
+    { mobile, retry: true, initialReadPending: false },
+    { mobile, retry: false, initialReadPending: true },
+  ]))(
+    'refreshes workspace totals when the All projects conflict recovery read is superseded (mobile=$mobile, retry=$retry, initialReadPending=$initialReadPending)',
+    async ({ mobile, retry, initialReadPending }) => {
+      const empty = createOrganizationsFixture()[2]!;
+      const populated = { ...empty, projectCount: 1, activeProjectCount: 1 };
+      const standalone = { ...createProject({ name: 'Standalone Orion' }), id: 'standalone-project' };
+      const fresh = { ...createProject({ name: 'Orion fresh', organization: populated }), id: 'fresh-project' };
+      const list = createDeferred<{ data: OrganizationSummary[] }>();
+      const pendingAll = createDeferred<typeof standalone[]>();
+      const initialCounts = createDeferred<typeof standalone[]>();
+      if (initialReadPending) testMocks.routeQuery = { organizationId: MANUAL_ORG_ID };
+      let rejected = false;
+      let deferAll = false;
+      testMocks.listOrganizations.mockResolvedValue({ data: [empty] });
+      testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) => {
+        if (query?.organizationId) return rejected ? [fresh] : [];
+        if (!rejected && initialReadPending) return initialCounts.promise;
+        if (deferAll) {
+          deferAll = false;
+          return pendingAll.promise;
+        }
+        return rejected ? [standalone, fresh] : [standalone];
+      });
+      testMocks.getManagementSummary.mockResolvedValue({ activeProjects: 1, privateProjects: 0, publicProjects: 1 });
+      const wrapper = mountProjectsView(undefined, { mobile, realDeleteDialog: true, realProjectEditor: true });
+      try {
+        await flushPromises();
+        const dialog = await openDelete(wrapper);
+        await mockDeleteConflict(DELETE_ARCHIVE_REQUIRED);
+        if (retry) testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('List unavailable', { status: 503 }));
+        testMocks.listOrganizations.mockReturnValueOnce(list.promise);
+        rejected = true;
+        await dialog.get(DELETE_SUBMIT).trigger('click');
+        await flushPromises();
+        await dialog.get(DELETE_CANCEL).trigger('click');
+        await flushPromises();
+        if (retry) {
+          await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+          await flushPromises();
+        }
+        const allTag = wrapper.get('[data-testid="organization-tag-all"]');
+        if (!initialReadPending) expect(allTag.text()).toBe('All projects1');
+        const reads = testMocks.listProjects.mock.calls.length;
+        deferAll = true;
+        await allTag.trigger('click');
+        await flushPromises();
+        list.resolve({ data: [populated] });
+        await flushPromises();
+        expect(testMocks.listProjects.mock.calls.slice(reads)).toEqual([[{ organizationId: undefined }]]);
+        await wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).trigger('click');
+        await flushPromises();
+        expect(allTag.text()).toBe('All projects2');
+        expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toBe('Ungrouped1');
+        expectProjectBranch(wrapper, mobile, 'fresh-project');
+        initialCounts.resolve([standalone]);
+        pendingAll.resolve([standalone]);
+        await flushPromises();
+        expect(allTag.text()).toBe('All projects2');
+        expectProjectBranch(wrapper, mobile, 'fresh-project');
+        expect(testMocks.listProjects.mock.calls.slice(reads).filter(([query]) => query?.organizationId === undefined)).toHaveLength(2);
+        expect(testMocks.listOrganizations).toHaveBeenCalledTimes(retry ? 3 : 2);
+        expect(testMocks.deleteOrganization).toHaveBeenCalledTimes(1);
+        expect(testMocks.archiveOrganization).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it('offers a disabled delete action with the archive-first explanation for active organizations', async () => {
     const wrapper = mountProjectsView();

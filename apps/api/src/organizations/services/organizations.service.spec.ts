@@ -810,7 +810,7 @@ describe('OrganizationsService', () => {
       ]);
     });
 
-    it('refuses deletion while the organization is still active', async () => {
+    it('deletes an active organization without projects directly', async () => {
       const { tx, db } = deletionHarness({
         orgRow: {
           id: 'org-1',
@@ -823,8 +823,42 @@ describe('OrganizationsService', () => {
 
       await expect(
         service.deleteOrganization(adminUser, 'org-1'),
-      ).rejects.toBeInstanceOf(ConflictException);
+      ).resolves.toEqual({
+        deletedProjects: 0,
+        deletedTasks: 0,
+        deletedTimeEntries: 0,
+      });
+      expect(
+        firstChain(tx, workspaceOrganizations, 'select').for,
+      ).toHaveBeenCalledWith('update');
+      expect(firstChain(tx, projects, 'select').where).toHaveBeenCalledOnce();
+      expect(deleteTables(tx.executor)).toEqual([workspaceOrganizations]);
+      expect(tx.executor.update).not.toHaveBeenCalled();
+      expect(tx.executor.insert).not.toHaveBeenCalled();
+    });
+
+    it('refuses deletion while the active organization has projects', async () => {
+      const { tx, db } = deletionHarness({
+        orgRow: {
+          id: 'org-1',
+          classification: 'manual',
+          normalizedLogin: null,
+          isArchived: false,
+        },
+        projectRows: [{ id: 'p-1' }],
+      });
+      const service = serviceOf(db.executor);
+
+      await expect(
+        service.deleteOrganization(adminUser, 'org-1'),
+      ).rejects.toEqual(
+        new ConflictException(
+          'The organization must be archived before it can be deleted',
+        ),
+      );
       expect(tx.executor.delete).not.toHaveBeenCalled();
+      expect(tx.executor.update).not.toHaveBeenCalled();
+      expect(tx.executor.insert).not.toHaveBeenCalled();
     });
 
     it('refuses deletion when time entries are attached to invoices', async () => {

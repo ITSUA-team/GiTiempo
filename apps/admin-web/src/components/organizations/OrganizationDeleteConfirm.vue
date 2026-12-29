@@ -4,15 +4,17 @@ import Button from 'primevue/button';
 import type { OrganizationSummary } from '@gitiempo/shared';
 
 import OrganizationDialogShell from './OrganizationDialogShell.vue';
+import { canDeleteOrganization } from './organization-dialog-helpers';
 
 const props = withDefaults(
   defineProps<{
+    awaitingRead?: boolean;
     busy?: boolean;
     error?: string;
     isOpen: boolean;
     organization: OrganizationSummary | null;
   }>(),
-  { busy: false, error: '' },
+  { awaitingRead: false, busy: false, error: '' },
 );
 
 const emit = defineEmits<{
@@ -21,13 +23,15 @@ const emit = defineEmits<{
 }>();
 
 const organizationName = computed(() => props.organization?.displayName ?? '');
-const isArchived = computed(() => props.organization?.isArchived ?? false);
+const canDelete = computed(() =>
+  canDeleteOrganization(props.organization, props.awaitingRead),
+);
 const isAllowed = computed(
   () => props.organization?.classification === 'allowed',
 );
 
 function handleDelete(): void {
-  if (!props.busy && isArchived.value) emit('delete');
+  if (!props.busy && canDelete.value) emit('delete');
 }
 </script>
 
@@ -55,7 +59,14 @@ function handleDelete(): void {
         allowed-organization policy.
       </p>
       <p
-        v-if="!isArchived"
+        v-if="awaitingRead"
+        role="status"
+        class="text-destructive text-sm"
+      >
+        Refresh the organization before deleting.
+      </p>
+      <p
+        v-else-if="!canDelete"
         role="status"
         class="text-destructive text-sm"
       >
@@ -73,7 +84,7 @@ function handleDelete(): void {
       />
       <Button
         data-testid="organization-delete-confirm-submit"
-        :disabled="!isArchived"
+        :disabled="busy || !canDelete"
         :loading="busy"
         label="Delete permanently"
         severity="danger"

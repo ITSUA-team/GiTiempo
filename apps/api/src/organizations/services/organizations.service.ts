@@ -633,12 +633,6 @@ export class OrganizationsService {
       if (!organization) {
         throw new NotFoundException('Organization not found');
       }
-      if (!organization.isArchived) {
-        throw new ConflictException(
-          'The organization must be archived before it can be deleted',
-        );
-      }
-
       const projectRows = await tx
         .select({ id: projects.id })
         .from(projects)
@@ -649,6 +643,11 @@ export class OrganizationsService {
           ),
         );
       const projectIds = projectRows.map((row) => row.id);
+      if (!organization.isArchived && projectIds.length > 0) {
+        throw new ConflictException(
+          'The organization must be archived before it can be deleted',
+        );
+      }
 
       let deletedTimeEntries = 0;
       let deletedTasks = 0;
