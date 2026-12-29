@@ -725,6 +725,10 @@ describe("DateRangePicker", () => {
 
       expect(clearButton.element.tagName).toBe("BUTTON");
       expect(clearButton.attributes("aria-label")).toBe("Clear date range");
+      // The clear affordance is a plain text glyph matching the Select clear
+      // icons: no circle radius and no opaque surface backing.
+      expect(clearButton.classes()).not.toContain("p-button-rounded");
+      expect(clearButton.classes()).not.toContain("bg-surface-primary");
 
       await clearButton.trigger("click");
       await nextTick();

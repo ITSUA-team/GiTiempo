@@ -131,6 +131,15 @@ const pickerPt = computed(() => ({
   pcInputText: {
     root: {
       ...giTiempoDatePickerPt.pcInputText.root,
+      // The clear glyph (end-[38px] plus its 28px content box) spans up to
+      // ~84px from the field's end; the × itself starts at ~68px. Reserving
+      // 72px keeps value text 4px clear of the glyph without the opaque
+      // surface backing the icon used to need. PrimeVue's base rule that
+      // should reserve this strip targets a selector (.p-n) this
+      // @primeuix/styles build never renders, so the reservation is explicit
+      // here. Keep in sync with INPUT_NON_TEXT_PX in
+      // use-report-date-picker-width.ts.
+      class: `${giTiempoDatePickerPt.pcInputText.root.class} pe-[72px]`,
       // PrimeVue renders inputmode="none" on the inner input, which asks
       // mobile browsers to suppress the software keyboard even though manual
       // input is enabled. manual-input only makes sense with a keyboard.
@@ -668,7 +677,6 @@ function getPresetButtonClass(period: QuickPeriod): string {
         :aria-label="CLEAR_BUTTON_LABEL"
         :class="clearIconClasses"
         icon="pi pi-times"
-        rounded
         severity="secondary"
         size="small"
         variant="text"

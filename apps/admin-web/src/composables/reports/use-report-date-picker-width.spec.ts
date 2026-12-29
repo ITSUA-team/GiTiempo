@@ -31,14 +31,14 @@ describe('formatReportDateRangeText', () => {
 
 describe('computeReportDatePickerWidth', () => {
   it('returns undefined when the text fits in the default width', () => {
-    // 220 px default - 82 px non-text overhead = 138 px text budget.
+    // 220 px default - 86 px non-text overhead = 134 px text budget.
     expect(computeReportDatePickerWidth(100)).toBeUndefined();
-    expect(computeReportDatePickerWidth(138)).toBeUndefined();
+    expect(computeReportDatePickerWidth(134)).toBeUndefined();
   });
 
   it('returns a width string when the text needs more than the default', () => {
-    expect(computeReportDatePickerWidth(160)).toBe('242px');
-    expect(computeReportDatePickerWidth(200)).toBe('282px');
+    expect(computeReportDatePickerWidth(160)).toBe('246px');
+    expect(computeReportDatePickerWidth(200)).toBe('286px');
   });
 
   it('caps at the maximum width', () => {
@@ -81,9 +81,9 @@ describe('useReportDatePickerWidth', () => {
     const singleDay = new Date(2026, 8, 2);
     const range = ref<DateRangeValue>([singleDay, singleDay]);
     // Even the shortest rendered range ("Sep 2, 2026 - Sep 2, 2026", 25
-    // chars) measures 175px and exceeds the 138px text budget inside the
+    // chars) measures 175px and exceeds the 134px text budget inside the
     // 220px default field, so the field always widens for a real range.
-    expect(useReportDatePickerWidth(range).value).toBe('257px');
+    expect(useReportDatePickerWidth(range).value).toBe('261px');
   });
 
   it('returns a width within bounds for a full date range', () => {
@@ -91,9 +91,9 @@ describe('useReportDatePickerWidth', () => {
       new Date(2026, 8, 2),
       new Date(2026, 8, 29),
     ]);
-    // "Sep 2, 2026 - Sep 29, 2026" measures 182px; 182px + 82px overhead
+    // "Sep 2, 2026 - Sep 29, 2026" measures 182px; 182px + 86px overhead
     // exceeds the 220px default, so the field widens to the required width.
-    expect(useReportDatePickerWidth(range).value).toBe('264px');
+    expect(useReportDatePickerWidth(range).value).toBe('268px');
 
     const px = Number.parseInt(useReportDatePickerWidth(range).value ?? '', 10);
     expect(px).toBeGreaterThanOrEqual(REPORT_DATE_PICKER_MIN_WIDTH_PX);
@@ -107,10 +107,10 @@ describe('useReportDatePickerWidth', () => {
 
     range.value = [new Date(2026, 8, 2), new Date(2026, 8, 29)];
     // The re-evaluated measurement widens the field to fit the range.
-    expect(computed.value).toBe('264px');
+    expect(computed.value).toBe('268px');
 
     range.value = [new Date(2026, 8, 15), new Date(2026, 8, 15)];
-    // A single-day range renders both endpoint dates: 27 chars -> 271px.
-    expect(computed.value).toBe('271px');
+    // A single-day range renders both endpoint dates: 27 chars -> 275px.
+    expect(computed.value).toBe('275px');
   });
 });
