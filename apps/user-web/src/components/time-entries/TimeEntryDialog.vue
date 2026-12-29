@@ -18,7 +18,6 @@ import {
   InlineRequestMessage,
   LabeledCheckbox,
   useDatePickerConfirmCancel,
-  useDatePickerPanelFit,
   useTimePickerKeyboard,
 } from "@gitiempo/web-shared";
 import { computed, shallowRef, watch } from "vue";
@@ -108,43 +107,6 @@ const startedAtPicker = useDatePickerConfirmCancel<Date | null>();
 const endedAtPicker = useDatePickerConfirmCancel<Date | null>();
 const startedAtKeyboard = useTimePickerKeyboard(startedAtPicker.datePickerRef);
 const endedAtKeyboard = useTimePickerKeyboard(endedAtPicker.datePickerRef);
-const startedAtPanelFit = useDatePickerPanelFit(startedAtPicker.datePickerRef, giTiempoDatePickerPt);
-const endedAtPanelFit = useDatePickerPanelFit(endedAtPicker.datePickerRef, giTiempoDatePickerPt);
-
-// The shallow theme spread replaces whole pt sections, so the panel and
-// buttonbar sections are rebuilt through the shared helper: theme classes
-// survive while the viewport cap and sticky bar are added on top.
-function buildTimePickerPt(
-  timePickerPt: ReturnType<typeof useTimePickerKeyboard>["timePickerPt"],
-  panelFitPt: ReturnType<typeof useDatePickerPanelFit>["panelFitPt"],
-) {
-  return {
-    ...giTiempoDatePickerPt,
-    ...timePickerPt,
-    ...panelFitPt,
-  };
-}
-
-const startedAtPickerPt = buildTimePickerPt(startedAtKeyboard.timePickerPt, startedAtPanelFit.panelFitPt);
-const endedAtPickerPt = buildTimePickerPt(endedAtKeyboard.timePickerPt, endedAtPanelFit.panelFitPt);
-
-function handleStartedAtShow(): void {
-  startedAtPicker.handleShow();
-  startedAtPanelFit.handleShow();
-}
-
-function handleEndedAtShow(): void {
-  endedAtPicker.handleShow();
-  endedAtPanelFit.handleShow();
-}
-
-function handleStartedAtHide(): void {
-  startedAtPanelFit.handleHide();
-}
-
-function handleEndedAtHide(): void {
-  endedAtPanelFit.handleHide();
-}
 
 const descriptionModel = computed({
   get: () => props.valueDescription,
@@ -451,11 +413,10 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
             :disabled="isDialogMutating"
             :invalid="!!props.errors.startedAt"
             :manual-input="false"
-            :pt="startedAtPickerPt"
+            :pt="{ ...giTiempoDatePickerPt, ...startedAtKeyboard.timePickerPt }"
             show-button-bar
             show-time
-            @show="handleStartedAtShow"
-            @hide="handleStartedAtHide"
+            @show="startedAtPicker.handleShow"
           >
             <template #buttonbar>
               <DatePickerButtonBar
@@ -489,11 +450,10 @@ function handleTaskUpdate(value: TaskAutoCompleteValue | undefined): void {
             :disabled="isDialogMutating"
             :invalid="!!props.errors.endedAt"
             :manual-input="false"
-            :pt="endedAtPickerPt"
+            :pt="{ ...giTiempoDatePickerPt, ...endedAtKeyboard.timePickerPt }"
             show-button-bar
             show-time
-            @show="handleEndedAtShow"
-            @hide="handleEndedAtHide"
+            @show="endedAtPicker.handleShow"
           >
             <template #buttonbar>
               <DatePickerButtonBar

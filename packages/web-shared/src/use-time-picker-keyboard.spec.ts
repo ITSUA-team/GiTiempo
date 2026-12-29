@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope, ref, type ComponentPublicInstance } from "vue";
-import {
-  TIME_SPINNER_TOUCH_TARGET_CLASS,
-  useTimePickerKeyboard,
-} from "./use-time-picker-keyboard";
+import { useTimePickerKeyboard } from "./use-time-picker-keyboard";
 
 interface EmittedEvent {
   event: string;
@@ -45,7 +42,6 @@ function mountKeyboard(initialDate: Date | null) {
 
   return {
     timePickerPt: {
-      ...timePickerPt,
       hour: timePickerPt.hour({ instance: ptInstance }),
       minute: timePickerPt.minute({ instance: ptInstance }),
       second: timePickerPt.second({ instance: ptInstance }),
@@ -101,16 +97,6 @@ describe("timePickerPt structure", () => {
       expect(pt.class).toContain("focus:bg-accent-tint/50");
       expect(typeof pt.onKeydown).toBe("function");
       expect(typeof pt.onBlur).toBe("function");
-    }
-  });
-
-  it("sizes the native spinner buttons as 44px touch targets", () => {
-    const { timePickerPt } = mountKeyboard(BASE_DATE);
-
-    for (const section of ["pcIncrementButton", "pcDecrementButton"] as const) {
-      expect(timePickerPt[section].root.class).toBe(
-        TIME_SPINNER_TOUCH_TARGET_CLASS,
-      );
     }
   });
 });
