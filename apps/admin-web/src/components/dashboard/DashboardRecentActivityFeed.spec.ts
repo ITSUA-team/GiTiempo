@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import { CalendarIcon, FolderIcon, TagIcon, UserIcon } from '@heroicons/vue/24/outline';
 import PrimeVue from 'primevue/config';
 import type {
   ProjectListResponse,
@@ -29,6 +30,14 @@ import type {
   AdminDashboardActivityType,
 } from '@/lib/admin-dashboard-view-model';
 import DashboardRecentActivityFeed from './DashboardRecentActivityFeed.vue';
+
+// @heroicons/vue exports anonymous render functions, so every icon reports the
+// same runtime name ("render") and VTU treats any icon selector as matching
+// every other icon. Restoring unique names lets findComponent tell them apart.
+Object.defineProperty(TagIcon, 'name', { value: 'TagIcon' });
+Object.defineProperty(CalendarIcon, 'name', { value: 'CalendarIcon' });
+Object.defineProperty(FolderIcon, 'name', { value: 'FolderIcon' });
+Object.defineProperty(UserIcon, 'name', { value: 'UserIcon' });
 
 type FeedProps = InstanceType<typeof DashboardRecentActivityFeed>['$props'];
 
@@ -519,7 +528,19 @@ describe('DashboardRecentActivityFeed', () => {
     const labeledRow = wrapper.find('[data-filter-labeled-row]');
     const iconWrappers = labeledRow.findAll('.relative');
     expect(iconWrappers).toHaveLength(4);
-    iconWrappers.forEach((iconWrapper) => {
+
+    // Selector-to-icon contract: Type → tag, Date → calendar,
+    // Projects → folder, Users → person.
+    const iconsBySelector = [TagIcon, CalendarIcon, FolderIcon, UserIcon];
+    iconWrappers.forEach((iconWrapper, index) => {
+      const expectedIcon = iconsBySelector[index];
+      const wrongIcons = iconsBySelector.filter((icon) => icon !== expectedIcon);
+
+      expect(iconWrapper.findComponent(expectedIcon).exists()).toBe(true);
+      wrongIcons.forEach((wrongIcon) => {
+        expect(iconWrapper.findComponent(wrongIcon).exists()).toBe(false);
+      });
+
       const icon = iconWrapper.find('svg');
       expect(icon.exists()).toBe(true);
       expect(icon.classes()).toContain('pointer-events-none');
@@ -613,6 +634,28 @@ describe('DashboardRecentActivityFeed', () => {
     expect(labeledWrappers.every((labeledWrapper) => labeledWrapper.classes().some(
       (className) => className.startsWith('grow-['),
     ))).toBe(true);
+  });
+
+  it('keeps the same leading icon mapping on the remaining labeled selectors for the PM role', () => {
+    const wrapper = mountActivityFeed(createFeedProps({ showUserFilter: false }));
+
+    const labeledRow = wrapper.find('[data-filter-labeled-row]');
+    const iconWrappers = labeledRow.findAll('.relative');
+    expect(iconWrappers).toHaveLength(3);
+
+    const iconsBySelector = [TagIcon, CalendarIcon, FolderIcon];
+    const allIcons = [TagIcon, CalendarIcon, FolderIcon, UserIcon];
+    iconWrappers.forEach((iconWrapper, index) => {
+      const expectedIcon = iconsBySelector[index];
+      const wrongIcons = allIcons.filter((icon) => icon !== expectedIcon);
+
+      expect(iconWrapper.findComponent(expectedIcon).exists()).toBe(true);
+      wrongIcons.forEach((wrongIcon) => {
+        expect(iconWrapper.findComponent(wrongIcon).exists()).toBe(false);
+      });
+    });
+
+    expect(wrapper.findComponent(UserIcon).exists()).toBe(false);
   });
 
   it('renders the no-match state with a clear action when filters exclude all rows', async () => {
@@ -741,6 +784,47 @@ describe('DashboardRecentActivityFeed', () => {
     expect(findSelectByPlaceholder(wrapper, 'Any time')?.props('modelValue')).toBe('any');
     expect(findSelectByPlaceholder(wrapper, 'Newest first')?.props('modelValue')).toBe('newest');
     expect(findButton(wrapper, 'Clear filters')).toBeUndefined();
+  });
+
+  it('recovers a PM from a sort-only change through a single clear filters emission', async () => {
+    const wrapper = mountFilteredFeed({ showUserFilter: false });
+    const feed = wrapper.findComponent(DashboardRecentActivityFeed);
+
+    expect(findButton(wrapper, 'Clear filters')).toBeUndefined();
+    expect(
+      wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists(),
+    ).toBe(false);
+
+    await findSelectByPlaceholder(wrapper, 'Newest first')?.vm.$emit('update:modelValue', 'oldest');
+    await nextTick();
+
+    expect(findButton(wrapper, 'Clear filters')).toBeDefined();
+    expect(
+      wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists(),
+    ).toBe(false);
+
+    await findButton(wrapper, 'Clear filters')?.trigger('click');
+    await nextTick();
+
+    expect(findSelectByPlaceholder(wrapper, 'Newest first')?.props('modelValue')).toBe('newest');
+    expect(findButton(wrapper, 'Clear filters')).toBeUndefined();
+    expect(
+      wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists(),
+    ).toBe(false);
+
+    // The feed owns no API clients, so "no additional requests" means the full
+    // emission record holds exactly the sort update and the single clearFilters
+    // event; any data fetching stays the parent's concern. The trailing "click"
+    // is VTU's native-event recording: the emitted click on the shared
+    // ClearFiltersButton bubbles to the feed's root surface. It performs no
+    // data operation.
+    expect(feed.emitted('update:filters')).toEqual([[{ sort: 'oldest' }]]);
+    expect(feed.emitted('clearFilters')).toHaveLength(1);
+    expect(Object.keys(feed.emitted())).toEqual([
+      'update:filters',
+      'clearFilters',
+      'click',
+    ]);
   });
 
   it('hides the expand button when filters reduce results to the preview limit', async () => {

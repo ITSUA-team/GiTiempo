@@ -22,7 +22,7 @@ Spec note: the requirements this change renames/modifies currently live only in 
 
 - Mobile (<640px) layout — keeps the approved mobile `.pen` frame's stacked, full-width layout; only the label texts change to match the desktop bottom row (see Decisions).
 - No-match message, empty state, result count placement, feed rows — unchanged.
-- Other admin surfaces' filter bars — keep the shared text-button reset.
+- Other admin surfaces' filter bars — unchanged; they keep the shared text-button reset, which the Recent Activity surface now uses too.
 - No backend, contract, API, or shared-package changes.
 
 ## Decisions
@@ -48,13 +48,15 @@ PrimeVue `pt` overrides apply classes but cannot inject DOM nodes, and `Select`/
 
 The four desktop labeled selectors (`Type`, `Date`, `Projects`, `Users`) get `v-tooltip.top` (the app's PrimeVue tooltip directive pattern) showing the full currently selected value on hover, so a value truncated by the trigger width stays readable. A selector still showing its placeholder gets no tooltip.
 
-### Surface-scoped bordered Clear filters
+### Clear filters keeps the shared text button
 
-`ClearFiltersButton` (app-local) gains an opt-in boolean prop (e.g. `outlined`); when set, its `pt` swaps to the reference style — `bg-surface-primary` background, `border-divider` hairline border, `rounded-[6px]`, `h-[38px]` desktop with the existing 44px mobile touch target, `text-text-dark`, hover tint — while the default remains the current brand text button for every other surface. The dashboard passes the prop. Alternative considered: changing the shared component globally; rejected because no references exist for other surfaces and the unified reset spec only changes for this surface via the delta.
+The first implementation of this change scoped the issue #691 reference's bordered button to the Recent Activity surface: `ClearFiltersButton` (app-local) gained an opt-in boolean prop (e.g. `outlined`); when set, its `pt` swapped to the reference style — `bg-surface-primary` background, `border-divider` hairline border, `rounded-[6px]`, `h-[38px]` desktop with the existing 44px mobile touch target, `text-text-dark`, hover tint — while the default remained the brand text button for every other surface, and the dashboard passed the prop. At the time, changing the shared component globally was rejected because no references existed for other surfaces and the unified reset spec only changed for this surface via the delta.
+
+The follow-up review then asked to unify the reset with every other admin surface, superseding this decision: the `outlined` prop and its `pt` fork were removed again, the surface-scoped fork no longer exists, and the Recent Activity surface now renders the default shared text button (brand label, `accent-tint` hover, no border or background) exactly like the other admin surfaces, with the `admin-dashboard-page` delta requirement reworded to the shared reset. Any future change to the reset styling would apply to every surface at once, as a separate change with its own references.
 
 ### Clear filters gains a leading × icon
 
-The shared `ClearFiltersButton` renders a leading `XMarkIcon` (Heroicons 16px via `size-4`, imported from `@heroicons/vue/24/outline`) before its label through the PrimeVue `#icon` slot, on both variants: `text-brand` on the default text button (matching the brand label) and `text-text-dark` on the outlined variant (matching its dark label). The button is shared by six admin surfaces, so the icon appears uniformly on every surface and at both breakpoints on the Recent Activity surface; this keeps one unified reset pattern instead of forking the button, per the user request. Alternative considered: gating the icon behind the `outlined` prop with only the Recent Activity surface showing it; rejected because the × consistently marks the reset affordance wherever the shared button appears.
+The shared `ClearFiltersButton` renders a leading `XMarkIcon` (Heroicons 16px via `size-4`, imported from `@heroicons/vue/24/outline`) before its label through the PrimeVue `#icon` slot, colored `text-brand` to match the shared text button's brand label. The button is shared by six admin surfaces, so the icon appears uniformly on every surface and at both breakpoints on the Recent Activity surface; this keeps one unified reset pattern instead of forking the button, per the user request. Alternative considered: gating the icon behind a surface-specific variant with only the Recent Activity surface showing it; rejected because the × consistently marks the reset affordance wherever the shared button appears.
 
 ### Label texts and reference artifacts
 
@@ -70,12 +72,12 @@ Sort `Select` narrows from `w-[170px]` to ≈`w-[150px]` per the reference (142p
 
 ### Docs update
 
-`docs/ui/pages-admin.md` Dashboard section: replace the single-row desktop bullet (the 150/190/170px fixed-width description) with the two-row layout, amend the Recent Activity reset bullet to the top-row bordered variant on this surface, and update the mobile bullet's label list to the desktop bottom-row texts. Keeps docs the source of truth alongside the specs.
+`docs/ui/pages-admin.md` Dashboard section: replace the single-row desktop bullet (the 150/190/170px fixed-width description) with the two-row layout, document the Recent Activity reset bullet as the shared text-button reset (brand semibold label, `accent-tint` hover, leading × icon), and update the mobile bullet's label list to the desktop bottom-row texts. Keeps docs the source of truth alongside the specs.
 
 ## Risks / Trade-offs
 
 - [Archive refused if base changes are not synced first] → `admin-dashboard-activity-filters` and `unify-admin-clear-filters` must be archived before this change; `openspec validate` already reports this as an INFO-level archive warning.
-- [Bordered reset deviates from the unified admin reset on this one surface] → scoped behind an opt-in prop; other surfaces untouched; the `admin-dashboard-page` delta amends only this surface's requirement. If the design team wants the style everywhere, that is a separate change with its own references.
+- [The unified text reset drops the reference's bordered button on this surface] → the review requested unification with every other admin surface, so the reference's bordered reset is intentionally not reproduced; the reference stays the parity source for the two-row structure, labels, icons and widths. If the design team wants a different reset style everywhere, that is a separate change with its own references.
 - [Absolutely positioned icons can drift if PrimeVue trigger DOM changes] → pinned via `pt` classes with `pl-9` values; component specs assert the wrapper structure; parity check at the reference width (1344px screenshot) catches drift.
 - [Grow-based widths at 640–800px cards wrap the bottom row] → wrap keeps label+control pairs intact; verify 640/768/1024/1344 widths during acceptance so wrapping looks intentional, not broken.
 - [No `.pen` frame for the new layout] → the issue attachment is the parity reference; pixel values derived from it are approximate and were captured by image analysis, so a final visual pass against the attachment is required. A designer may add a `.pen` frame later; the layout should then be re-checked against it.
