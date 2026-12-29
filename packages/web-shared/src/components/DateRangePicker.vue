@@ -131,6 +131,14 @@ const pickerPt = computed(() => ({
   pcInputText: {
     root: {
       ...giTiempoDatePickerPt.pcInputText.root,
+      // The clear glyph (end-[31px] plus its centered position in the 28px
+      // button) spans ~38-52px from the field's end, hugging the calendar
+      // icon; 56px keeps value text 4px clear of the glyph without any
+      // opaque backing. PrimeVue's base rule that should reserve this strip
+      // targets a selector (.p-n) this @primeuix/styles build never renders,
+      // so the reservation is explicit here. Keep in sync with
+      // INPUT_NON_TEXT_PX in use-report-date-picker-width.ts.
+      class: `${giTiempoDatePickerPt.pcInputText.root.class} pe-[56px]`,
       // PrimeVue renders inputmode="none" on the inner input, which asks
       // mobile browsers to suppress the software keyboard even though manual
       // input is enabled. manual-input only makes sense with a keyboard.
@@ -157,6 +165,10 @@ const describedbyForInput = computed(() => {
 const isFieldInvalid = computed(
   () => props.invalid || invalidMessage.value !== null,
 );
+// The clear button must stay mounted while hidden (v-show in the template):
+// PrimeVue renders its default TimesIcon fallback whenever the #clearicon
+// slot yields no content, so unmounting our button on an empty field would
+// trade it for the default gray glyph.
 const hasRangeSelected = computed(() => pickerValue.value !== null);
 
 // Preset bounds land on local midnight while invoice flows may rebuild the
@@ -664,11 +676,10 @@ function getPresetButtonClass(period: QuickPeriod): string {
   >
     <template #clearicon>
       <Button
-        v-if="hasRangeSelected"
+        v-show="hasRangeSelected"
         :aria-label="CLEAR_BUTTON_LABEL"
         :class="clearIconClasses"
         icon="pi pi-times"
-        rounded
         severity="secondary"
         size="small"
         variant="text"

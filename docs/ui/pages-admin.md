@@ -10,7 +10,7 @@
 
 ## Dashboard
 
-- Keep the single Recent Activity reset in the desktop top filter row beside the sort control (or opposite the mobile result count). On the Recent Activity surface it renders as a bordered button (white background, hairline divider border, dark label, leading × icon); every other admin surface keeps the shared text-button reset with the same leading × icon before its label. Sorting alone activates it.
+- Keep the single Recent Activity reset in the desktop top filter row beside the sort control (or opposite the mobile result count). It renders with the shared text-button reset used by every other admin surface (brand semibold label, accent-tint hover, leading × icon). Sorting alone activates it.
 - Initial page load uses a skeleton matching the dashboard header, summary cards, and recent activity feed.
 - Four summary stat cards use existing API-backed workspace metrics only. Admin users see Active Members, Hours This Week, Pending Invites, and Active Projects. PM users use PM-safe project/report metrics only and must not call member or invite management clients.
 - Hours This Week is derived from the reports/time endpoint using a frontend-supplied local-week window: local Monday at `00:00:00.000` through the current request time, converted to ISO timestamps. Member, invite, and project metrics are derived only from endpoints allowed for the current role.

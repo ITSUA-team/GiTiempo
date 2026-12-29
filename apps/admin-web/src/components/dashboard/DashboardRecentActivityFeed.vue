@@ -341,7 +341,6 @@ function getDotClass(type: AdminDashboardActivityType): string {
 
               <ClearFiltersButton
                 v-if="hasActiveFilters"
-                outlined
                 @clear="emit('clearFilters')"
               />
             </div>
