@@ -80,7 +80,7 @@ The Recent Activity filter controls MUST adapt to mobile viewports (below 640px)
 
 ### Requirement: Recent Activity has one filter recovery action
 
-Recent Activity SHALL use exactly one `Clear filters` action right-aligned beside the sort control in the desktop top filter row, or opposite the mobile result count. On the Recent Activity desktop surface it SHALL render as a bordered button matching the approved reference; other admin surfaces keep the shared text-button reset. Both the bordered and shared text variants SHALL render a leading × icon before the label on all viewports. Sorting alone SHALL activate it.
+Recent Activity SHALL use exactly one `Clear filters` action right-aligned beside the sort control in the desktop top filter row, or opposite the mobile result count. It SHALL render the shared text-button reset used by every other admin surface, with a leading × icon before the label on all viewports. Sorting alone SHALL activate it.
 
 #### Scenario: No activities match
 

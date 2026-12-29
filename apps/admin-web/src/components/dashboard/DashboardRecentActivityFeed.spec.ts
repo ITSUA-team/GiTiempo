@@ -508,9 +508,9 @@ describe('DashboardRecentActivityFeed', () => {
     expect(labeledWrappers[3].classes()).toContain('grow-[2]');
 
     const clearButton = findButton(wrapper, 'Clear filters');
-    expect(clearButton?.classes()).toContain('border-divider');
-    expect(clearButton?.classes()).toContain('bg-surface-primary');
-    expect(clearButton?.find('svg').classes()).toContain('text-text-dark');
+    expect(clearButton?.classes()).toContain('text-brand');
+    expect(clearButton?.classes()).not.toContain('border-divider');
+    expect(clearButton?.find('svg').classes()).toContain('text-brand');
   });
 
   it('shows a leading icon in each labeled desktop selector', () => {

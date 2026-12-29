@@ -48,24 +48,4 @@ describe('ClearFiltersButton', () => {
     expect(icon.classes()).toContain('size-4');
     expect(icon.classes()).toContain('text-brand');
   });
-
-  it('renders the outlined variant for surfaces that request it', () => {
-    const wrapper = mount(ClearFiltersButton, {
-      props: { outlined: true },
-      global: { plugins: [PrimeVue] },
-    });
-    const button = wrapper.get('button');
-    expect(button.classes()).toContain('border-divider');
-    expect(button.classes()).toContain('bg-surface-primary');
-    expect(button.classes()).toContain('rounded-[6px]');
-    expect(button.classes()).toContain('sm:h-[38px]');
-    expect(button.classes()).toContain('min-h-[44px]');
-    expect(button.classes()).not.toContain('text-brand');
-    expect(button.text()).toBe('Clear filters');
-    const icon = button.find('svg');
-    expect(icon.exists()).toBe(true);
-    expect(icon.attributes('aria-hidden')).toBe('true');
-    expect(icon.classes()).toContain('size-4');
-    expect(icon.classes()).toContain('text-text-dark');
-  });
 });
