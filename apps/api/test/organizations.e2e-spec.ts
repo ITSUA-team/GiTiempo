@@ -958,74 +958,231 @@ describe('Organizations lifecycle (e2e)', () => {
   });
 
   describe('DELETE /organizations/:id', () => {
-    it('refuses deletion while the organization is still active', async () => {
-      const res = await request(app.getHttpServer())
-        .delete(`/organizations/${manualOrgId}`)
-        .set('Authorization', bearer(adminToken));
-
-      expect(res.status).toBe(409);
-      const org = await orgRow(manualOrgId);
-      expect(org).not.toBeNull();
-    });
-
-    it('refuses deletion when a project is linked to an invoice', async () => {
-      const [invoiceOrg] = await db
+    it('deletes an active organization without projects directly', async () => {
+      const [organization] = await db
         .insert(workspaceOrganizations)
         .values({
           workspaceId,
           classification: 'manual',
-          displayNameOverride: 'Invoiced Org',
-          isArchived: true,
+          displayNameOverride: 'Empty organization to delete',
+          isArchived: false,
         })
         .returning();
-      if (!invoiceOrg) throw new Error('Failed to create invoiced org');
+      if (!organization) throw new Error('Failed to create organization');
+
+      const before = await listOrganizations(adminToken);
+      expect(before.status).toBe(200);
+      expect(
+        before.body.data.find((row) => row.id === organization.id),
+      ).toMatchObject({
+        isArchived: false,
+        projectCount: 0,
+      });
+
+      const forbidden = await request(app.getHttpServer())
+        .delete(`/organizations/${organization.id}`)
+        .set('Authorization', bearer(memberToken));
+      expect(forbidden.status).toBe(403);
+      expect(await orgRow(organization.id)).toEqual(organization);
+
+      const res = await request(app.getHttpServer())
+        .delete(`/organizations/${organization.id}`)
+        .set('Authorization', bearer(adminToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        deletedProjects: 0,
+        deletedTasks: 0,
+        deletedTimeEntries: 0,
+      });
+      expect(await orgRow(organization.id)).toBeNull();
+      const after = await listOrganizations(adminToken);
+      expect(after.status).toBe(200);
+      expect(
+        after.body.data.find((row) => row.id === organization.id),
+      ).toBeUndefined();
+    });
+
+    async function seedDeletionFixture(options: {
+      isArchived: boolean;
+      projectIsActive: boolean;
+      invoiceLink?: 'project' | 'timeEntry';
+    }) {
+      const [organization] = await db
+        .insert(workspaceOrganizations)
+        .values({
+          workspaceId,
+          classification: 'manual',
+          displayNameOverride: `Delete fixture ${randomUUID()}`,
+          isArchived: options.isArchived,
+        })
+        .returning();
+      if (!organization) throw new Error('Failed to create organization');
 
       const [project] = await db
         .insert(projects)
         .values({
           workspaceId,
-          organizationId: invoiceOrg.id,
-          name: `Invoiced Project ${randomUUID()}`,
-          isActive: false,
+          organizationId: organization.id,
+          name: `Delete fixture project ${randomUUID()}`,
+          isActive: options.projectIsActive,
         })
         .returning();
-      if (!project) throw new Error('Failed to create invoiced project');
+      if (!project) throw new Error('Failed to create project');
 
-      const [invoice] = await db
-        .insert(invoices)
+      const [task] = await db
+        .insert(tasks)
         .values({
           workspaceId,
           projectId: project.id,
-          title: 'Invoiced Org Invoice',
-          hourlyRate: 10,
-          currency: 'USD',
-          dateFrom: '2026-01-01',
-          dateTo: '2026-01-31',
-          createdBy: adminUserId,
+          title: 'Delete fixture task',
+          isActive: options.projectIsActive,
         })
         .returning();
-      if (!invoice) throw new Error('Failed to create invoice');
+      if (!task) throw new Error('Failed to create task');
 
-      const res = await request(app.getHttpServer())
-        .delete(`/organizations/${invoiceOrg.id}`)
-        .set('Authorization', bearer(adminToken));
+      const document = {
+        title: 'Protected invoice snapshot',
+        lines: [{ projectId: project.id, taskId: task.id, amount: 10 }],
+      };
+      const [invoice] = options.invoiceLink
+        ? await db
+            .insert(invoices)
+            .values({
+              workspaceId,
+              projectId: options.invoiceLink === 'project' ? project.id : null,
+              title: 'Protected invoice',
+              hourlyRate: 10,
+              currency: 'USD',
+              dateFrom: '2026-01-01',
+              dateTo: '2026-01-31',
+              createdBy: adminUserId,
+              document,
+            })
+            .returning()
+        : [];
+      if (options.invoiceLink && !invoice)
+        throw new Error('Failed to create invoice');
 
-      expect(res.status).toBe(409);
+      const [entry] = await db
+        .insert(timeEntries)
+        .values({
+          workspaceId,
+          taskId: task.id,
+          userId: memberUserId,
+          startedAt: new Date('2026-01-01T09:00:00.000Z'),
+          endedAt: new Date('2026-01-01T10:00:00.000Z'),
+          durationSeconds: 3600,
+          invoiceId: options.invoiceLink === 'timeEntry' ? invoice!.id : null,
+        })
+        .returning();
+      if (!entry) throw new Error('Failed to create time entry');
 
-      const [invoiceStillThere] = await db
-        .select()
-        .from(invoices)
-        .where(eq(invoices.id, invoice.id))
-        .limit(1);
-      expect(invoiceStillThere).not.toBeNull();
-      expect(invoiceStillThere!.projectId).toBe(project.id);
+      return { organization, project, task, entry, invoice, document };
+    }
 
-      await db.delete(invoices).where(eq(invoices.id, invoice.id));
-      await db.delete(projects).where(eq(projects.id, project.id));
-      await db
-        .delete(workspaceOrganizations)
-        .where(eq(workspaceOrganizations.id, invoiceOrg.id));
-    });
+    async function expectDeletionFixtureUnchanged(
+      fixture: Awaited<ReturnType<typeof seedDeletionFixture>>,
+    ) {
+      expect(await orgRow(fixture.organization.id)).toEqual(
+        fixture.organization,
+      );
+      expect(
+        await db
+          .select()
+          .from(projects)
+          .where(eq(projects.organizationId, fixture.organization.id)),
+      ).toEqual([fixture.project]);
+      expect(
+        await db
+          .select()
+          .from(tasks)
+          .where(eq(tasks.projectId, fixture.project.id)),
+      ).toEqual([fixture.task]);
+      expect(
+        await db
+          .select()
+          .from(timeEntries)
+          .where(eq(timeEntries.taskId, fixture.task.id)),
+      ).toEqual([fixture.entry]);
+      if (fixture.invoice) {
+        const [actualInvoice] = await db
+          .select()
+          .from(invoices)
+          .where(eq(invoices.id, fixture.invoice.id));
+        expect(actualInvoice).toEqual(fixture.invoice);
+        expect(actualInvoice!.document).toEqual(fixture.document);
+      }
+    }
+
+    it.each([
+      { projectState: 'an active', projectIsActive: true },
+      { projectState: 'only an archived', projectIsActive: false },
+    ])(
+      'refuses deletion of an active organization with $projectState project',
+      async ({ projectIsActive }) => {
+        const fixture = await seedDeletionFixture({
+          isArchived: false,
+          projectIsActive,
+        });
+        const before = await listOrganizations(adminToken);
+        expect(before.status).toBe(200);
+        expect(
+          before.body.data.find((row) => row.id === fixture.organization.id),
+        ).toMatchObject({
+          isArchived: false,
+          projectCount: 1,
+          activeProjectCount: projectIsActive ? 1 : 0,
+        });
+
+        const res = await request(app.getHttpServer())
+          .delete(`/organizations/${fixture.organization.id}`)
+          .set('Authorization', bearer(adminToken));
+
+        expect(res.status).toBe(409);
+        expect(res.body.message).toBe(
+          'The organization must be archived before it can be deleted',
+        );
+        await expectDeletionFixtureUnchanged(fixture);
+      },
+    );
+
+    it.each([
+      {
+        invoiceLink: 'project' as const,
+        message:
+          'A project of this organization is linked to an invoice and cannot be deleted',
+      },
+      {
+        invoiceLink: 'timeEntry' as const,
+        message:
+          'The organization has time entries attached to invoices and cannot be deleted',
+      },
+    ])(
+      'preserves the archived organization and invoice snapshot when only $invoiceLink links to the invoice',
+      async ({ invoiceLink, message }) => {
+        const fixture = await seedDeletionFixture({
+          isArchived: true,
+          projectIsActive: false,
+          invoiceLink,
+        });
+        expect(fixture.invoice).toMatchObject({
+          projectId: invoiceLink === 'project' ? fixture.project.id : null,
+          document: fixture.document,
+        });
+        expect(fixture.entry.invoiceId).toBe(
+          invoiceLink === 'timeEntry' ? fixture.invoice!.id : null,
+        );
+
+        const res = await request(app.getHttpServer())
+          .delete(`/organizations/${fixture.organization.id}`)
+          .set('Authorization', bearer(adminToken));
+
+        expect(res.status).toBe(409);
+        expect(res.body.message).toBe(message);
+        await expectDeletionFixtureUnchanged(fixture);
+      },
+    );
 
     it('deletes an archived organization with all dependent data', async () => {
       const res = await request(app.getHttpServer())

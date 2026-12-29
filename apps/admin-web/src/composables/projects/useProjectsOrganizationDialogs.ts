@@ -4,6 +4,7 @@ import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 
 import {
   archiveOrganizationErrorMessage,
+  canDeleteOrganization,
   canUnarchiveOrganization,
   createOrganizationErrorMessage,
   deleteOrganizationErrorMessage,
@@ -13,7 +14,10 @@ import {
   unlinkOrganizationErrorMessage,
   type OrganizationArchiveImpact,
 } from '@/components/organizations/organization-dialog-helpers';
-import type { useAdminOrganizationsData } from '@/composables/organizations/useAdminOrganizationsData';
+import {
+  isArchiveBeforeDeleteConflict,
+  type useAdminOrganizationsData,
+} from '@/composables/organizations/useAdminOrganizationsData';
 import type { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/useAdminWorkspaceGitHubInstallations';
 import type { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
 
@@ -33,6 +37,7 @@ type ProjectsOrganizationsData = Pick<
   | 'convertToAllowed'
   | 'createOrganization'
   | 'deleteOrganization'
+  | 'isDeleteAwaitingRead'
   | 'isRestoreAwaitingRead'
   | 'organizations'
   | 'renameOrganization'
@@ -61,7 +66,7 @@ interface UseProjectsOrganizationDialogsOptions {
   onUnarchiveRenames: (message: string) => void;
   organizations: ProjectsOrganizationsData;
   reloadOrganizations: () => Promise<boolean> | void;
-  /** Refreshes the workspace-wide preset counts; archive and delete keep the tag bar labels current through it. */
+  /** Refreshes the workspace-wide preset counts after archival. */
   reloadWorkspaceCounts: () => void;
   workspaceGitHubInstallations: ProjectsWorkspaceGitHubInstallations;
   workspaceGitHubOrganizations: ProjectsWorkspaceGitHubOrganizations;
@@ -97,6 +102,7 @@ export function useProjectsOrganizationDialogs({
     convertToAllowed,
     createOrganization,
     deleteOrganization,
+    isDeleteAwaitingRead,
     isRestoreAwaitingRead,
     organizations,
     renameOrganization,
@@ -109,9 +115,11 @@ export function useProjectsOrganizationDialogs({
   const openOrganizationDialogKind = ref<OrganizationDialogKind | null>(null);
   const organizationDialogTargetId = ref<string | null>(null);
   const organizationDialogError = ref('');
+  const deleteSubmitting = ref(false);
   const unarchiveSubmitting = ref(false);
   const unarchiveRenameNotice = shallowRef<UnarchiveOrganizationResponse | null>(null);
   let dialogIdentity = 0;
+  const archiveConflictIdentity = ref<number | null>(null);
 
   const activeOrganization = computed<OrganizationSummary | null>(() => {
     const targetId = organizationDialogTargetId.value;
@@ -122,6 +130,26 @@ export function useProjectsOrganizationDialogs({
       null
     );
   });
+
+  const deleteAwaitingRead = computed(() => {
+    const targetId = organizationDialogTargetId.value;
+    return targetId !== null && (
+      isRestoreAwaitingRead(targetId) || isDeleteAwaitingRead(targetId)
+    );
+  });
+
+  watch(
+    [activeOrganization, deleteAwaitingRead, archiveConflictIdentity],
+    ([organization, awaitingRead, identity]) => {
+      if (
+        identity === dialogIdentity &&
+        canDeleteOrganization(organization, awaitingRead)
+      ) {
+        archiveConflictIdentity.value = null;
+        organizationDialogError.value = '';
+      }
+    },
+  );
 
   const archiveImpact = computed<OrganizationArchiveImpact | null>(() => {
     const organization = activeOrganization.value;
@@ -149,6 +177,7 @@ export function useProjectsOrganizationDialogs({
       return;
     }
     dialogIdentity += 1;
+    deleteSubmitting.value = false;
     unarchiveSubmitting.value = false;
     organizationDialogError.value = '';
     organizationDialogTargetId.value = targetId;
@@ -157,6 +186,7 @@ export function useProjectsOrganizationDialogs({
 
   function closeOrganizationDialog(): void {
     dialogIdentity += 1;
+    deleteSubmitting.value = false;
     unarchiveSubmitting.value = false;
     openOrganizationDialogKind.value = null;
     organizationDialogTargetId.value = null;
@@ -263,18 +293,39 @@ export function useProjectsOrganizationDialogs({
 
   async function submitDeleteOrganization(): Promise<void> {
     const organization = activeOrganization.value;
-    if (!organization) return;
+    if (
+      openOrganizationDialogKind.value !== 'delete' ||
+      !organization ||
+      deleteSubmitting.value
+    ) return;
     if (isRestoreAwaitingRead(organization.id)) {
       organizationDialogError.value = 'Refresh the organization before changing its archive state.';
       return;
     }
+    if (!canDeleteOrganization(organization, deleteAwaitingRead.value)) return;
+
+    const visit = getVisit();
+    const identity = dialogIdentity;
+    const organizationId = organization.id;
+    const isCurrent = () =>
+      visit === getVisit() &&
+      identity === dialogIdentity &&
+      openOrganizationDialogKind.value === 'delete' &&
+      organizationDialogTargetId.value === organizationId;
+
+    deleteSubmitting.value = true;
+    organizationDialogError.value = '';
 
     try {
-      await deleteOrganization(organization.id);
+      await deleteOrganization(organizationId);
+      if (!isCurrent()) return;
       closeOrganizationDialog();
-      void reloadWorkspaceCounts();
     } catch (error) {
+      if (!isCurrent()) return;
+      archiveConflictIdentity.value = isArchiveBeforeDeleteConflict(error) ? identity : null;
       organizationDialogError.value = deleteOrganizationErrorMessage(error);
+    } finally {
+      if (isCurrent()) deleteSubmitting.value = false;
     }
   }
 
@@ -364,6 +415,8 @@ export function useProjectsOrganizationDialogs({
     archiveImpact,
     beginSelectedOrganizationInstallation,
     closeOrganizationDialog,
+    deleteAwaitingRead,
+    deleteSubmitting,
     openOrganizationDialog,
     openOrganizationDialogKind,
     organizationDialogError,

@@ -94,9 +94,9 @@ describe('OrganizationDeleteConfirm', () => {
     expect(wrapper.text()).toContain('Delete organization permanently');
   });
 
-  it('requires archiving first and keeps the action disabled for active organizations', async () => {
+  it.each([3, 0])('requires archiving first for organizations with projects (%s active)', async (activeProjectCount) => {
     const wrapper = await mountDialog({
-      organization: activeExternalOrganization,
+      organization: { ...activeExternalOrganization, activeProjectCount },
     });
     const submit = dialogButton(wrapper, SUBMIT_TESTID)!;
 
@@ -107,6 +107,39 @@ describe('OrganizationDeleteConfirm', () => {
     expect(submit.attributes('disabled')).toBeDefined();
     await submit.trigger('click');
     expect(wrapper.emitted('delete')).toBeUndefined();
+  });
+
+  it('allows active empty organizations to be deleted directly', async () => {
+    const wrapper = await mountDialog({
+      organization: { ...activeExternalOrganization, projectCount: 0, activeProjectCount: 0 },
+    });
+    const submit = dialogButton(wrapper, SUBMIT_TESTID)!;
+
+    expect(wrapper.text()).not.toContain('Archive this organization first before deleting.');
+    expect(wrapper.text()).toContain('This action cannot be undone.');
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await submit.trigger('click');
+    expect(wrapper.emitted('delete')).toHaveLength(1);
+    await dialogButton(wrapper, CANCEL_TESTID)!.trigger('click');
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it.each([false, true])('blocks stale eligibility until the fresh read succeeds (archived=%s)', async (isArchived) => {
+    const wrapper = await mountDialog({
+      awaitingRead: true,
+      organization: { ...activeExternalOrganization, projectCount: 0, activeProjectCount: 0, isArchived },
+    });
+    const submit = dialogButton(wrapper, SUBMIT_TESTID)!;
+    expect(submit.attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).toContain('Refresh the organization before deleting.');
+    await submit.trigger('click');
+    expect(wrapper.emitted('delete')).toBeUndefined();
+    await wrapper.setProps({ awaitingRead: false });
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await submit.trigger('click');
+    expect(wrapper.emitted('delete')).toHaveLength(1);
+    wrapper.unmount();
   });
 
   it('emits delete for archived organizations', async () => {
