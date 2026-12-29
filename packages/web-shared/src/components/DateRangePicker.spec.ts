@@ -1,18 +1,33 @@
 /* eslint-disable vue/one-component-per-file */
 
 import { mount } from "@vue/test-utils";
-import { giTiempoPrimeVueOptions } from "@gitiempo/web-config/theme";
+import {
+  giTiempoDatePickerPt,
+  giTiempoPrimeVueOptions,
+} from "@gitiempo/web-config/theme";
 import PrimeVue from "primevue/config";
 import DatePicker from "primevue/datepicker";
 import { defineComponent, nextTick, ref, watch } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DateRangePicker from "./DateRangePicker.vue";
+import { BUTTONBAR_TOUCH_TARGET_CLASS } from "../date-picker-button-bar";
 import {
   QUICK_PERIODS,
   type DateRange,
   type DateRangeValue,
 } from "../date-range-periods";
+import { PANEL_FIT_BUTTONBAR_CLASS, PANEL_OVERFLOW_STYLE } from "../date-picker-panel-fit";
+import type * as DatePickerPanelFit from "../date-picker-panel-fit";
+
+const fitDatePickerPanelToViewport = vi.hoisted(() => vi.fn());
+const dismissDatePickerPanelFit = vi.hoisted(() => vi.fn());
+
+vi.mock("../date-picker-panel-fit", async (importOriginal) => ({
+  ...await importOriginal<typeof DatePickerPanelFit>(),
+  fitDatePickerPanelToViewport,
+  dismissDatePickerPanelFit,
+}));
 
 const DatePickerStub = defineComponent({
   name: "DatePickerStub",
@@ -90,9 +105,10 @@ const ButtonStub = {
   name: "ButtonStub",
   props: {
     label: { type: String, default: undefined },
+    rounded: { type: Boolean, default: false },
   },
   template: `
-    <button type="button" v-bind="$attrs">
+    <button type="button" :rounded="rounded || undefined" v-bind="$attrs">
       <span v-if="label">{{ label }}</span>
       <slot />
     </button>
@@ -182,6 +198,82 @@ function emittedValues(wrapper: TypeOfWrapper): unknown[] {
 
 function confirmButton(wrapper: TypeOfWrapper) {
   return wrapper.get('[data-testid="date-range-confirm"]');
+}
+
+type ViewportQueryFlags = {
+  mobile?: boolean;
+  compact?: boolean;
+};
+
+// The mobile and compact queries are independent — a portrait phone is mobile
+// but not compact, a landscape phone is compact but not mobile — so the flags
+// are resolved per query: anything containing "max-height" answers compact,
+// anything else mobile. changeViewport fires only the listeners of the
+// queries whose resolved value actually moved, mirroring one real
+// MediaQueryList per query.
+function stubViewportMediaQuery(flags: ViewportQueryFlags = {}): {
+  changeViewport: (nextFlags: ViewportQueryFlags) => void;
+} {
+  const queryFlags = {
+    compact: flags.compact ?? false,
+    mobile: flags.mobile ?? false,
+  };
+  const seenQueries = new Set<string>();
+  const listenersByQuery = new Map<
+    string,
+    Array<(event: MediaQueryListEvent) => void>
+  >();
+
+  const matchesFor = (query: string): boolean =>
+    query.includes("max-height") ? queryFlags.compact : queryFlags.mobile;
+
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => {
+      seenQueries.add(query);
+
+      return {
+        matches: matchesFor(query),
+        addEventListener: (
+          _type: string,
+          listener: (event: MediaQueryListEvent) => void,
+        ) => {
+          const listeners = listenersByQuery.get(query) ?? [];
+          listeners.push(listener);
+          listenersByQuery.set(query, listeners);
+        },
+        removeEventListener: vi.fn(),
+      };
+    }),
+  );
+
+  return {
+    changeViewport(nextFlags: ViewportQueryFlags) {
+      const before = { ...queryFlags };
+
+      Object.assign(queryFlags, {
+        compact: nextFlags.compact ?? queryFlags.compact,
+        mobile: nextFlags.mobile ?? queryFlags.mobile,
+      });
+
+      for (const query of seenQueries) {
+        const previous = query.includes("max-height")
+          ? before.compact
+          : before.mobile;
+        const next = matchesFor(query);
+
+        if (previous === next) {
+          continue;
+        }
+
+        const event = { matches: next } as MediaQueryListEvent;
+
+        for (const listener of listenersByQuery.get(query) ?? []) {
+          listener(event);
+        }
+      }
+    },
+  };
 }
 
 beforeEach(() => {
@@ -346,6 +438,62 @@ describe("DateRangePicker", () => {
     });
   });
 
+  describe("action bar buttons", () => {
+    it("sizes Confirm/Cancel as 44px touch targets on mobile", () => {
+      stubViewportMediaQuery({ mobile: true });
+      const wrapper = mountPicker();
+
+      expect(
+        wrapper.get('[data-testid="date-range-cancel"]').classes(),
+      ).toEqual(expect.arrayContaining(BUTTONBAR_TOUCH_TARGET_CLASS.split(" ")));
+      expect(
+        wrapper.get('[data-testid="date-range-confirm"]').classes(),
+      ).toEqual(expect.arrayContaining(BUTTONBAR_TOUCH_TARGET_CLASS.split(" ")));
+    });
+
+    it("keeps the compact 36px bar on desktop widths", () => {
+      stubViewportMediaQuery({});
+      const wrapper = mountPicker();
+
+      const touchTargetClasses = BUTTONBAR_TOUCH_TARGET_CLASS.split(" ");
+      const cancelClasses = wrapper.get(
+        '[data-testid="date-range-cancel"]',
+      ).classes();
+      const confirmClasses = wrapper
+        .get('[data-testid="date-range-confirm"]')
+        .classes();
+      expect(cancelClasses).toContain("ms-auto");
+      expect(cancelClasses).toContain("min-h-[36px]");
+      expect(
+        touchTargetClasses.some((cls) => cancelClasses.includes(cls)),
+      ).toBe(false);
+      expect(confirmClasses).toContain("min-h-[36px]");
+      expect(
+        touchTargetClasses.some((cls) => confirmClasses.includes(cls)),
+      ).toBe(false);
+    });
+
+    it("switches the bar between compact and 44px at the breakpoint", async () => {
+      const viewport = stubViewportMediaQuery({});
+      const wrapper = mountPicker();
+
+      expect(
+        wrapper.get('[data-testid="date-range-confirm"]').classes(),
+      ).toContain("min-h-[36px]");
+
+      viewport.changeViewport({ mobile: true });
+      await nextTick();
+
+      const confirmClasses = wrapper.get(
+        '[data-testid="date-range-confirm"]',
+      ).classes();
+      expect(confirmClasses).toEqual(
+        expect.arrayContaining(BUTTONBAR_TOUCH_TARGET_CLASS.split(" ")),
+      );
+      expect(confirmClasses).not.toContain("min-h-[36px]");
+    });
+  });
+
   describe("confirm", () => {
     it("flushes a pending partial as a single-day range on Confirm", async () => {
       const wrapper = mountPicker();
@@ -494,6 +642,21 @@ describe("DateRangePicker", () => {
       // Typed input must land in the input field, so the component moves
       // focus back into the input on show.
       expect(document.activeElement).toBe(input);
+
+      wrapper.unmount();
+    });
+
+    it("fits the panel to the viewport when the overlay opens", async () => {
+      const wrapper = mountRealPicker();
+      const picker = wrapper.getComponent(DatePicker);
+
+      fitDatePickerPanelToViewport.mockClear();
+      picker.vm.$emit("show");
+      await nextTick();
+      await nextTick();
+
+      expect(fitDatePickerPanelToViewport).toHaveBeenCalledTimes(1);
+      expect(fitDatePickerPanelToViewport).toHaveBeenCalledWith(picker.vm);
 
       wrapper.unmount();
     });
@@ -773,6 +936,238 @@ describe("DateRangePicker", () => {
         wrapper.find('[aria-label="Clear date range"]').exists(),
       ).toBe(false);
     });
+
+    it("hides the clear affordance while the picker is disabled even with a range applied", () => {
+      const wrapper = mountPicker([JAN_5, FEB_2], { disabled: true });
+
+      expect(
+        wrapper.find('[aria-label="Clear date range"]').exists(),
+      ).toBe(false);
+    });
+
+    it("renders the clear affordance for an applied range when the picker is enabled", () => {
+      const wrapper = mountPicker([JAN_5, FEB_2]);
+
+      expect(
+        wrapper.find('[aria-label="Clear date range"]').exists(),
+      ).toBe(true);
+    });
+
+    it("sizes the clear button border-box inside the field bounds", () => {
+      const wrapper = mountPicker([JAN_5, FEB_2]);
+
+      const clearButton = wrapper.get('[aria-label="Clear date range"]');
+      const classes = clearButton.classes();
+
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "bg-surface-primary",
+          "end-[38px]",
+          "mt-0",
+          "h-7",
+          "w-7",
+          "top-1/2",
+          "-translate-y-1/2",
+        ]),
+      );
+      // The theme's content-box class would measure 28px plus the button
+      // paddings, overflowing the 38px field on every viewport.
+      expect(classes).not.toContain("box-content");
+      // The circle shape is driven by the rounded prop, not a class.
+      expect(clearButton.element.hasAttribute("rounded")).toBe(true);
+    });
+  });
+
+  describe("viewport-aware manual input", () => {
+    function inputPtRoot(wrapper: TypeOfWrapper): Record<string, unknown> {
+      const pt = stubProps(wrapper).pt as {
+        pcInputText?: { root?: Record<string, unknown> };
+      };
+      return pt.pcInputText?.root ?? {};
+    }
+
+    it("drops manual input and keeps inputmode none on the mobile viewport", () => {
+      // Portrait phone: below the width breakpoint, above the height one.
+      stubViewportMediaQuery({ mobile: true });
+      const wrapper = mountPicker();
+
+      // PrimeVue keeps its hardcoded inputmode="none" and renders the input
+      // readonly, so tapping opens the panel with no OS keyboard over it.
+      expect(stubProps(wrapper).manualInput).toBe(false);
+      expect(inputPtRoot(wrapper).inputmode).toBe("none");
+
+      wrapper.unmount();
+    });
+
+    it("keeps manual input with inputmode text on the desktop viewport", () => {
+      stubViewportMediaQuery({});
+      const wrapper = mountPicker();
+
+      expect(stubProps(wrapper).manualInput).toBe(true);
+      expect(inputPtRoot(wrapper).inputmode).toBe("text");
+
+      wrapper.unmount();
+    });
+
+    it("flips manual input and inputmode with the live viewport change", async () => {
+      const controller = stubViewportMediaQuery({});
+      const wrapper = mountPicker();
+
+      expect(stubProps(wrapper).manualInput).toBe(true);
+      expect(inputPtRoot(wrapper).inputmode).toBe("text");
+
+      controller.changeViewport({ mobile: true });
+      await nextTick();
+
+      expect(stubProps(wrapper).manualInput).toBe(false);
+      expect(inputPtRoot(wrapper).inputmode).toBe("none");
+
+      controller.changeViewport({ mobile: false });
+      await nextTick();
+
+      expect(stubProps(wrapper).manualInput).toBe(true);
+      expect(inputPtRoot(wrapper).inputmode).toBe("text");
+
+      wrapper.unmount();
+    });
+
+    it("renders the mobile input readonly for real", () => {
+      stubViewportMediaQuery({ mobile: true });
+      const wrapper = mountRealPicker();
+      const input = wrapper.get("input").element as HTMLInputElement;
+
+      expect(input.hasAttribute("readonly")).toBe(true);
+      expect(input.getAttribute("inputmode")).toBe("none");
+
+      wrapper.unmount();
+    });
+
+    it("renders the desktop input editable with inputmode text for real", () => {
+      const wrapper = mountRealPicker();
+      const input = wrapper.get("input").element as HTMLInputElement;
+
+      expect(input.hasAttribute("readonly")).toBe(false);
+      expect(input.getAttribute("inputmode")).toBe("text");
+
+      wrapper.unmount();
+    });
+  });
+
+  describe("compact preset bar", () => {
+    function headerPtClass(wrapper: TypeOfWrapper): string {
+      const pt = stubProps(wrapper).pt as { header?: { class?: string } };
+      return pt.header?.class ?? "";
+    }
+
+    it("renders a single-row horizontally scrollable, non-sticky preset bar on compact (short-height) viewports", () => {
+      // Landscape phone: above the width breakpoint, below the height one —
+      // the input stays editable while the bar turns into the compact strip.
+      stubViewportMediaQuery({ compact: true });
+      const wrapper = mountPicker();
+
+      expect(headerPtClass(wrapper)).toContain("min-w-0");
+      expect(headerPtClass(wrapper)).toContain("flex-wrap");
+      expect(headerPtClass(wrapper)).toContain("overflow-x-auto");
+      expect(headerPtClass(wrapper)).not.toContain("sticky");
+
+      const bar = wrapper.get('[data-testid="date-range-preset-bar"]');
+      expect(bar.classes()).toContain("flex-nowrap");
+      expect(bar.classes()).toContain("min-w-0");
+      expect(bar.classes()).toContain("overflow-x-auto");
+      expect(bar.classes()).not.toContain("flex-wrap");
+      // The ListPagination pattern: the scroll is implied by the bar's edge
+      // overflow, so no scrollbar may consume the strip's short height.
+      expect(bar.classes()).toContain("[scrollbar-width:none]");
+      expect(bar.classes()).toContain("[&::-webkit-scrollbar]:hidden");
+
+      wrapper.unmount();
+    });
+
+    it("keeps the two-row sticky preset bar on viewports with enough height", () => {
+      stubViewportMediaQuery({});
+      const wrapper = mountPicker();
+
+      expect(headerPtClass(wrapper)).toContain("flex-wrap");
+      expect(headerPtClass(wrapper)).toContain("sticky");
+      expect(headerPtClass(wrapper)).toContain("top-0");
+      expect(headerPtClass(wrapper)).not.toContain("flex-nowrap");
+
+      const bar = wrapper.get('[data-testid="date-range-preset-bar"]');
+      expect(bar.classes()).toContain("flex-wrap");
+      expect(bar.classes()).not.toContain("overflow-x-auto");
+      // min-w-0 neutralization belongs to the compact strip only.
+      expect(bar.classes()).not.toContain("min-w-0");
+
+      wrapper.unmount();
+    });
+
+    it("switches the preset bar layout with the live viewport change", async () => {
+      const controller = stubViewportMediaQuery({});
+      const wrapper = mountPicker();
+
+      expect(headerPtClass(wrapper)).toContain("flex-wrap");
+      expect(headerPtClass(wrapper)).toContain("sticky");
+
+      controller.changeViewport({ compact: true });
+      await nextTick();
+
+      // The compact header wraps too, so the full-width strip owns its row.
+      expect(headerPtClass(wrapper)).toContain("min-w-0");
+      expect(headerPtClass(wrapper)).not.toContain("flex-nowrap");
+      expect(headerPtClass(wrapper)).not.toContain("sticky");
+
+      controller.changeViewport({ compact: false });
+      await nextTick();
+
+      expect(headerPtClass(wrapper)).toContain("flex-wrap");
+      expect(headerPtClass(wrapper)).toContain("sticky");
+      expect(headerPtClass(wrapper)).not.toContain("min-w-0");
+
+      wrapper.unmount();
+    });
+
+    it("keeps the two-row sticky bar on a portrait phone (mobile but not compact)", () => {
+      stubViewportMediaQuery({ mobile: true });
+      const wrapper = mountPicker();
+
+      expect(headerPtClass(wrapper)).toContain("flex-wrap");
+      expect(headerPtClass(wrapper)).toContain("sticky");
+      expect(headerPtClass(wrapper)).not.toContain("flex-nowrap");
+
+      const bar = wrapper.get('[data-testid="date-range-preset-bar"]');
+      expect(bar.classes()).toContain("flex-wrap");
+      expect(bar.classes()).not.toContain("overflow-x-auto");
+      expect(bar.classes()).not.toContain("[scrollbar-width:none]");
+      expect(bar.classes()).not.toContain("min-w-0");
+
+      // A portrait phone is still below the width breakpoint, so the input
+      // stays readonly while the bar wraps.
+      expect(stubProps(wrapper).manualInput).toBe(false);
+
+      wrapper.unmount();
+    });
+
+    it("renders the compact bar with an editable input on a landscape phone (compact but not mobile)", () => {
+      stubViewportMediaQuery({ compact: true });
+      const wrapper = mountPicker();
+
+      const bar = wrapper.get('[data-testid="date-range-preset-bar"]');
+      expect(bar.classes()).toContain("flex-nowrap");
+      expect(bar.classes()).toContain("min-w-0");
+      expect(bar.classes()).toContain("overflow-x-auto");
+      expect(bar.classes()).toContain("[scrollbar-width:none]");
+      expect(bar.classes()).toContain("[&::-webkit-scrollbar]:hidden");
+      expect(bar.classes()).not.toContain("flex-wrap");
+
+      expect(headerPtClass(wrapper)).toContain("min-w-0");
+      expect(headerPtClass(wrapper)).not.toContain("sticky");
+
+      // A landscape phone is still above the width breakpoint, so the
+      // compact strip coexists with the desktop manual input.
+      expect(stubProps(wrapper).manualInput).toBe(true);
+
+      wrapper.unmount();
+    });
   });
 
   describe("single-day display in the closed field", () => {
@@ -947,6 +1342,35 @@ describe("DateRangePicker", () => {
       expect(emittedValues(wrapper)).toEqual([[JAN_14, JAN_14]]);
       // The flushed single day keeps rendering once in the closed field.
       expect(stubProps(wrapper).modelValue).toEqual([JAN_14, null]);
+    });
+  });
+
+  describe("panel-fit disposal", () => {
+    it("releases the panel-fit state when the overlay hides", () => {
+      const wrapper = mountPicker();
+      const picker = wrapper.getComponent(DatePickerStub);
+
+      dismissDatePickerPanelFit.mockClear();
+      picker.vm.$emit("hide");
+
+      expect(dismissDatePickerPanelFit).toHaveBeenCalledTimes(1);
+      expect(dismissDatePickerPanelFit).toHaveBeenCalledWith(picker.vm);
+
+      wrapper.unmount();
+    });
+
+    it("releases the panel-fit state when the component unmounts with the overlay open", () => {
+      const wrapper = mountPicker();
+      const picker = wrapper.getComponent(DatePickerStub);
+      stubVm(wrapper).open();
+
+      // An unmounted picker never fires @hide, so the fit disposal rides the
+      // component teardown instead.
+      dismissDatePickerPanelFit.mockClear();
+      wrapper.unmount();
+
+      expect(dismissDatePickerPanelFit).toHaveBeenCalledTimes(1);
+      expect(dismissDatePickerPanelFit).toHaveBeenCalledWith(picker.vm);
     });
   });
 
@@ -1146,6 +1570,7 @@ describe("DateRangePicker", () => {
     expect(props.required).toBe(false);
 
     const pt = stubProps(wrapper).pt as {
+      buttonbar?: { class?: string };
       header?: { class?: string };
       panel?: { class?: string; style?: Record<string, string> };
       pcInputText?: { root?: Record<string, unknown> };
@@ -1158,17 +1583,26 @@ describe("DateRangePicker", () => {
     expect(pt.header?.class).toContain("bg-surface-primary");
 
     // The panel fits the viewport: fallback cap plus scrollable contents.
-    expect(pt.panel?.class).toContain("shadow-popover");
-    expect(pt.panel?.class).toContain("border-divider");
-    expect(pt.panel?.style?.overflowY).toBe("auto");
-    expect(pt.panel?.style?.maxHeight).toContain("100dvh");
+    expect(pt.panel?.class).toContain(giTiempoDatePickerPt.panel.class);
+    expect(pt.panel?.style?.maxHeight).toBe(PANEL_OVERFLOW_STYLE.maxHeight);
+    expect(pt.panel?.style?.maxWidth).toBe(PANEL_OVERFLOW_STYLE.maxWidth);
+    expect(pt.panel?.style?.overflowY).toBe(PANEL_OVERFLOW_STYLE.overflowY);
+
+    // The buttonbar keeps the theme's divider styling and pins
+    // Confirm/Cancel above the scroll fold of a scrolling panel.
+    expect(pt.buttonbar?.class).toContain(giTiempoDatePickerPt.buttonbar.class);
+    expect(pt.buttonbar?.class).toContain(PANEL_FIT_BUTTONBAR_CLASS);
 
     // The on-screen keyboard is allowed for manual input.
     expect(pt.pcInputText?.root?.inputmode).toBe("text");
     expect(pt.pcInputText?.root?.["aria-required"]).toBeUndefined();
 
-    expect(JSON.stringify(props.pt)).toContain("shadow-popover");
-    expect(JSON.stringify(props.pt)).toContain("border-divider");
+    expect(JSON.stringify(props.pt)).toContain(
+      giTiempoDatePickerPt.panel.class,
+    );
+    expect(JSON.stringify(props.pt)).toContain(
+      giTiempoDatePickerPt.buttonbar.class,
+    );
   });
 
   it("forwards invalid state and aria-describedby to the DatePicker", () => {

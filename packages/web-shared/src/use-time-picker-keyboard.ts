@@ -13,6 +13,21 @@ type TimeUnit = "hour" | "minute" | "second";
 const TIME_SPAN_CLASS =
   "cursor-text rounded px-0.5 outline-none focus:bg-accent-tint/50";
 
+// The increment/decrement spinner buttons are the only pointer path to the
+// time value on mobile, where the OS keyboard never opens over the panel, so
+// their hit areas meet the project's 44px touch-target convention. The
+// button's own flex centering keeps the icon glyph unchanged inside the
+// larger hit area.
+export const TIME_SPINNER_TOUCH_TARGET_CLASS = "min-h-[44px] min-w-[44px]";
+
+// PrimeVue exposes the stepper buttons through the `pcIncrementButton` /
+// `pcDecrementButton` pass-through sections and applies their nested `root`
+// part to the button root element.
+const TIME_SPINNER_TOUCH_TARGET_PT = {
+  pcIncrementButton: { root: { class: TIME_SPINNER_TOUCH_TARGET_CLASS } },
+  pcDecrementButton: { root: { class: TIME_SPINNER_TOUCH_TARGET_CLASS } },
+};
+
 // Digit buffer auto-commits after this delay so a single-digit entry
 // (e.g. "7" for 7 minutes) doesn't block the next field.
 const BUFFER_TIMEOUT_MS = 500;
@@ -37,6 +52,12 @@ const BUFFER_TIMEOUT_MS = 500;
  * - **Blur** — flushes the buffer when focus leaves a span (e.g. clicking
  *   Cancel/Confirm or dismissing the overlay), so a timer cannot commit a
  *   stale value after the close action has run
+ *
+ * The returned `timePickerPt` also sizes the time picker's native
+ * increment/decrement spinner buttons (the `pcIncrementButton` and
+ * `pcDecrementButton` sections) to 44px touch targets on every viewport: on
+ * mobile they are the only pointer path to the time value because the panel
+ * stays keyboard-free, and on desktop the larger hit area is harmless.
  *
  * The composable must be called once per DatePicker instance. The returned
  * `timePickerPt` should be spread into the DatePicker's `:pt` prop alongside
@@ -213,6 +234,7 @@ export function useTimePickerKeyboard(
   }
 
   const timePickerPt = {
+    ...TIME_SPINNER_TOUCH_TARGET_PT,
     hour: (ctx: { instance: ComponentPublicInstance }) => {
       const date = (ctx.instance as DatePickerInstance).modelValue;
       const value = date instanceof Date ? date.getHours() : 0;
