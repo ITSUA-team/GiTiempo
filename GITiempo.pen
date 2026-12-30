@@ -26958,7 +26958,7 @@
                                           "name": "Expand chevron badge",
                                           "width": 18,
                                           "height": 18,
-                                          "fill": "$color-accent-tint",
+                                          "fill": "$color-app-bg",
                                           "cornerRadius": 9,
                                           "justifyContent": "center",
                                           "alignItems": "center",
@@ -26970,8 +26970,42 @@
                                               "width": 11,
                                               "height": 11,
                                               "library": "lucide",
-                                              "icon": "chevron-up",
-                                              "fill": "$color-brand"
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "name": "Edit action",
+                                          "height": 22,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 4,
+                                          "padding": [
+                                            2,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "width": 12,
+                                              "height": 12,
+                                              "library": "lucide",
+                                              "icon": "pencil",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "Edit"
                                             }
                                           ]
                                         }
@@ -27086,12 +27120,236 @@
                                 },
                                 {
                                   "type": "frame",
+                                  "id": "RJkxV",
+                                  "name": "row2",
+                                  "width": "fill_container",
+                                  "height": 56,
+                                  "stroke": "$color-divider",
+                                  "strokeWidth": {
+                                    "top": 1
+                                  },
+                                  "strokeLinejoin": "round",
+                                  "strokeAlignment": "inner",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "id": "xNY1S",
+                                      "name": "r2c1",
+                                      "width": "fill_container",
+                                      "height": "fill_container",
+                                      "gap": 6,
+                                      "padding": [
+                                        0,
+                                        12
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "tnkDf",
+                                          "fill": "#5D2B85",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 14,
+                                          "fontWeight": "600",
+                                          "content": "Billing API"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "chbA4",
+                                          "name": "Expand chevron badge",
+                                          "width": 18,
+                                          "height": 18,
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 9,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "chvA4",
+                                              "name": "Expand chevron",
+                                              "width": 11,
+                                              "height": 11,
+                                              "library": "lucide",
+                                              "icon": "chevron-up",
+                                              "fill": "$color-brand"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "D0qpd",
+                                          "name": "External badge",
+                                          "height": 20,
+                                          "fill": "$color-status-warn-bg",
+                                          "cornerRadius": 10,
+                                          "padding": [
+                                            0,
+                                            6
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "w5mGp",
+                                              "name": "External",
+                                              "fill": "$color-status-warn-text",
+                                              "fontFamily": "$font-sans",
+                                              "fontSize": 11,
+                                              "fontWeight": "500",
+                                              "content": "External"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "name": "Edit action",
+                                          "height": 22,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 4,
+                                          "padding": [
+                                            2,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "width": 12,
+                                              "height": 12,
+                                              "library": "lucide",
+                                              "icon": "pencil",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "Edit"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "hUUiP",
+                                      "name": "r2c2",
+                                      "width": 140,
+                                      "height": "fill_container",
+                                      "gap": 6,
+                                      "padding": [
+                                        0,
+                                        12
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "LolAz",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal",
+                                          "content": "GitHub repo"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "0XTGl",
+                                      "name": "r2c3",
+                                      "width": 220,
+                                      "height": "fill_container",
+                                      "padding": [
+                                        0,
+                                        12
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "MSw9l",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal",
+                                          "content": "3 members"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "f8HxY",
+                                      "name": "r2c4",
+                                      "width": 120,
+                                      "height": "fill_container",
+                                      "padding": [
+                                        0,
+                                        12
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "gHppr",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "86h"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "bwezp",
+                                      "name": "r2c5",
+                                      "width": 120,
+                                      "height": "fill_container",
+                                      "padding": [
+                                        0,
+                                        12
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "9wydf",
+                                          "name": "vis2",
+                                          "fill": "$color-status-warn-bg",
+                                          "cornerRadius": "$radius-sm",
+                                          "padding": [
+                                            4,
+                                            8
+                                          ],
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "P6lZI",
+                                              "fill": "$color-status-warn-text",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "Private"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
                                   "id": "UD9Ym",
-                                  "x": 0,
-                                  "y": 144,
                                   "name": "projectSettings",
-                                  "enabled": false,
-                                  "width": 1132,
+                                  "width": "fill_container",
                                   "stroke": "$color-divider",
                                   "strokeWidth": {
                                     "top": 1
@@ -27281,174 +27539,57 @@
                                         },
                                         {
                                           "type": "frame",
-                                          "id": "H0rt2",
-                                          "name": "visibilitySelectWrap",
-                                          "width": 180,
+                                          "width": "fill_container",
                                           "layout": "vertical",
                                           "gap": 6,
+                                          "name": "managerSelectWrap",
                                           "children": [
                                             {
                                               "type": "text",
-                                              "id": "m2guYz",
                                               "fill": "$color-text-dark",
                                               "fontFamily": "Inter",
-                                              "fontSize": 12,
-                                              "fontWeight": "500",
-                                              "content": "Visibility"
+                                              "fontSize": 13,
+                                              "fontWeight": "600",
+                                              "content": "Project manager"
                                             },
                                             {
                                               "type": "frame",
-                                              "id": "R3Mox9",
-                                              "name": "visibilitySelect",
+                                              "width": "fill_container",
                                               "height": 38,
                                               "stroke": "$color-divider",
                                               "strokeWidth": 1,
                                               "strokeAlignment": "inner",
                                               "fill": "$color-surface",
-                                              "cornerRadius": 6,
+                                              "cornerRadius": "$radius-sm",
                                               "padding": [
                                                 0,
                                                 12
                                               ],
+                                              "alignItems": "center",
                                               "justifyContent": "space_between",
-                                              "alignItems": "center",
-                                              "children": [
-                                                {
-                                                  "type": "text",
-                                                  "id": "k9hn2C",
-                                                  "fill": "$color-text-dark",
-                                                  "fontFamily": "Inter",
-                                                  "fontSize": 14,
-                                                  "fontWeight": "500",
-                                                  "content": "Public"
-                                                },
-                                                {
-                                                  "type": "text",
-                                                  "id": "GXXVd",
-                                                  "fill": "#5D2B85",
-                                                  "fontFamily": "Inter",
-                                                  "fontSize": 12,
-                                                  "fontWeight": "500",
-                                                  "content": "AutoComplete"
-                                                }
-                                              ]
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "l0f5PC",
-                                          "name": "billableSelectWrap",
-                                          "width": 200,
-                                          "layout": "vertical",
-                                          "gap": 6,
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "ISI49",
-                                              "name": "billableLabel",
-                                              "fill": "#1A1A1A",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 13,
-                                              "fontWeight": "500",
-                                              "content": "New task billable default"
-                                            },
-                                            {
-                                              "type": "frame",
-                                              "id": "uRP2B",
-                                              "name": "billableInput",
-                                              "width": "fill_container",
-                                              "height": 38,
-                                              "stroke": "#EEEEEE",
-                                              "strokeWidth": 1,
-                                              "strokeAlignment": "inner",
-                                              "fill": "#FFFFFF",
-                                              "cornerRadius": 6,
-                                              "gap": 10,
-                                              "padding": [
-                                                0,
-                                                12
-                                              ],
-                                              "alignItems": "center",
                                               "children": [
                                                 {
                                                   "type": "frame",
-                                                  "id": "wYzaI",
-                                                  "name": "billableCheck",
-                                                  "width": 16,
-                                                  "height": 16,
-                                                  "fill": "#5D2B85",
-                                                  "cornerRadius": 4
-                                                },
-                                                {
-                                                  "type": "text",
-                                                  "id": "H1GOhV",
-                                                  "name": "billableText",
-                                                  "fill": "#1A1A1A",
-                                                  "fontFamily": "Inter",
-                                                  "fontSize": 14,
-                                                  "fontWeight": "500",
-                                                  "content": "Billable by default"
-                                                }
-                                              ]
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "rndK8w2",
-                                          "name": "roundingStepWrap",
-                                          "width": 250,
-                                          "layout": "vertical",
-                                          "gap": 6,
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "rndL3p7",
-                                              "name": "roundingStepLabel",
-                                              "fill": "#1A1A1A",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 13,
-                                              "fontWeight": "500",
-                                              "content": "Time rounding step"
-                                            },
-                                            {
-                                              "type": "frame",
-                                              "id": "rndS6v4",
-                                              "name": "roundingStepSelect",
-                                              "width": "fill_container",
-                                              "height": 38,
-                                              "stroke": "#EEEEEE",
-                                              "strokeWidth": 1,
-                                              "strokeAlignment": "inner",
-                                              "fill": "#FFFFFF",
-                                              "cornerRadius": 6,
-                                              "padding": [
-                                                0,
-                                                12
-                                              ],
-                                              "justifyContent": "space_between",
-                                              "alignItems": "center",
-                                              "children": [
-                                                {
-                                                  "type": "text",
-                                                  "id": "rndV9b1",
-                                                  "name": "roundingStepValue",
-                                                  "fill": "#1A1A1A",
-                                                  "fontFamily": "Inter",
-                                                  "fontSize": 14,
-                                                  "fontWeight": "500",
-                                                  "content": "Inherit from workspace (1 min)"
+                                                  "gap": 8,
+                                                  "alignItems": "center",
+                                                  "children": [
+                                                    {
+                                                      "type": "text",
+                                                      "fill": "$color-text-dark",
+                                                      "fontFamily": "Inter",
+                                                      "fontSize": 14,
+                                                      "fontWeight": "500",
+                                                      "content": "Alexey T."
+                                                    }
+                                                  ]
                                                 },
                                                 {
                                                   "type": "icon",
-                                                  "id": "rndC5m8",
-                                                  "name": "roundingStepChevron",
                                                   "width": 16,
                                                   "height": 16,
                                                   "library": "lucide",
                                                   "icon": "chevron-down",
-                                                  "fill": "#666666"
+                                                  "fill": "$color-text-muted"
                                                 }
                                               ]
                                             }
@@ -27489,246 +27630,6 @@
                                               "fontSize": 13,
                                               "fontWeight": "600",
                                               "content": "Archive project"
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "xMII9",
-                                          "name": "cancelBtn",
-                                          "stroke": "$color-divider",
-                                          "strokeWidth": 1,
-                                          "strokeAlignment": "inner",
-                                          "fill": "$color-surface",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            8,
-                                            14
-                                          ],
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "e5mbVg",
-                                              "fill": "$color-text-dark",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 13,
-                                              "fontWeight": "500",
-                                              "content": "Cancel"
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "Fq21c",
-                                          "name": "saveBtn",
-                                          "fill": "$color-brand",
-                                          "cornerRadius": 6,
-                                          "padding": [
-                                            8,
-                                            14
-                                          ],
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "uRHed",
-                                              "fill": "$color-surface",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 13,
-                                              "fontWeight": "600",
-                                              "content": "Save"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "RJkxV",
-                                  "name": "row2",
-                                  "width": "fill_container",
-                                  "height": 56,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": {
-                                    "top": 1
-                                  },
-                                  "strokeLinejoin": "round",
-                                  "strokeAlignment": "inner",
-                                  "children": [
-                                    {
-                                      "type": "frame",
-                                      "id": "xNY1S",
-                                      "name": "r2c1",
-                                      "width": "fill_container",
-                                      "height": "fill_container",
-                                      "gap": 6,
-                                      "padding": [
-                                        0,
-                                        12
-                                      ],
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "tnkDf",
-                                          "fill": "#5D2B85",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 14,
-                                          "fontWeight": "600",
-                                          "content": "Billing API"
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "chbA4",
-                                          "name": "Expand chevron badge",
-                                          "width": 18,
-                                          "height": 18,
-                                          "fill": "$color-app-bg",
-                                          "cornerRadius": 9,
-                                          "justifyContent": "center",
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "icon",
-                                              "id": "chvA4",
-                                              "name": "Expand chevron",
-                                              "width": 11,
-                                              "height": 11,
-                                              "library": "lucide",
-                                              "icon": "chevron-down",
-                                              "fill": "$color-text-muted"
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "type": "frame",
-                                          "id": "D0qpd",
-                                          "name": "External badge",
-                                          "height": 20,
-                                          "fill": "$color-status-warn-bg",
-                                          "cornerRadius": 10,
-                                          "padding": [
-                                            0,
-                                            6
-                                          ],
-                                          "alignItems": "center",
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "w5mGp",
-                                              "name": "External",
-                                              "fill": "$color-status-warn-text",
-                                              "fontFamily": "$font-sans",
-                                              "fontSize": 11,
-                                              "fontWeight": "500",
-                                              "content": "External"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "hUUiP",
-                                      "name": "r2c2",
-                                      "width": 140,
-                                      "height": "fill_container",
-                                      "gap": 6,
-                                      "padding": [
-                                        0,
-                                        12
-                                      ],
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "LolAz",
-                                          "fill": "$color-text-muted",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal",
-                                          "content": "GitHub repo"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "0XTGl",
-                                      "name": "r2c3",
-                                      "width": 220,
-                                      "height": "fill_container",
-                                      "padding": [
-                                        0,
-                                        12
-                                      ],
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "MSw9l",
-                                          "fill": "$color-text-muted",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "normal",
-                                          "content": "3 members"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "f8HxY",
-                                      "name": "r2c4",
-                                      "width": 120,
-                                      "height": "fill_container",
-                                      "padding": [
-                                        0,
-                                        12
-                                      ],
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "text",
-                                          "id": "gHppr",
-                                          "fill": "$color-text-dark",
-                                          "fontFamily": "Inter",
-                                          "fontSize": 13,
-                                          "fontWeight": "600",
-                                          "content": "86h"
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "type": "frame",
-                                      "id": "bwezp",
-                                      "name": "r2c5",
-                                      "width": 120,
-                                      "height": "fill_container",
-                                      "padding": [
-                                        0,
-                                        12
-                                      ],
-                                      "alignItems": "center",
-                                      "children": [
-                                        {
-                                          "type": "frame",
-                                          "id": "9wydf",
-                                          "name": "vis2",
-                                          "fill": "$color-status-warn-bg",
-                                          "cornerRadius": "$radius-sm",
-                                          "padding": [
-                                            4,
-                                            8
-                                          ],
-                                          "children": [
-                                            {
-                                              "type": "text",
-                                              "id": "P6lZI",
-                                              "fill": "$color-status-warn-text",
-                                              "fontFamily": "Inter",
-                                              "fontSize": 12,
-                                              "fontWeight": "600",
-                                              "content": "Private"
                                             }
                                           ]
                                         }
@@ -27816,6 +27717,40 @@
                                               "fontSize": 11,
                                               "fontWeight": "500",
                                               "content": "Archived"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "name": "Edit action",
+                                          "height": 22,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 4,
+                                          "padding": [
+                                            2,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "width": 12,
+                                              "height": 12,
+                                              "library": "lucide",
+                                              "icon": "pencil",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "Edit"
                                             }
                                           ]
                                         }
@@ -28823,6 +28758,14 @@
                               "fontWeight": "600",
                               "content": "Project Orion",
                               "textGrowth": "fixed-width"
+                            },
+                            {
+                              "type": "icon",
+                              "width": 12,
+                              "height": 12,
+                              "library": "lucide",
+                              "icon": "chevron-down",
+                              "fill": "$color-text-muted"
                             }
                           ]
                         },
@@ -29012,6 +28955,14 @@
                                   "content": "External"
                                 }
                               ]
+                            },
+                            {
+                              "type": "icon",
+                              "width": 12,
+                              "height": 12,
+                              "library": "lucide",
+                              "icon": "chevron-up",
+                              "fill": "$color-brand"
                             }
                           ]
                         },
@@ -29140,6 +29091,280 @@
                                   "fill": "$color-text-muted"
                                 }
                               ]
+                            },
+                            {
+                              "type": "frame",
+                              "name": "Edit project tooltip",
+                              "layoutPosition": "absolute",
+                              "width": 118,
+                              "x": 196,
+                              "y": -36,
+                              "fill": "$color-text-dark",
+                              "cornerRadius": 6,
+                              "padding": [
+                                8,
+                                10
+                              ],
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-surface",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "normal",
+                                  "content": "Edit project"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "name": "projectSettings",
+                          "width": "fill_container",
+                          "layout": "vertical",
+                          "gap": 10,
+                          "fill": "$color-app-bg",
+                          "cornerRadius": "$radius-sm",
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "padding": 12,
+                          "children": [
+                            {
+                              "type": "text",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600",
+                              "content": "Project settings"
+                            },
+                            {
+                              "type": "frame",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 6,
+                              "name": "membersAutocompleteWrap",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "500",
+                                  "content": "Select members"
+                                },
+                                {
+                                  "type": "frame",
+                                  "width": "fill_container",
+                                  "height": 38,
+                                  "stroke": "$color-divider",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-surface",
+                                  "cornerRadius": "$radius-sm",
+                                  "padding": [
+                                    0,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "gap": 6,
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "width": "fill_container",
+                                      "gap": 6,
+                                      "alignItems": "center",
+                                      "name": "Selected member chips and search",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "name": "Alexey T. chip",
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 12,
+                                          "gap": 5,
+                                          "padding": [
+                                            3,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "Alexey T."
+                                            },
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "×"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "name": "Nina K. chip",
+                                          "fill": "$color-accent-tint",
+                                          "cornerRadius": 12,
+                                          "gap": 5,
+                                          "padding": [
+                                            3,
+                                            8
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "Nina K."
+                                            },
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 12,
+                                              "fontWeight": "600",
+                                              "content": "×"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "icon",
+                                          "width": 13,
+                                          "height": 13,
+                                          "library": "lucide",
+                                          "icon": "search",
+                                          "fill": "$color-text-muted"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Search..."
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "width": 16,
+                                      "height": 16,
+                                      "library": "lucide",
+                                      "icon": "chevron-down",
+                                      "fill": "$color-text-muted"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 6,
+                              "name": "managerSelectWrap",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "Project manager"
+                                },
+                                {
+                                  "type": "frame",
+                                  "width": "fill_container",
+                                  "height": 38,
+                                  "stroke": "$color-divider",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-surface",
+                                  "cornerRadius": "$radius-sm",
+                                  "padding": [
+                                    0,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "justifyContent": "space_between",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 14,
+                                          "fontWeight": "500",
+                                          "content": "Alexey T."
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "width": 16,
+                                      "height": 16,
+                                      "library": "lucide",
+                                      "icon": "chevron-down",
+                                      "fill": "$color-text-muted"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "name": "settingsFooter",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "name": "archiveProjectButton",
+                                  "stroke": "$color-destructive",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-surface",
+                                  "cornerRadius": "$radius-sm",
+                                  "gap": 6,
+                                  "padding": [
+                                    6,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "icon",
+                                      "width": 14,
+                                      "height": 14,
+                                      "library": "lucide",
+                                      "icon": "archive",
+                                      "fill": "$color-destructive",
+                                      "name": "archive"
+                                    },
+                                    {
+                                      "type": "text",
+                                      "fill": "$color-destructive",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 12,
+                                      "fontWeight": "600",
+                                      "content": "Archive project"
+                                    }
+                                  ]
+                                }
+                              ]
                             }
                           ]
                         }
@@ -29201,6 +29426,14 @@
                                   "content": "Archived"
                                 }
                               ]
+                            },
+                            {
+                              "type": "icon",
+                              "width": 12,
+                              "height": 12,
+                              "library": "lucide",
+                              "icon": "chevron-down",
+                              "fill": "$color-text-muted"
                             }
                           ]
                         },
@@ -120719,6 +120952,1873 @@
                       ]
                     }
                   ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "psd1",
+          "x": 19000,
+          "y": 0,
+          "name": "Project settings page — Desktop",
+          "width": 1440,
+          "height": 900,
+          "fill": "$color-surface",
+          "layout": "vertical",
+          "clip": true,
+          "children": [
+            {
+              "type": "frame",
+              "id": "psd2",
+              "name": "topbar",
+              "width": "fill_container",
+              "height": 64,
+              "stroke": "$color-divider",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeLinejoin": "round",
+              "strokeAlignment": "inner",
+              "fill": "$color-surface",
+              "padding": [
+                0,
+                24
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "psd3",
+                  "name": "brand",
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "psd4",
+                      "name": "logo",
+                      "width": 32,
+                      "height": 32,
+                      "fill": "$color-accent-tint",
+                      "cornerRadius": 10,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "psd5",
+                          "fill": "$color-brand",
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "600",
+                          "content": "GT"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd6",
+                      "name": "brandText",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "psd7",
+                          "name": "appName",
+                          "fill": "#1A1A1A",
+                          "fontFamily": "Inter",
+                          "fontSize": 16,
+                          "fontWeight": "600",
+                          "content": "GiTiempo Admin"
+                        },
+                        {
+                          "type": "text",
+                          "id": "psd8",
+                          "name": "crumbSeparator",
+                          "fill": "#999999",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "content": "/"
+                        },
+                        {
+                          "type": "text",
+                          "id": "psd9",
+                          "name": "pageName",
+                          "fill": "#1A1A1A",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Project settings"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "psd10",
+                  "name": "right",
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "psd11",
+                      "name": "Workspace role",
+                      "fill": "$color-text-muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "500",
+                      "content": "Workspace admin"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd12",
+                      "name": "avatar",
+                      "width": 32,
+                      "height": 32,
+                      "fill": "$color-accent-tint",
+                      "cornerRadius": 16,
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "psd13",
+                          "fill": "$color-brand",
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "600",
+                          "content": "AT"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "psd14",
+              "name": "main",
+              "width": "fill_container",
+              "height": "fill_container",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "psd15",
+                  "name": "sidebar",
+                  "height": "fill_container",
+                  "stroke": "$color-divider",
+                  "strokeWidth": {
+                    "right": 1
+                  },
+                  "strokeLinejoin": "round",
+                  "strokeAlignment": "inner",
+                  "fill": "$color-surface",
+                  "layout": "vertical",
+                  "gap": 4,
+                  "padding": [
+                    16,
+                    0
+                  ],
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "psd16",
+                      "name": "nav1",
+                      "height": 44,
+                      "padding": [
+                        0,
+                        0
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "psd17",
+                          "name": "Dashboard icon",
+                          "width": 20,
+                          "height": 20,
+                          "library": "lucide",
+                          "icon": "layout-dashboard",
+                          "fill": "$color-text-muted"
+                        }
+                      ],
+                      "justifyContent": "center"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd18",
+                      "name": "nav2",
+                      "height": 44,
+                      "padding": [
+                        0,
+                        0
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "psd19",
+                          "name": "Reports icon",
+                          "width": 20,
+                          "height": 20,
+                          "library": "lucide",
+                          "icon": "chart-column",
+                          "fill": "$color-text-muted"
+                        }
+                      ],
+                      "justifyContent": "center"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd20",
+                      "name": "nav3",
+                      "height": 44,
+                      "padding": [
+                        0,
+                        0
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "psd21",
+                          "name": "Invoices icon",
+                          "width": 20,
+                          "height": 20,
+                          "library": "lucide",
+                          "icon": "receipt-text",
+                          "fill": "$color-text-muted"
+                        }
+                      ],
+                      "justifyContent": "center"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd22",
+                      "name": "nav4",
+                      "height": 44,
+                      "padding": [
+                        0,
+                        0
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "psd23",
+                          "name": "Members icon",
+                          "width": 20,
+                          "height": 20,
+                          "library": "lucide",
+                          "icon": "users",
+                          "fill": "$color-text-muted"
+                        }
+                      ],
+                      "justifyContent": "center"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd24",
+                      "name": "nav5",
+                      "height": 44,
+                      "stroke": "$color-brand",
+                      "strokeWidth": {
+                        "left": 3
+                      },
+                      "strokeLinejoin": "round",
+                      "strokeAlignment": "inner",
+                      "fill": "$color-accent-tint",
+                      "padding": [
+                        0,
+                        0
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "psd25",
+                          "name": "Projects icon",
+                          "width": 20,
+                          "height": 20,
+                          "library": "lucide",
+                          "icon": "folder-kanban",
+                          "fill": "$color-brand"
+                        }
+                      ],
+                      "justifyContent": "center"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "psd26",
+                      "name": "nav6",
+                      "height": 44,
+                      "padding": [
+                        0,
+                        0
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "psd27",
+                          "name": "Settings icon",
+                          "width": 20,
+                          "height": 20,
+                          "library": "lucide",
+                          "icon": "settings",
+                          "fill": "$color-text-muted"
+                        }
+                      ],
+                      "justifyContent": "center"
+                    }
+                  ],
+                  "width": 80
+                },
+                {
+                  "type": "frame",
+                  "id": "psd28",
+                  "name": "content",
+                  "width": "fill_container",
+                  "height": "fill_container",
+                  "fill": "$color-app-bg",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "padding": 24,
+                  "children": [
+                    {
+                      "type": "text",
+                      "fill": "$color-text-muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "content": "← Back to projects",
+                      "name": "backLink"
+                    },
+                    {
+                      "type": "frame",
+                      "name": "settingsBody",
+                      "width": "fill_container",
+                      "gap": 24,
+                      "justifyContent": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "name": "formColumn",
+                          "width": 640,
+                          "layout": "vertical",
+                          "gap": 10,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "name": "settingsFormCard",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 12,
+                              "fill": "$color-surface",
+                              "cornerRadius": "$radius-lg",
+                              "padding": 16,
+                              "children": [
+                                {
+                                  "type": "frame",
+                                  "name": "settingsHeader",
+                                  "width": "fill_container",
+                                  "layout": "vertical",
+                                  "gap": 4,
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "fill": "$color-text-dark",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 18,
+                                      "fontWeight": "600",
+                                      "content": "Project settings"
+                                    },
+                                    {
+                                      "type": "text",
+                                      "fill": "$color-text-muted",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 13,
+                                      "fontWeight": "normal",
+                                      "content": "Project Orion"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "name": "settingsFields",
+                                  "width": "fill_container",
+                                  "layout": "vertical",
+                                  "gap": 10,
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 6,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "Project name"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "padding": [
+                                            0,
+                                            12
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-text-dark",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 14,
+                                              "fontWeight": "500",
+                                              "content": "Project Orion"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 6,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "Description"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "width": "fill_container",
+                                          "height": 70,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "padding": [
+                                            10,
+                                            12
+                                          ],
+                                          "layout": "vertical",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-text-dark",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Customer reporting portal for monthly billing and exports.",
+                                              "width": "fill_container",
+                                              "textGrowth": "fixed-width"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "Up to 2000 characters.",
+                                          "width": "fill_container",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 6,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "Color"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "gap": 8,
+                                          "alignItems": "center",
+                                          "name": "colorRow",
+                                          "children": [
+                                            {
+                                              "type": "frame",
+                                              "name": "colorSwatch",
+                                              "width": 20,
+                                              "height": 20,
+                                              "fill": "#5D2B85",
+                                              "cornerRadius": 6
+                                            },
+                                            {
+                                              "type": "frame",
+                                              "cornerRadius": "$radius-sm",
+                                              "padding": [
+                                                5,
+                                                10
+                                              ],
+                                              "gap": 8,
+                                              "alignItems": "center",
+                                              "stroke": "$color-divider",
+                                              "strokeWidth": 1,
+                                              "strokeAlignment": "inner",
+                                              "fill": "$color-surface",
+                                              "children": [
+                                                {
+                                                  "type": "text",
+                                                  "fill": "$color-text-dark",
+                                                  "fontFamily": "Inter",
+                                                  "fontSize": 12,
+                                                  "fontWeight": "500",
+                                                  "content": "Clear color"
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "width": 192,
+                                      "layout": "vertical",
+                                      "gap": 6,
+                                      "name": "visibilityWrap",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "Visibility"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "padding": [
+                                            0,
+                                            12
+                                          ],
+                                          "alignItems": "center",
+                                          "justifyContent": "space_between",
+                                          "children": [
+                                            {
+                                              "type": "frame",
+                                              "gap": 8,
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "text",
+                                                  "fill": "$color-text-dark",
+                                                  "fontFamily": "Inter",
+                                                  "fontSize": 14,
+                                                  "fontWeight": "500",
+                                                  "content": "Public"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 6,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "New task billable default"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 10,
+                                          "padding": [
+                                            0,
+                                            12
+                                          ],
+                                          "alignItems": "center",
+                                          "name": "billableInput",
+                                          "children": [
+                                            {
+                                              "type": "frame",
+                                              "name": "billableCheck",
+                                              "width": 16,
+                                              "height": 16,
+                                              "fill": "$color-brand",
+                                              "cornerRadius": 4
+                                            },
+                                            {
+                                              "type": "text",
+                                              "fill": "$color-text-dark",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 14,
+                                              "fontWeight": "500",
+                                              "content": "Billable by default"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "New tasks in this project inherit this value unless changed later.",
+                                          "width": "fill_container",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "width": "fill_container",
+                                      "layout": "vertical",
+                                      "gap": 6,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "Time rounding step"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "strokeAlignment": "inner",
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "padding": [
+                                            0,
+                                            12
+                                          ],
+                                          "alignItems": "center",
+                                          "justifyContent": "space_between",
+                                          "children": [
+                                            {
+                                              "type": "frame",
+                                              "gap": 8,
+                                              "alignItems": "center",
+                                              "children": [
+                                                {
+                                                  "type": "text",
+                                                  "fill": "$color-text-dark",
+                                                  "fontFamily": "Inter",
+                                                  "fontSize": 14,
+                                                  "fontWeight": "500",
+                                                  "content": "Inherit from workspace (1 min)"
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "normal",
+                                          "content": "New time entries are rounded to this step. Inherit follows the workspace default (1 min).",
+                                          "width": "fill_container",
+                                          "textGrowth": "fixed-width"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "name": "settingsActions",
+                                  "justifyContent": "end",
+                                  "gap": 8,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "cornerRadius": "$radius-sm",
+                                      "padding": [
+                                        8,
+                                        14
+                                      ],
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "stroke": "$color-divider",
+                                      "strokeWidth": 1,
+                                      "strokeAlignment": "inner",
+                                      "fill": "$color-surface",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-dark",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "500",
+                                          "content": "Cancel"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "cornerRadius": "$radius-sm",
+                                      "padding": [
+                                        8,
+                                        14
+                                      ],
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "fill": "$color-brand",
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-surface",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "600",
+                                          "content": "Save"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "fill": "$color-text-muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal",
+                              "content": "Rounding options: Inherit from workspace (1 min), then 1, 5, 10, 15, 30 and 60 minutes.",
+                              "width": "fill_container",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "name": "statesColumn",
+                          "width": 320,
+                          "layout": "vertical",
+                          "gap": 12,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "name": "GitHub-sourced project",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 8,
+                              "fill": "$color-surface",
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "cornerRadius": "$radius-lg",
+                              "padding": 12,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "GitHub-sourced project"
+                                },
+                                {
+                                  "type": "frame",
+                                  "width": "fill_container",
+                                  "height": 38,
+                                  "stroke": "$color-divider",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-app-bg",
+                                  "cornerRadius": "$radius-sm",
+                                  "padding": [
+                                    0,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "fill": "$color-text-dark",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 14,
+                                      "fontWeight": "500",
+                                      "content": "Project Orion"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-muted",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "normal",
+                                  "content": "GitHub project names cannot be changed in GiTiempo.",
+                                  "width": "fill_container",
+                                  "textGrowth": "fixed-width"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "name": "External-reference project",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 8,
+                              "fill": "$color-surface",
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "cornerRadius": "$radius-lg",
+                              "padding": 12,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "External-reference project"
+                                },
+                                {
+                                  "type": "frame",
+                                  "width": "fill_container",
+                                  "height": 38,
+                                  "stroke": null,
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-app-bg",
+                                  "cornerRadius": "$radius-sm",
+                                  "padding": [
+                                    0,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "justifyContent": "space_between",
+                                  "children": [
+                                    {
+                                      "type": "frame",
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "library": "lucide",
+                                          "icon": "lock",
+                                          "fill": "$color-text-muted"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 14,
+                                          "fontWeight": "500",
+                                          "content": "Private"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "width": 16,
+                                      "height": 16,
+                                      "library": "lucide",
+                                      "icon": "chevron-down",
+                                      "fill": "$color-text-muted"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-muted",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "normal",
+                                  "content": "External projects are private.",
+                                  "width": "fill_container",
+                                  "textGrowth": "fixed-width"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "name": "409 name conflict",
+                              "width": "fill_container",
+                              "layout": "vertical",
+                              "gap": 8,
+                              "fill": "$color-surface",
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "cornerRadius": "$radius-lg",
+                              "padding": 12,
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600",
+                                  "content": "409 name conflict"
+                                },
+                                {
+                                  "type": "frame",
+                                  "width": "fill_container",
+                                  "height": 38,
+                                  "stroke": "$color-status-error-text",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "fill": "$color-surface",
+                                  "cornerRadius": "$radius-sm",
+                                  "padding": [
+                                    0,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "fill": "$color-text-dark",
+                                      "fontFamily": "Inter",
+                                      "fontSize": 14,
+                                      "fontWeight": "500",
+                                      "content": "Project Orion"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "text",
+                                  "fill": "$color-status-error-text",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "normal",
+                                  "content": "Project name \"Project Orion\" already exists",
+                                  "width": "fill_container",
+                                  "textGrowth": "fixed-width"
+                                },
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-muted",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "normal",
+                                  "content": "Other fields keep their entered values.",
+                                  "width": "fill_container",
+                                  "textGrowth": "fixed-width"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "fill": "$color-text-muted",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "normal",
+                              "content": "Loading shows a form skeleton; load failures show a retryable \"Failed to load project\" error surface.",
+                              "width": "fill_container",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "context": "Admin full-page Project settings screen (mirrors ProjectEditView): back link, header, general-info form, Save/Cancel, plus state notes for the GitHub name lock, external-reference visibility lock and 409 conflict."
+        },
+        {
+          "type": "frame",
+          "id": "psm168",
+          "x": 20600,
+          "y": 0,
+          "name": "Project settings page — Mobile",
+          "context": "Admin Project settings page below 640px: bottom nav, stacked full-width form with Save/Cancel, plus the GitHub name lock, external-reference visibility lock and 409 conflict states.",
+          "width": 375,
+          "fill": "$color-app-bg",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 12,
+          "padding": 16,
+          "children": [
+            {
+              "type": "frame",
+              "id": "psm169",
+              "name": "Mobile topbar",
+              "width": "fill_container",
+              "height": 48,
+              "gap": 12,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "psm170",
+                  "name": "Projects breadcrumb",
+                  "width": "fill_container",
+                  "height": 20,
+                  "fill": "$color-text-dark",
+                  "fontFamily": "Inter",
+                  "fontSize": 14,
+                  "fontWeight": "600",
+                  "content": "GiTiempo / Project settings",
+                  "textGrowth": "fixed-width-height"
+                },
+                {
+                  "type": "frame",
+                  "id": "psm171",
+                  "name": "Open account menu",
+                  "context": "Action: Open account menu. Accessible name and tooltip: Open account menu. Keyboard reachable; visible focus; restore focus when closing a dialog.",
+                  "width": 38,
+                  "height": 38,
+                  "stroke": "$color-divider",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "fill": "$color-surface",
+                  "cornerRadius": "$radius-sm",
+                  "gap": 8,
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "psm172",
+                      "name": "circle-user-round",
+                      "width": 16,
+                      "height": 16,
+                      "library": "lucide",
+                      "icon": "circle-user-round",
+                      "fill": "$color-brand"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "fill": "$color-text-muted",
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "600",
+              "content": "← Back to projects",
+              "name": "backLink"
+            },
+            {
+              "type": "frame",
+              "name": "settingsFormCard",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 10,
+              "fill": "$color-surface",
+              "cornerRadius": "$radius-lg",
+              "stroke": "$color-divider",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": 16,
+              "children": [
+                {
+                  "type": "frame",
+                  "name": "settingsHeader",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 4,
+                  "children": [
+                    {
+                      "type": "text",
+                      "fill": "$color-text-dark",
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "600",
+                      "content": "Project settings"
+                    },
+                    {
+                      "type": "text",
+                      "fill": "$color-text-muted",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "normal",
+                      "content": "Project Orion"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "name": "settingsFields",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Project name"
+                        },
+                        {
+                          "type": "frame",
+                          "width": "fill_container",
+                          "height": 38,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "500",
+                              "content": "Project Orion"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Description"
+                        },
+                        {
+                          "type": "frame",
+                          "width": "fill_container",
+                          "height": 70,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "layout": "vertical",
+                          "children": [
+                            {
+                              "type": "text",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "normal",
+                              "content": "Customer reporting portal for monthly billing and exports.",
+                              "width": "fill_container",
+                              "textGrowth": "fixed-width"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "fill": "$color-text-muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "Up to 2000 characters.",
+                          "width": "fill_container",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Color"
+                        },
+                        {
+                          "type": "frame",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "name": "colorRow",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "name": "colorSwatch",
+                              "width": 20,
+                              "height": 20,
+                              "fill": "#5D2B85",
+                              "cornerRadius": 6
+                            },
+                            {
+                              "type": "frame",
+                              "cornerRadius": "$radius-sm",
+                              "padding": [
+                                5,
+                                10
+                              ],
+                              "gap": 8,
+                              "alignItems": "center",
+                              "stroke": "$color-divider",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "fill": "$color-surface",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12,
+                                  "fontWeight": "500",
+                                  "content": "Clear color"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Visibility"
+                        },
+                        {
+                          "type": "frame",
+                          "width": "fill_container",
+                          "height": 38,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "justifyContent": "space_between",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "500",
+                                  "content": "Public"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "chevron-down",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "New task billable default"
+                        },
+                        {
+                          "type": "frame",
+                          "width": "fill_container",
+                          "height": 38,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "gap": 10,
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "name": "billableInput",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "name": "billableCheck",
+                              "width": 16,
+                              "height": 16,
+                              "fill": "$color-brand",
+                              "cornerRadius": 4
+                            },
+                            {
+                              "type": "text",
+                              "fill": "$color-text-dark",
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "500",
+                              "content": "Billable by default"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "fill": "$color-text-muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "New tasks in this project inherit this value unless changed later.",
+                          "width": "fill_container",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Time rounding step"
+                        },
+                        {
+                          "type": "frame",
+                          "width": "fill_container",
+                          "height": 38,
+                          "stroke": "$color-divider",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "fill": "$color-surface",
+                          "cornerRadius": "$radius-sm",
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "justifyContent": "space_between",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "fill": "$color-text-dark",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "500",
+                                  "content": "Inherit from workspace (1 min)"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "icon",
+                              "width": 16,
+                              "height": 16,
+                              "library": "lucide",
+                              "icon": "chevron-down",
+                              "fill": "$color-text-muted"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "fill": "$color-text-muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "normal",
+                          "content": "New time entries are rounded to this step. Inherit follows the workspace default (1 min).",
+                          "width": "fill_container",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "name": "settingsActions",
+                  "justifyContent": "end",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "cornerRadius": "$radius-sm",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "gap": 8,
+                      "alignItems": "center",
+                      "stroke": "$color-divider",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "fill": "$color-surface",
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-text-dark",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "content": "Cancel"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "cornerRadius": "$radius-sm",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "gap": 8,
+                      "alignItems": "center",
+                      "fill": "$color-brand",
+                      "children": [
+                        {
+                          "type": "text",
+                          "fill": "$color-surface",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "content": "Save"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "name": "GitHub-sourced project",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 6,
+              "fill": "$color-surface",
+              "stroke": "$color-divider",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "cornerRadius": "$radius-sm",
+              "padding": 12,
+              "children": [
+                {
+                  "type": "text",
+                  "fill": "$color-text-dark",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "600",
+                  "content": "GitHub-sourced project"
+                },
+                {
+                  "type": "frame",
+                  "width": "fill_container",
+                  "height": 38,
+                  "stroke": "$color-divider",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "fill": "$color-app-bg",
+                  "cornerRadius": "$radius-sm",
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "fill": "$color-text-dark",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500",
+                      "content": "Project Orion"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "fill": "$color-text-muted",
+                  "fontFamily": "Inter",
+                  "fontSize": 11,
+                  "fontWeight": "normal",
+                  "content": "GitHub project names cannot be changed in GiTiempo.",
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "name": "External-reference project",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 6,
+              "fill": "$color-surface",
+              "stroke": "$color-divider",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "cornerRadius": "$radius-sm",
+              "padding": 12,
+              "children": [
+                {
+                  "type": "text",
+                  "fill": "$color-text-dark",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "600",
+                  "content": "External-reference project"
+                },
+                {
+                  "type": "frame",
+                  "width": "fill_container",
+                  "height": 38,
+                  "stroke": null,
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "fill": "$color-app-bg",
+                  "cornerRadius": "$radius-sm",
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "space_between",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "width": 14,
+                          "height": 14,
+                          "library": "lucide",
+                          "icon": "lock",
+                          "fill": "$color-text-muted"
+                        },
+                        {
+                          "type": "text",
+                          "fill": "$color-text-muted",
+                          "fontFamily": "Inter",
+                          "fontSize": 14,
+                          "fontWeight": "500",
+                          "content": "Private"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "icon",
+                      "width": 16,
+                      "height": 16,
+                      "library": "lucide",
+                      "icon": "chevron-down",
+                      "fill": "$color-text-muted"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "fill": "$color-text-muted",
+                  "fontFamily": "Inter",
+                  "fontSize": 11,
+                  "fontWeight": "normal",
+                  "content": "External projects are private.",
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "name": "409 name conflict",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 6,
+              "fill": "$color-surface",
+              "stroke": "$color-divider",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "cornerRadius": "$radius-sm",
+              "padding": 12,
+              "children": [
+                {
+                  "type": "text",
+                  "fill": "$color-text-dark",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "600",
+                  "content": "409 name conflict"
+                },
+                {
+                  "type": "frame",
+                  "width": "fill_container",
+                  "height": 38,
+                  "stroke": "$color-status-error-text",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "fill": "$color-surface",
+                  "cornerRadius": "$radius-sm",
+                  "padding": [
+                    0,
+                    12
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "fill": "$color-text-dark",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500",
+                      "content": "Project Orion"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "fill": "$color-status-error-text",
+                  "fontFamily": "Inter",
+                  "fontSize": 11,
+                  "fontWeight": "normal",
+                  "content": "Project name \"Project Orion\" already exists",
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "fill": "$color-text-muted",
+              "fontFamily": "Inter",
+              "fontSize": 11,
+              "fontWeight": "normal",
+              "content": "Loading shows a skeleton; load failures show a retryable \"Failed to load project\" error.",
+              "width": "fill_container",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "psm277",
+              "name": "Bottom navigation",
+              "width": "fill_container",
+              "height": 56,
+              "fill": "$color-surface",
+              "gap": 12,
+              "padding": 12,
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "icon",
+                  "id": "psm278",
+                  "name": "layout-dashboard",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "layout-dashboard",
+                  "fill": "$color-text-muted"
+                },
+                {
+                  "type": "icon",
+                  "id": "psm279",
+                  "name": "chart-column",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "chart-column",
+                  "fill": "$color-text-muted"
+                },
+                {
+                  "type": "icon",
+                  "id": "psm280",
+                  "name": "Time Entries",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "clock",
+                  "fill": "$color-text-muted"
+                },
+                {
+                  "type": "icon",
+                  "id": "psm281",
+                  "name": "receipt-text",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "receipt-text",
+                  "fill": "$color-text-muted"
+                },
+                {
+                  "type": "icon",
+                  "id": "psm282",
+                  "name": "users",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "users",
+                  "fill": "$color-text-muted"
+                },
+                {
+                  "type": "frame",
+                  "id": "psm283",
+                  "name": "Projects — active navigation item",
+                  "width": 32,
+                  "height": 32,
+                  "fill": "$color-accent-tint",
+                  "cornerRadius": "$radius-lg",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "icon",
+                      "id": "psm284",
+                      "name": "folder",
+                      "width": 18,
+                      "height": 18,
+                      "library": "lucide",
+                      "icon": "folder",
+                      "fill": "$color-brand"
+                    }
+                  ]
+                },
+                {
+                  "type": "icon",
+                  "id": "psm285",
+                  "name": "settings",
+                  "width": 16,
+                  "height": 16,
+                  "library": "lucide",
+                  "icon": "settings",
+                  "fill": "$color-text-muted"
                 }
               ]
             }
