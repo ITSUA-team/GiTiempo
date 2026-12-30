@@ -212,6 +212,15 @@ function clearColor(): void {
   projectEditForm.value?.setFieldValue('color', '');
 }
 
+// The form field stores '#RRGGBB' or the bare hex PrimeVue emits; the picker
+// preview needs the canonical '#'-prefixed form because it does not sync the
+// form-field value on its own.
+function toPickerColor(value: unknown): string | null {
+  return typeof value === 'string' && value
+    ? `#${value.replace(/^#/, '')}`
+    : null;
+}
+
 function isNameConflict(error: unknown): boolean {
   return (
     isApiErrorStatus(error, [409]) &&
@@ -419,6 +428,7 @@ async function handleSubmit({
                   input-id="project-color"
                   name="color"
                   data-testid="project-color"
+                  :model-value="toPickerColor($form.color?.value)"
                   :disabled="saving"
                 />
                 <Button

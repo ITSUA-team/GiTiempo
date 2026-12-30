@@ -151,6 +151,7 @@ function mountProjectEditView(
                   '<input :id="inputId" :name="name" type="checkbox" :checked="modelValue === true" :disabled="disabled === true" @change="$emit(\'update:modelValue\', !modelValue)" />',
               },
               ColorPicker: {
+                name: 'ColorPicker',
                 props: ['inputId', 'name', 'disabled', 'modelValue'],
                 template:
                   '<input :id="inputId" data-testid="project-color" :disabled="disabled === true" />',
@@ -162,36 +163,58 @@ function mountProjectEditView(
                 data() {
                   return { overrides: {} as Record<string, unknown> };
                 },
+                methods: {
+                  // Methods, not computeds: formValues is module-level test
+                  // state, so a cached computed would freeze it at mount time.
+                  values(): Record<string, unknown> {
+                    return {
+                      ...this.initialValues,
+                      ...formValues,
+                      ...this.overrides,
+                    };
+                  },
+                  submitPayload(): {
+                    valid: boolean;
+                    values: Record<string, unknown>;
+                  } {
+                    return { valid: submitValid, values: this.values() };
+                  },
+                  setFieldValue(field: string, value: unknown): void {
+                    this.overrides = { ...this.overrides, [field]: value };
+                  },
+                },
                 computed: {
-                  values() {
-                    return { ...this.initialValues, ...formValues, ...this.overrides };
-                  },
-                  submitPayload() {
-                    return { valid: submitValid, values: this.values };
-                  },
                   fieldStates() {
+                    const values = this.values();
                     const states: Record<
                       string,
-                      { invalid: boolean; error?: { message: string } }
-                    > = {
-                      color: { invalid: false },
-                      defaultBillableForTasks: { invalid: false },
-                      description: { invalid: false },
-                      name: { invalid: false },
-                      timeRoundingStepMinutes: { invalid: false },
-                      visibility: { invalid: false },
-                    };
-                    if (nameFieldState) states.name = nameFieldState;
+                      {
+                        invalid: boolean;
+                        value: unknown;
+                        error?: { message: string };
+                      }
+                    > = {};
+                    for (const key of [
+                      'color',
+                      'defaultBillableForTasks',
+                      'description',
+                      'name',
+                      'timeRoundingStepMinutes',
+                      'visibility',
+                    ]) {
+                      states[key] = { invalid: false, value: values[key] };
+                    }
+                    if (nameFieldState) {
+                      states.name = { ...states.name, ...nameFieldState };
+                    }
                     if (roundingFieldState) {
-                      states.timeRoundingStepMinutes = roundingFieldState;
+                      states.timeRoundingStepMinutes = {
+                        ...states.timeRoundingStepMinutes,
+                        ...roundingFieldState,
+                      };
                     }
 
                     return states;
-                  },
-                },
-                methods: {
-                  setFieldValue(field: string, value: unknown): void {
-                    this.overrides = { ...this.overrides, [field]: value };
                   },
                 },
                 template: `
@@ -200,7 +223,7 @@ function mountProjectEditView(
                     <button
                       data-testid="project-edit-form-submit"
                       type="button"
-                      @click="$emit('submit', submitPayload)"
+                      @click="$emit('submit', submitPayload())"
                     />
                   </form>
                 `,
@@ -408,6 +431,19 @@ describe('ProjectEditView', () => {
     wrapper.unmount();
   });
 
+  it('passes the loaded color to the picker preview', async () => {
+    testMocks.getProject.mockResolvedValue(
+      createDetailProject({ color: '#664646' }),
+    );
+    const wrapper = await flushLoaded(mountProjectEditView());
+
+    const picker = wrapper.findComponent({ name: 'ColorPicker' });
+    // The picker preview does not sync the form-field value on its own, so
+    // the view must hand it the canonical '#'-prefixed color.
+    expect(picker.props('modelValue')).toBe('#664646');
+    wrapper.unmount();
+  });
+
   it('sends only the changed fields on save and maps the inherit sentinel to null', async () => {
     formValues = { description: 'Team onboarding portal, updated' };
     const wrapper = await flushLoaded(mountProjectEditView());
@@ -492,10 +528,11 @@ describe('ProjectEditView', () => {
     ).toBe(true);
 
     const form = wrapper.getComponent({ name: 'Form' });
-    expect((form.vm.values as Record<string, unknown>).name).toBe('   ');
-    expect(
-      (form.vm.values as Record<string, unknown>).timeRoundingStepMinutes,
-    ).toBe(90);
+    const boundValues = (
+      form.vm.values as unknown as () => Record<string, unknown>
+    )();
+    expect(boundValues.name).toBe('   ');
+    expect(boundValues.timeRoundingStepMinutes).toBe(90);
     expect(testMocks.updateProject).not.toHaveBeenCalled();
     wrapper.unmount();
   });
@@ -639,7 +676,9 @@ describe('ProjectEditView', () => {
     expect(testMocks.errorToast).not.toHaveBeenCalled();
 
     const form = wrapper.getComponent({ name: 'Form' });
-    expect((form.vm.values as Record<string, unknown>).name).toBe('Taken Name');
+    expect(
+      (form.vm.values as unknown as () => Record<string, unknown>)().name,
+    ).toBe('Taken Name');
     wrapper.unmount();
   });
 
