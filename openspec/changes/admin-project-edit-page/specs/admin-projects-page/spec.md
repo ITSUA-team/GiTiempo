@@ -19,6 +19,12 @@ The projects table MUST provide an Edit action for each loaded project on both d
 - **THEN** the inline row expansion toggles for that project
 - **AND** the name selection does not navigate to the edit page
 
+#### Scenario: Edit action is available for archived projects
+
+- **GIVEN** the projects table has loaded project rows including an archived project
+- **WHEN** the admin invokes the Edit action of the archived project on the desktop row or the mobile record card
+- **THEN** the page navigates to that archived project's edit page
+
 ### Requirement: Add Project Form Sets Initial Project Defaults
 
 The Add Project form MUST let the creating admin set the project's initial default billable value for new tasks and the project's time rounding step, and MUST send both values with the project create request. Rounding inherits the workspace default when null, and no no-rounding option is offered because rounding is always active.
@@ -36,6 +42,31 @@ The Add Project form MUST let the creating admin set the project's initial defau
 - **AND** submitting the form sends the selected `timeRoundingStepMinutes` (null when inheriting) with the project create request
 
 ## MODIFIED Requirements
+
+### Requirement: Projects Table Is A Dumb Presentational Table
+
+The Projects table rendering component MUST NOT own project filtering, filtered-row derivation, expansion state, or project settings form rendering.
+
+#### Scenario: Projects page owns table view model
+
+- **GIVEN** the Projects page has loaded projects and workspace member data
+- **WHEN** the page renders the Projects table
+- **THEN** the page or a focused page composable derives the visible project table rows, filter options, empty-state copy, and expanded rows
+- **AND** the Projects table receives those values as props and emits updates or row intents without storing or deriving them internally
+
+#### Scenario: Projects table forwards presentational intents
+
+- **GIVEN** the Projects table renders prepared desktop rows or mobile cards
+- **WHEN** the admin changes a search/filter control or invokes Edit
+- **THEN** the table emits the corresponding filter update or row intent with the selected project
+- **AND** the table itself does not filter projects, toggle expansion, collapse rows, render project settings forms, call APIs, show toasts, or open confirmations
+
+#### Scenario: Projects table remains presentational after archive refactor
+
+- **WHEN** the Projects table is mounted for isolated component testing
+- **THEN** it can render supplied rows, filters, mobile cards, and row-expansion slots without providing admin API clients, auth stores, toast services, confirmation services, workspace member derivation, or project settings form components
+- **AND** Archive and Unarchive action labels, tooltips, active/archived action visibility, and filter behavior remain unchanged from the user's perspective
+- **AND** the Edit action becomes the dedicated edit-page entry point — the desktop trailing Edit action and the mobile Edit pencil navigate to the project's edit page instead of toggling expansion — while the project-name chevron keeps the existing row-expansion toggle behavior
 
 ### Requirement: Admin Can Inline-Edit Project Via Row Expansion
 
@@ -94,7 +125,7 @@ The admin Projects page MUST allow archiving active projects and unarchiving arc
 
 - **WHEN** the admin archives an active project
 - **THEN** the page calls `PATCH /projects/:id` with `{ isActive: false }`
-- **AND** the project is visually treated as archived with only an Unarchive action
+- **AND** the project is visually treated as archived with Unarchive as the status-specific action while the Edit action stays available on desktop and mobile
 - **AND** unarchiving calls `PATCH /projects/:id` with `{ isActive: true }` and restores active project settings actions
 - **AND** the page refreshes project rows and summary stats after either mutation
 
@@ -107,14 +138,14 @@ The admin Projects page MUST allow archiving active projects and unarchiving arc
 
 ### Requirement: Project Settings Expansion Emits Archive Intents
 
-The Projects page MUST keep project archive and unarchive API orchestration outside the Projects table and project settings rendering components while preserving the documented inline-settings action placement.
+The Projects page MUST keep project archive and unarchive API orchestration outside the Projects table and project settings rendering components while preserving the documented action placement: desktop table rows MUST NOT carry archive or unarchive controls, and the mobile record card keeps its existing archive and unarchive action buttons — including the existing disabled state when the project's organization is archived — which emit the same page-handled intents.
 
 #### Scenario: Project settings archive action emits intent
 
 - **GIVEN** the Projects page renders inline project settings for an active project
 - **WHEN** the admin invokes the settings section's `Archive project` action
 - **THEN** the page-owned settings content emits an `archive` intent with the selected project
-- **AND** the Projects table itself does not expose row-level archive controls, open the confirmation dialog, call the project-update API, refresh loaded projects or summary stats, or show toast feedback
+- **AND** the Projects table does not expose row-level archive controls on desktop table rows, open the confirmation dialog, call the project-update API, refresh loaded projects or summary stats, or show toast feedback
 
 #### Scenario: Projects page handles confirmed archive
 
@@ -130,7 +161,14 @@ The Projects page MUST keep project archive and unarchive API orchestration outs
 - **GIVEN** the Projects page renders inline project settings for an archived project
 - **WHEN** the admin invokes the settings section's `Unarchive project` action
 - **THEN** the page-owned settings content emits an `unarchive` intent with the selected project
-- **AND** the Projects table itself does not expose row-level unarchive controls, call the project-update API, refresh loaded projects or summary stats, or show toast feedback
+- **AND** the Projects table does not expose row-level unarchive controls on desktop table rows, call the project-update API, refresh loaded projects or summary stats, or show toast feedback
+
+#### Scenario: Mobile record card keeps its archive actions
+
+- **GIVEN** the projects page renders a project's mobile record card
+- **WHEN** the admin invokes the card's archive or unarchive action button
+- **THEN** the card emits the same `archive` or `unarchive` intent handled page-side with the page-owned confirmation and API orchestration
+- **AND** the card's unarchive action keeps its existing disabled state when the project's organization is archived
 
 #### Scenario: Projects page handles unarchive
 

@@ -9,7 +9,7 @@ The `admin-web` SPA MUST define a stable route inventory for the documented admi
 #### Scenario: Admin page routes are defined
 
 - **WHEN** the admin-web router is configured
-- **THEN** it includes route entries for dashboard, reports, time entries (`/time-entries`), invoices, invoice detail (`/invoices/:id`), members, projects, the admin-only project edit page (`projects/:id/edit`, reachable from the Projects page and presenting a breadcrumb back to Projects), and settings
+- **THEN** it includes route entries for dashboard, reports, time entries (`/time-entries`), invoices, invoice detail (`/invoices/:id`), members, projects, the admin-only project edit page (`projects/:id/edit`, reachable from the Projects page and presenting the page's dedicated back link to Projects), and settings
 - **AND** each route maps to the admin-web page set described in the project UI requirements
 
 #### Scenario: Route map stays aligned with project docs

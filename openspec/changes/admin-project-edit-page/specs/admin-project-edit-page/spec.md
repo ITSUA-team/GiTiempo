@@ -24,9 +24,15 @@ The admin experience MUST provide an Edit action for every loaded project, on bo
 - **THEN** the navigation is denied and the user is redirected to the standalone forbidden route
 - **AND** the edit page does not render
 
+#### Scenario: The edit page provides a path back to Projects
+
+- **GIVEN** an admin is on a project's edit page
+- **WHEN** the admin activates the page's Back to projects link
+- **THEN** the app navigates to the Projects page
+
 ### Requirement: Edit Page Exposes Project General Information
 
-The project edit page MUST show and edit the project general information: name, description, color, visibility (Public/Private), the default billable value for new tasks, and the time rounding step. The rounding step control MUST offer an inherit-from-workspace option and display the workspace's effective rounding value for it. The page MUST provide Save and Cancel actions; Save persists the changed fields, and Cancel MUST leave the project unchanged.
+The project edit page MUST show and edit the project general information: name, description, color, visibility (Public/Private), the default billable value for new tasks, and the time rounding step. The rounding step control MUST keep the project rounding option contract from project creation. The page MUST provide Save and Cancel actions; Save persists only the changed fields without overwriting concurrent edits by another admin, and Cancel MUST leave the project unchanged.
 
 #### Scenario: Edit page shows the project's current general information
 
@@ -38,8 +44,29 @@ The project edit page MUST show and edit the project general information: name, 
 
 - **GIVEN** an admin changed one or more general information fields on the edit page
 - **WHEN** the admin activates Save
-- **THEN** the page sends the changed fields in the project update request
+- **THEN** the page sends exactly the changed fields in the project update request and omits every unchanged field, including an unchanged name
 - **AND** the page treats the saved values as the authoritative project state
+
+#### Scenario: Saving does not overwrite a concurrent edit
+
+- **GIVEN** another admin renamed the project after this edit page loaded
+- **AND** the admin on the edit page saves a changed description with the name left unchanged
+- **WHEN** the save is applied
+- **THEN** the update request does not include the name
+- **AND** the concurrent rename made by the other admin persists
+
+#### Scenario: Saving with no changed fields sends no update request
+
+- **GIVEN** an admin opened the edit page and changed no field
+- **WHEN** the admin activates Save
+- **THEN** no project update request is sent
+
+#### Scenario: Rounding control keeps the project rounding option contract
+
+- **GIVEN** the workspace time rounding step is 5 minutes
+- **WHEN** the admin opens the rounding step control on the edit page
+- **THEN** the control offers `Inherit from workspace (5 min)` as the first option, followed by the steps 1, 5, 10, 15, 30, and 60 minutes
+- **AND** the control offers no no-rounding option
 
 #### Scenario: Inherit option displays the workspace effective rounding value
 
@@ -62,9 +89,10 @@ The edit page MUST apply the same field validation as project creation to every 
 #### Scenario: Field validation applies before save
 
 - **GIVEN** the admin opened the edit page
-- **WHEN** the admin submits values that fail the existing field validation, for example an empty name or an out-of-range rounding step
+- **WHEN** the admin submits values that fail the existing field validation, for example an empty or whitespace-only name or an out-of-range rounding step
 - **THEN** the page reports the field-level error inline
 - **AND** no project update request is sent
+- **AND** the entered values remain available for correction
 
 #### Scenario: Name conflict surfaces inline on the name field
 
@@ -100,7 +128,7 @@ For a project with a stored GitHub association — an explicitly imported reposi
 
 ### Requirement: Edit Page Preserves The Billable Default Backfill Flow
 
-After a save that changes the project's default billable value for new tasks, the edit page MUST prompt whether to apply the saved default to the project's existing tasks and existing time entries, and MUST report the outcome of that follow-up. The prompt MUST appear only when the saved default changed and the project has downstream records, and dismissing it MUST leave existing records unchanged.
+After a save that changes the project's default billable value for new tasks, the edit page MUST prompt whether to apply the saved default to the project's existing tasks and existing time entries, and MUST report the outcome of that follow-up. The prompt MUST appear only when the saved default changed and the project has downstream records, must reuse the shared backfill dialog's approved contract, and dismissing it MUST leave existing records unchanged.
 
 #### Scenario: Backfill prompt follows a saved billable default change
 
@@ -110,6 +138,15 @@ After a save that changes the project's default billable value for new tasks, th
 - **THEN** the page asks whether to apply the saved default to existing tasks and time entries
 - **AND** the prompt explains that the future default is already saved
 
+#### Scenario: Backfill dialog keeps the approved contract
+
+- **GIVEN** the backfill prompt is open on the edit page
+- **WHEN** the prompt renders
+- **THEN** it is titled `Update project billable default?`
+- **AND** it offers checkbox choices for updating existing tasks in the project and existing time entries in the project
+- **AND** it renders a primary action labeled `Update existing records`
+- **AND** it does not render a separate keep-future-defaults-only action
+
 #### Scenario: Confirming the prompt applies the selected backfills and reports the result
 
 - **GIVEN** the backfill prompt is open on the edit page
@@ -117,6 +154,22 @@ After a save that changes the project's default billable value for new tasks, th
 - **THEN** the page requests the selected backfills
 - **AND** success feedback reports the returned update counts
 - **AND** failure feedback keeps the saved future default visible and does not imply existing records were updated
+
+#### Scenario: A failed backfill keeps the saved default and can be retried
+
+- **GIVEN** the admin confirmed the backfill prompt with selected choices
+- **AND** the backfill request fails after the future default was saved
+- **WHEN** the failure settles
+- **THEN** the saved future default remains visible and existing records remain unchanged
+- **AND** no success notification is emitted
+- **AND** the admin can retry the backfill action
+
+#### Scenario: Backfill prompt works for an archived project
+
+- **GIVEN** an archived project with existing tasks and existing time entries
+- **WHEN** the admin saves a changed default billable value on the project's edit page
+- **THEN** the page determines the existing records through the workspace-authorized project source and opens the backfill prompt
+- **AND** confirming the prompt applies the selected backfills and reports the returned counts
 
 #### Scenario: Dismissing the prompt leaves existing records unchanged
 

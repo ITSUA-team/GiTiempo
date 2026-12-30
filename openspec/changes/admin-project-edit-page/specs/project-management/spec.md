@@ -60,7 +60,7 @@ The system MUST restrict project updates to workspace admins: updating any proje
 
 ### Requirement: Renaming A Project Cannot Collide With An Active Project
 
-Renaming a project MUST refuse a name an active project in the same workspace already holds, compared without regard to letter case. A project MUST remain able to keep its own name. An update carrying the project's current name MUST be treated as unchanged and MUST skip the active-name check instead of failing it, including for archived projects whose unchanged name matches an active project's name. A restore request MUST NOT use this skip: reactivation always applies the restore name handling.
+Renaming a project MUST refuse a name an active project in the same workspace already holds, compared without regard to letter case. A project MUST remain able to keep its own name. An update carrying the project's current name MUST be treated as unchanged and MUST skip the active-name check instead of failing it, including for archived projects whose unchanged name matches an active project's name. A restore request MUST NOT use this skip: reactivation always applies the restore name handling, where an explicit name is validated like any rename and only an omitted name is renamed automatically when the stored name is taken.
 
 #### Scenario: Rename onto another active project's name is refused
 
@@ -77,7 +77,7 @@ Renaming a project MUST refuse a name an active project in the same workspace al
 
 #### Scenario: Changing only the casing of a project's own name succeeds
 
-- **GIVEN** an active project
+- **GIVEN** an active project without a stored GitHub association
 - **WHEN** it is renamed to the same name in different letter casing
 - **THEN** the update succeeds
 - **AND** the stored name uses the new casing
@@ -88,6 +88,26 @@ Renaming a project MUST refuse a name an active project in the same workspace al
 - **WHEN** it is updated with its own name unchanged alongside other project changes that do not restore it
 - **THEN** the update succeeds
 - **AND** the active-name check is skipped for the unchanged name
+
+#### Scenario: Restoring without a supplied name keeps the automatic rename
+
+- **GIVEN** an archived project without a stored GitHub association whose name matches an active project's name
+- **WHEN** it is restored without a `name` field in the request
+- **THEN** the restore succeeds with the existing automatic rename behavior
+
+#### Scenario: Restoring with an explicit available name keeps the requested name
+
+- **GIVEN** an archived project without a stored GitHub association
+- **WHEN** it is restored with an explicit `name` that no active project in the workspace holds
+- **THEN** the restore succeeds with the requested name
+- **AND** no automatic rename is applied
+
+#### Scenario: Restoring with an explicit conflicting name is refused
+
+- **GIVEN** an archived project without a stored GitHub association
+- **WHEN** it is restored with an explicit `name` that an active project in the workspace already holds, including the project's stored name while an active project holds it
+- **THEN** the system responds with a conflict identifying the name
+- **AND** no automatic rename is applied and the project remains archived
 
 ### Requirement: Project Billable Default Backfill Updates Selected Existing Records
 
@@ -131,11 +151,81 @@ The system MUST provide an explicit project-level propagation operation that upd
 - **WHEN** the requester asks to backfill the project's billable default
 - **THEN** the system rejects the request without changing tasks or time entries
 
+### Requirement: Single Project Detail Includes Header Summary Fields
+
+The system MUST return project detail summary fields from `GET /projects/:id` so the user Project page can render its header without per-row or per-section reconstruction calls.
+ An own-time external detail response SHALL include common project identity and own trackedSummary, with members empty and assignedMembersSummary null, without a memberCount scalar. It MUST NOT reconstruct peer information. Full-project summaries retain their existing shape. The response MUST also report whether the project has existing downstream records — existing tasks and existing time entries — so a consumer can decide whether an existing-record backfill applies, including for archived projects whose tasks are not listable.
+
+#### Scenario: Visible project detail returns editable description
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** the requester can read a project through existing project visibility rules
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** the response includes the project's `description`
+- **AND** `description` is either a string or `null`
+
+
+#### Scenario: Project detail returns provider summary
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** the requester can read a project through existing project visibility rules
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** the response includes a `providerSummary`
+- **AND** manual projects return `source: manual` with nullable provider detail fields set to `null`
+- **AND** GitHub-linked projects return `source: github` with display-safe external reference detail when available
+
+
+#### Scenario: Project detail returns tracked summary
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** the requester can read a project through existing project visibility rules
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** the response includes `trackedSummary.totalSeconds` from completed time entries linked through project tasks
+- **AND** the response includes `trackedSummary.billableSeconds` from completed billable time entries linked through project tasks
+- **AND** running entries with no duration do not increase either total
+
+
+#### Scenario: Project detail returns billable share
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** a readable project has completed tracked entries
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** `trackedSummary.billableShare` equals billable seconds divided by total seconds
+- **AND** projects with zero completed tracked seconds return `billableShare: null`
+
+
+#### Scenario: Project detail returns last activity from tracked work
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** a readable project has completed tracked entries
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** `trackedSummary.lastActivityAt` equals the latest `startedAt` among completed tracked entries for that project
+- **AND** projects with no completed tracked entries return `lastActivityAt: null`
+
+
+#### Scenario: Project detail returns assigned-member summary
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** the requester can read a project through existing project visibility rules
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** the response includes `assignedMembersSummary.count` equal to the number of assigned users
+- **AND** the response includes up to three assigned users in `assignedMembersSummary.previewMembers`
+- **AND** the response includes `assignedMembersSummary.remainingCount` for assigned users not present in the preview
+- **AND** the response does not introduce a dedicated PM owner field
+
+#### Scenario: Own-time detail redacts peer summaries
+- **GIVEN** a member has own time on an external task but no separate project authorization
+- **WHEN** the member reads the external project detail
+- **THEN** the response contains own trackedSummary, empty members and null assignedMembersSummary without a memberCount scalar or peer activity
+
+#### Scenario: Project detail reports existing downstream records
+
+- **GIVEN** the request is evaluated under the existing full-project access policy
+- **AND** the requester can read a project through existing project visibility rules
+- **WHEN** the requester calls `GET /projects/:id`
+- **THEN** the response includes `hasExistingTasks` reflecting whether the project has existing tasks
+- **AND** the response includes `hasExistingTimeEntries` reflecting whether the project has existing time entries
+- **AND** an archived project reports its existing records for an authorized requester without the project's tasks having to be listable
+
 ## ADDED Requirements
 
 ### Requirement: GitHub Project Names Are Read-Only
 
-The system MUST refuse a name change for any project with a stored GitHub association and MUST respond with HTTP 422 and an explanatory error. The read-only name MUST be determined by the stored association alone, never by client input, applying to explicit imports and auto-created external-reference projects alike. Updates keeping the stored name MUST succeed so other settings stay editable, and the association and the remote GitHub project MUST remain unchanged.
+The system MUST refuse a name change for any project with a stored GitHub association and MUST respond with HTTP 422 and an explanatory error. The comparison is case-sensitive, so casing-only changes are refused as well. The read-only name MUST be determined by the stored association alone, applying to explicit imports and auto-created external-reference projects alike. Updates keeping the stored name MUST succeed so other settings stay editable.
 
 #### Scenario: Renaming a GitHub-associated project is refused
 
@@ -144,12 +234,26 @@ The system MUST refuse a name change for any project with a stored GitHub associ
 - **THEN** the system responds with 422 and an explanatory error that a GitHub project's name cannot be changed
 - **AND** the project keeps its stored name and no project fields are modified
 
+#### Scenario: Casing-only rename of a GitHub-associated project is refused
+
+- **GIVEN** a project with a stored GitHub association
+- **WHEN** the project is updated with a name that differs from its stored name only in letter casing
+- **THEN** the system responds with 422 and no project fields are modified
+
 #### Scenario: The read-only name follows the stored association, not client input
 
 - **GIVEN** two projects in the same workspace with the same current name, one with a stored GitHub association and one without
-- **WHEN** a requester attempts the same rename on each project
+- **AND** the requester is a workspace admin
+- **WHEN** the requester attempts the same rename on each project
 - **THEN** only the GitHub-associated project is refused
-- **AND** the refusal does not depend on the requester's role or on any client-declared provider flag
+- **AND** the classification depends only on the stored association, never on any client-declared provider flag
+
+#### Scenario: Non-admin rename attempts are denied by role policy first
+
+- **GIVEN** a requester whose workspace role is not admin
+- **AND** the requester can see both a GitHub-associated project and a manual project
+- **WHEN** the requester attempts to update either project's name
+- **THEN** both attempts are rejected by the admin-only update policy before any name handling
 
 #### Scenario: Saving other settings with the stored name succeeds
 
@@ -183,9 +287,9 @@ Restoring an archived project with a stored GitHub association whose name is hel
 - **AND** the restore is requested again
 - **THEN** the restore succeeds with the original name
 
-#### Scenario: Non-GitHub restore keeps automatic rename
+#### Scenario: Non-GitHub restore without a supplied name keeps automatic rename
 
 - **GIVEN** an archived project without a stored GitHub association whose name matches an active project's name
-- **WHEN** the restore is requested
+- **WHEN** the restore is requested without a `name` field
 - **THEN** the system applies the existing automatic rename on restore behavior for that project
 - **AND** the restore is not rejected for the conflicting name
