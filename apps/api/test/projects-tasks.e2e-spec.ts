@@ -53,6 +53,11 @@ const TEST_PROJECT_NAME_PREFIXES = [
   'Rounding Update ',
   'Rounding Clear ',
   'Rounding Invalid ',
+  'Name Reuse ',
+  'Casing Rename ',
+  'Restore Names ',
+  'Record Indicators ',
+  'Inactive Update ',
 ] as const;
 
 const TEST_TASK_TITLE_PREFIXES = [
@@ -656,11 +661,50 @@ describe('Projects and tasks (e2e)', () => {
       .returning({ id: timeEntries.id });
     if (!entry) throw new Error('Expected entry');
 
+    const invisibleBackfill = await request(app.getHttpServer())
+      .post(`/projects/${project.id}/billable-default/backfill`)
+      .set('Authorization', bearer(memberToken))
+      .send({ updateTasks: true, updateTimeEntries: true });
+    expect(invisibleBackfill.status).toBe(404);
+
+    const invisiblePmBackfill = await request(app.getHttpServer())
+      .post(`/projects/${project.id}/billable-default/backfill`)
+      .set('Authorization', bearer(pmToken))
+      .send({ updateTasks: true, updateTimeEntries: true });
+    expect(invisiblePmBackfill.status).toBe(404);
+
+    await db.insert(projectAssignments).values([
+      {
+        workspaceId,
+        projectId: project.id,
+        userId: aliceUserId,
+        assignedBy: adminUserId,
+      },
+      {
+        workspaceId,
+        projectId: project.id,
+        userId: bobUserId,
+        assignedBy: adminUserId,
+      },
+    ]);
+
     const backfill = await request(app.getHttpServer())
       .post(`/projects/${project.id}/billable-default/backfill`)
       .set('Authorization', bearer(memberToken))
       .send({ updateTasks: true, updateTimeEntries: true });
     expect(backfill.status).toBe(403);
+    expect(backfill.body.message).toBe(
+      'Only workspace admins can update projects',
+    );
+
+    const pmBackfill = await request(app.getHttpServer())
+      .post(`/projects/${project.id}/billable-default/backfill`)
+      .set('Authorization', bearer(pmToken))
+      .send({ updateTasks: true, updateTimeEntries: true });
+    expect(pmBackfill.status).toBe(403);
+    expect(pmBackfill.body.message).toBe(
+      'Only workspace admins can update projects',
+    );
 
     const [unchangedTask] = await db
       .select({ value: tasks.defaultBillableForTimeEntries })
@@ -880,6 +924,108 @@ describe('Projects and tasks (e2e)', () => {
     await db.delete(timeEntries).where(eq(timeEntries.id, runningEntry.id));
   });
 
+  it('reports record-existence indicators on active project details', async () => {
+    const createRes = await request(app.getHttpServer())
+      .post('/projects')
+      .set('Authorization', bearer(adminToken))
+      .send({
+        name: `Record Indicators ${randomUUID()}`,
+        visibility: 'public',
+      });
+    expect(createRes.status).toBe(201);
+
+    const readAdmin = await request(app.getHttpServer())
+      .get(`/projects/${createRes.body.id}`)
+      .set('Authorization', bearer(adminToken));
+    expect(readAdmin.status).toBe(200);
+    expect(readAdmin.body.hasExistingTasks).toBe(false);
+    expect(readAdmin.body.hasExistingTimeEntries).toBe(false);
+
+    const readMember = await request(app.getHttpServer())
+      .get(`/projects/${createRes.body.id}`)
+      .set('Authorization', bearer(otherMemberToken));
+    expect(readMember.status).toBe(200);
+    expect(readMember.body.hasExistingTasks).toBe(false);
+    expect(readMember.body.hasExistingTimeEntries).toBe(false);
+
+    const taskRes = await request(app.getHttpServer())
+      .post(`/projects/${createRes.body.id}/tasks`)
+      .set('Authorization', bearer(adminToken))
+      .send({ title: `Record Indicators Task ${randomUUID()}` });
+    expect(taskRes.status).toBe(201);
+
+    await db.insert(timeEntries).values({
+      workspaceId,
+      taskId: taskRes.body.id,
+      userId: adminUserId,
+      startedAt: new Date('2026-06-01T09:00:00.000Z'),
+      endedAt: new Date('2026-06-01T10:00:00.000Z'),
+      durationSeconds: 3600,
+      isBillable: false,
+    });
+
+    const readPopulated = await request(app.getHttpServer())
+      .get(`/projects/${createRes.body.id}`)
+      .set('Authorization', bearer(adminToken));
+    expect(readPopulated.status).toBe(200);
+    expect(readPopulated.body.hasExistingTasks).toBe(true);
+    expect(readPopulated.body.hasExistingTimeEntries).toBe(true);
+  });
+
+  it('reports record-existence indicators for archived project details', async () => {
+    const [archived] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        name: `Record Indicators ${randomUUID()}`,
+        isActive: false,
+      })
+      .returning({ id: projects.id });
+    if (!archived) throw new Error('Expected archived project');
+
+    const readEmpty = await request(app.getHttpServer())
+      .get(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken));
+    expect(readEmpty.status).toBe(200);
+    expect(readEmpty.body.isActive).toBe(false);
+    expect(readEmpty.body.hasExistingTasks).toBe(false);
+    expect(readEmpty.body.hasExistingTimeEntries).toBe(false);
+
+    const [task] = await db
+      .insert(tasks)
+      .values({
+        workspaceId,
+        projectId: archived.id,
+        title: `Record Indicators Archived ${randomUUID()}`,
+      })
+      .returning();
+    if (!task) throw new Error('Expected archived project task');
+
+    const taskOnly = await request(app.getHttpServer())
+      .get(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken));
+    expect(taskOnly.status).toBe(200);
+    expect(taskOnly.body.hasExistingTasks).toBe(true);
+    expect(taskOnly.body.hasExistingTimeEntries).toBe(false);
+
+    await db.insert(timeEntries).values({
+      workspaceId,
+      taskId: task.id,
+      userId: adminUserId,
+      startedAt: new Date('2026-06-01T09:00:00.000Z'),
+      endedAt: new Date('2026-06-01T10:00:00.000Z'),
+      durationSeconds: 3600,
+      isBillable: false,
+    });
+
+    const readPopulated = await request(app.getHttpServer())
+      .get(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken));
+    expect(readPopulated.status).toBe(200);
+    expect(readPopulated.body.hasExistingTasks).toBe(true);
+    expect(readPopulated.body.hasExistingTimeEntries).toBe(true);
+  });
+
   it('allows admin assignment management for PMs and members', async () => {
     const createAssignment = await request(app.getHttpServer())
       .post(`/projects/${clientProjectId}/assignments`)
@@ -943,6 +1089,49 @@ describe('Projects and tasks (e2e)', () => {
     expect(project?.isActive).toBe(true);
   });
 
+  it('rejects PM metadata updates on visible active projects', async () => {
+    const createRes = await request(app.getHttpServer())
+      .post('/projects')
+      .set('Authorization', bearer(adminToken))
+      .send({ name: `PM Public ${randomUUID()}`, visibility: 'public' });
+    expect(createRes.status).toBe(201);
+
+    const updateRes = await request(app.getHttpServer())
+      .patch(`/projects/${createRes.body.id}`)
+      .set('Authorization', bearer(pmToken))
+      .send({ name: 'Nope' });
+    expect(updateRes.status).toBe(403);
+    expect(updateRes.body.message).toBe(
+      'Only workspace admins can update projects',
+    );
+
+    const [project] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, createRes.body.id))
+      .limit(1);
+    expect(project?.name).toBe(createRes.body.name);
+    expect(project?.isActive).toBe(true);
+  });
+
+  it('returns not found for PM updates on inactive projects', async () => {
+    const [inactiveProject] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        name: `Inactive Update ${randomUUID()}`,
+        isActive: false,
+      })
+      .returning();
+    if (!inactiveProject) throw new Error('Expected inactive project');
+
+    const updateRes = await request(app.getHttpServer())
+      .patch(`/projects/${inactiveProject.id}`)
+      .set('Authorization', bearer(pmToken))
+      .send({ isActive: true });
+    expect(updateRes.status).toBe(404);
+  });
+
   it('allows admins to archive and unarchive projects through patch', async () => {
     const createRes = await request(app.getHttpServer())
       .post('/projects')
@@ -963,6 +1152,174 @@ describe('Projects and tasks (e2e)', () => {
       .send({ isActive: true });
     expect(unarchiveRes.status).toBe(200);
     expect(unarchiveRes.body.isActive).toBe(true);
+  });
+
+  it('saves an active project updated with its own unchanged name', async () => {
+    const createRes = await request(app.getHttpServer())
+      .post('/projects')
+      .set('Authorization', bearer(adminToken))
+      .send({ name: `Name Reuse ${randomUUID()}` });
+    expect(createRes.status).toBe(201);
+
+    const updateRes = await request(app.getHttpServer())
+      .patch(`/projects/${createRes.body.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: createRes.body.name, description: 'Saved with own name' });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.name).toBe(createRes.body.name);
+    expect(updateRes.body.description).toBe('Saved with own name');
+  });
+
+  it('updates an archived project with its unchanged name while an active project holds it', async () => {
+    const name = `Name Reuse ${randomUUID()}`;
+    const [active] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: true })
+      .returning({ id: projects.id });
+    const [archived] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        name,
+        isActive: false,
+        description: 'Before archived save',
+      })
+      .returning({ id: projects.id });
+    if (!active || !archived) throw new Error('Expected name-reuse fixtures');
+
+    const updateRes = await request(app.getHttpServer())
+      .patch(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({
+        name,
+        description: 'Archived save with unchanged name',
+        defaultBillableForTasks: false,
+      });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.name).toBe(name);
+    expect(updateRes.body.isActive).toBe(false);
+    expect(updateRes.body.description).toBe(
+      'Archived save with unchanged name',
+    );
+    expect(updateRes.body.defaultBillableForTasks).toBe(false);
+
+    const [activeRow] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, active.id))
+      .limit(1);
+    expect(activeRow).toEqual({ name, isActive: true });
+  });
+
+  it('stores a casing-only rename of a project own name', async () => {
+    const createRes = await request(app.getHttpServer())
+      .post('/projects')
+      .set('Authorization', bearer(adminToken))
+      .send({ name: `Casing Rename ${randomUUID()}` });
+    expect(createRes.status).toBe(201);
+
+    const casedName = createRes.body.name.toUpperCase();
+    expect(casedName).not.toBe(createRes.body.name);
+
+    const updateRes = await request(app.getHttpServer())
+      .patch(`/projects/${createRes.body.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: casedName });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.name).toBe(casedName);
+
+    const [projectRow] = await db
+      .select({ name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, createRes.body.id))
+      .limit(1);
+    expect(projectRow?.name).toBe(casedName);
+  });
+
+  it('auto-renames a restore that omits the name onto a taken name', async () => {
+    const name = `Restore Names ${randomUUID()}`;
+    const [active] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: true })
+      .returning({ id: projects.id });
+    const [archived] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: false })
+      .returning({ id: projects.id });
+    if (!active || !archived) throw new Error('Expected restore fixtures');
+
+    const restoreRes = await request(app.getHttpServer())
+      .patch(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ isActive: true });
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.name).toBe(`${name} (2)`);
+    expect(restoreRes.body.isActive).toBe(true);
+  });
+
+  it('restores with an explicit available name without automatic rename', async () => {
+    const name = `Restore Names ${randomUUID()}`;
+    const availableName = `Restore Names Alt ${randomUUID()}`;
+    const [active] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: true })
+      .returning({ id: projects.id });
+    const [archived] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: false })
+      .returning({ id: projects.id });
+    if (!active || !archived) throw new Error('Expected restore fixtures');
+
+    const restoreRes = await request(app.getHttpServer())
+      .patch(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ isActive: true, name: availableName });
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.name).toBe(availableName);
+    expect(restoreRes.body.isActive).toBe(true);
+
+    const [activeRow] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, active.id))
+      .limit(1);
+    expect(activeRow).toEqual({ name, isActive: true });
+  });
+
+  it('refuses a restore onto an explicit conflicting name and stays archived', async () => {
+    const name = `Restore Names ${randomUUID()}`;
+    const [active] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: true })
+      .returning({ id: projects.id });
+    const [archived] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: false })
+      .returning({ id: projects.id });
+    if (!active || !archived) throw new Error('Expected restore fixtures');
+
+    const restoreRes = await request(app.getHttpServer())
+      .patch(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ isActive: true, name });
+    expect(restoreRes.status).toBe(409);
+    expect(restoreRes.body.message).toBe(
+      `A project named "${name}" already exists in this workspace.`,
+    );
+
+    const [archivedRow] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, archived.id))
+      .limit(1);
+    expect(archivedRow).toEqual({ name, isActive: false });
+
+    const [activeRow] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, active.id))
+      .limit(1);
+    expect(activeRow).toEqual({ name, isActive: true });
   });
 
   it('stops running timers on the project when an admin archives it', async () => {

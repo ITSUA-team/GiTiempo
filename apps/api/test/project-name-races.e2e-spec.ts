@@ -7,7 +7,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { DRIZZLE } from '../src/db/db.constants';
 import type { DrizzleDB } from '../src/db/db.types';
-import { projects } from '../src/db/schema';
+import { projects, projectExternalRefs } from '../src/db/schema';
 import { bearer, login } from './helpers/auth';
 import { getSeededAdminWorkspace } from './helpers/seeded-workspace';
 
@@ -81,6 +81,69 @@ describe('Project name races (e2e)', () => {
     const active = await activeNamesLike(name);
     expect(active).toHaveLength(2);
     expect(new Set(active.map((value) => value.toLowerCase())).size).toBe(2);
+  });
+
+  it('refuses a GitHub restore onto a held name without renaming or restoring, then restores after the conflict clears', async () => {
+    const name = `${NAME_PREFIX} GitHub Restore`;
+    const [active] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: true })
+      .returning({ id: projects.id });
+    const [archivedGitHub] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: false })
+      .returning({ id: projects.id });
+    if (!active || !archivedGitHub) {
+      throw new Error('Expected GitHub restore fixtures');
+    }
+
+    await db.insert(projectExternalRefs).values({
+      workspaceId,
+      projectId: archivedGitHub.id,
+      provider: 'github',
+      externalType: 'repository',
+      externalKey: `octo-org/race-${randomUUID().slice(0, 8)}`,
+    });
+
+    for (const body of [{ isActive: true }, { isActive: true, name }]) {
+      const response = await request(app.getHttpServer())
+        .patch(`/projects/${archivedGitHub.id}`)
+        .set('Authorization', bearer(adminToken))
+        .send(body);
+
+      expect(response.status).toBe(409);
+      expect(response.body.message).toBe(
+        `A project named "${name}" already exists in this workspace. Rename that project first to restore "${name}".`,
+      );
+    }
+
+    const [stillArchived] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, archivedGitHub.id))
+      .limit(1);
+    expect(stillArchived).toEqual({ name, isActive: false });
+
+    const [stillActive] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, active.id))
+      .limit(1);
+    expect(stillActive).toEqual({ name, isActive: true });
+
+    const renameRes = await request(app.getHttpServer())
+      .patch(`/projects/${active.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: `${NAME_PREFIX} GitHub Restore Moved` });
+    expect(renameRes.status).toBe(200);
+
+    const restoreRes = await request(app.getHttpServer())
+      .patch(`/projects/${archivedGitHub.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ isActive: true });
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.name).toBe(name);
+    expect(restoreRes.body.isActive).toBe(true);
   });
 
   it('lets only one of two concurrent creates take the same name', async () => {
