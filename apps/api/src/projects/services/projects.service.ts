@@ -423,6 +423,103 @@ export class ProjectsService {
     }
   }
 
+  /**
+   * Resolves the stored GitHub association and the name an update applies,
+   * including the reactivation guards, so updateProject stays a linear
+   * guard → resolve → apply chain. The order inside is behavior, not
+   * preference: the GitHub 422 precedes restore handling, the restore
+   * conflict check keys off the stored name regardless of a supplied name,
+   * and the unchanged-name skip applies only outside reactivations.
+   */
+  private async resolveProjectUpdateName(
+    tx: Pick<DrizzleDB, 'select' | 'execute'>,
+    user: AuthUser,
+    project: ProjectRow,
+    input: UpdateProjectInput,
+    isReactivating: boolean,
+  ): Promise<string | null> {
+    let nextName = input.name ?? null;
+
+    // The association comes from the stored external-reference row alone:
+    // a linked name is immutable, so a reactivation PATCH repeating it must
+    // not be mistaken for a rename request.
+    const isGitHubProject =
+      (nextName !== null || isReactivating) &&
+      (await this.hasStoredGitHubReference(tx, user.workspaceId, project.id));
+    if (
+      isGitHubProject &&
+      input.name !== undefined &&
+      input.name !== project.name
+    ) {
+      throw new UnprocessableEntityException(
+        'GitHub project names cannot be changed in GiTiempo',
+      );
+    }
+
+    if (nextName !== null || isReactivating) {
+      // Same lock order as create/import: the advisory namespace lock
+      // precedes the organization FOR UPDATE in the reactivation guard
+      // below, so no project write path can circular-wait on both locks.
+      await lockProjectNamespace(tx, user.workspaceId);
+    }
+
+    if (isReactivating) {
+      // Reactivation counts as (re)assignment: a project whose organization
+      // was archived after it was must not come back active under it.
+      await this.requireOrganizationInWorkspace(
+        tx,
+        user.workspaceId,
+        project.organizationId,
+      );
+      if (isGitHubProject) {
+        // Restores never auto-rename a GitHub project: the guard keys off
+        // the stored name whether or not the request repeats it, so the
+        // conflicting active project is renamed first instead.
+        const conflict = await findActiveProjectNameConflict(
+          tx,
+          user.workspaceId,
+          project.name,
+          project.id,
+        );
+        if (conflict) {
+          throw new ConflictException(
+            describeGitHubRestoreConflict(conflict.name, project.name),
+          );
+        }
+      } else if (nextName === null) {
+        const available = await resolveAvailableProjectName(
+          tx,
+          user.workspaceId,
+          project.name,
+        );
+
+        nextName = available === project.name ? null : available;
+      } else {
+        await this.requireNameAvailable(
+          tx,
+          user.workspaceId,
+          nextName,
+          project.id,
+        );
+      }
+    } else if (
+      nextName !== null &&
+      nextName.toLowerCase() !== project.name.toLowerCase()
+    ) {
+      // An unchanged name (case-insensitive) keeps its own name: no
+      // conflict check, so an archived project saves cleanly under a name
+      // an active project currently holds. The requested casing is kept.
+      await this.requireNameAvailable(
+        tx,
+        user.workspaceId,
+        nextName,
+        project.id,
+      );
+    }
+
+    return nextName;
+  }
+
   async updateProject(
     user: AuthUser,
     projectId: string,
@@ -450,84 +547,13 @@ export class ProjectsService {
       }
 
       const isReactivating = input.isActive === true && !project.isActive;
-      let nextName = input.name ?? null;
-
-      // The association comes from the stored external-reference row alone:
-      // a linked name is immutable, so a reactivation PATCH repeating it must
-      // not be mistaken for a rename request.
-      const isGitHubProject =
-        (nextName !== null || isReactivating) &&
-        (await this.hasStoredGitHubReference(tx, projectId));
-      if (
-        isGitHubProject &&
-        input.name !== undefined &&
-        input.name !== project.name
-      ) {
-        throw new UnprocessableEntityException(
-          'GitHub project names cannot be changed in GiTiempo',
-        );
-      }
-
-      if (nextName !== null || isReactivating) {
-        // Same lock order as create/import: the advisory namespace lock
-        // precedes the organization FOR UPDATE in the reactivation guard
-        // below, so no project write path can circular-wait on both locks.
-        await lockProjectNamespace(tx, user.workspaceId);
-      }
-
-      if (isReactivating) {
-        // Reactivation counts as (re)assignment: a project whose organization
-        // was archived after it was must not come back active under it.
-        await this.requireOrganizationInWorkspace(
-          tx,
-          user.workspaceId,
-          project.organizationId,
-        );
-        if (isGitHubProject) {
-          // Restores never auto-rename a GitHub project: the guard keys off
-          // the stored name whether or not the request repeats it, so the
-          // conflicting active project is renamed first instead.
-          const conflict = await findActiveProjectNameConflict(
-            tx,
-            user.workspaceId,
-            project.name,
-            projectId,
-          );
-          if (conflict) {
-            throw new ConflictException(
-              describeGitHubRestoreConflict(conflict.name, project.name),
-            );
-          }
-        } else if (nextName === null) {
-          const available = await resolveAvailableProjectName(
-            tx,
-            user.workspaceId,
-            project.name,
-          );
-
-          nextName = available === project.name ? null : available;
-        } else {
-          await this.requireNameAvailable(
-            tx,
-            user.workspaceId,
-            nextName,
-            projectId,
-          );
-        }
-      } else if (
-        nextName !== null &&
-        nextName.toLowerCase() !== project.name.toLowerCase()
-      ) {
-        // An unchanged name (case-insensitive) keeps its own name: no
-        // conflict check, so an archived project saves cleanly under a name
-        // an active project currently holds. The requested casing is kept.
-        await this.requireNameAvailable(
-          tx,
-          user.workspaceId,
-          nextName,
-          projectId,
-        );
-      }
+      const nextName = await this.resolveProjectUpdateName(
+        tx,
+        user,
+        project,
+        input,
+        isReactivating,
+      );
 
       const [updated] = await tx
         .update(projects)
@@ -911,6 +937,7 @@ export class ProjectsService {
 
   private async hasStoredGitHubReference(
     executor: ProjectNameExecutor,
+    workspaceId: string,
     projectId: string,
   ): Promise<boolean> {
     const [row] = await executor
@@ -918,6 +945,7 @@ export class ProjectsService {
       .from(projectExternalRefs)
       .where(
         and(
+          eq(projectExternalRefs.workspaceId, workspaceId),
           eq(projectExternalRefs.projectId, projectId),
           eq(projectExternalRefs.provider, 'github'),
         ),

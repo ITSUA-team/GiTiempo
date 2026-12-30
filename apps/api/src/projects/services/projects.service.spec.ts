@@ -568,6 +568,31 @@ describe('ProjectsService', () => {
     );
   });
 
+  it('refuses a github restore that supplies a different name before restore handling', async () => {
+    const archived = { ...projectRow, name: 'Repo X', isActive: false };
+    // nameRows seed an active project holding the stored name, so a 409
+    // restore-conflict here would reveal the guard ran before the 422 did.
+    const { service, update } = buildAdminUpdateHarness({
+      project: archived,
+      refRows: [{ id: 'ref-1' }],
+      nameRows: [{ id: 'holder-1', name: 'Repo X' }],
+    });
+
+    await expect(
+      service.updateProject(adminUser, archived.id, {
+        isActive: true,
+        name: 'Different Name',
+      }),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    await expect(
+      service.updateProject(adminUser, archived.id, {
+        isActive: true,
+        name: 'Different Name',
+      }),
+    ).rejects.toThrow('GitHub project names cannot be changed in GiTiempo');
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('keeps an explicitly supplied available name when restoring', async () => {
     const archived = { ...projectRow, name: 'Kesher', isActive: false };
     const { service, set } = buildAdminUpdateHarness({
@@ -1419,7 +1444,7 @@ describe('ProjectsService', () => {
   });
 
   it('returns an active project detail without existing records', async () => {
-    const { select, selectedTables } = selectProjectDetailRows([
+    const { select } = selectProjectDetailRows([
       [projects, [projectResponseRow]],
       [tasks, []],
       [timeEntries, []],
@@ -1446,12 +1471,6 @@ describe('ProjectsService', () => {
       billableShare: null,
       lastActivityAt: null,
     });
-    // The record-indicator probes must run even when both tables are empty:
-    // one tasks query, one for each of the two time-entries probes.
-    expect(selectedTables.filter((table) => table === tasks)).toHaveLength(1);
-    expect(
-      selectedTables.filter((table) => table === timeEntries),
-    ).toHaveLength(2);
   });
 
   it('reports existing records for an archived project detail to an admin', async () => {

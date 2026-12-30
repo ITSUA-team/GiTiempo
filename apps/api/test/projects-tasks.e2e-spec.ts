@@ -58,6 +58,7 @@ const TEST_PROJECT_NAME_PREFIXES = [
   'Restore Names ',
   'Record Indicators ',
   'Inactive Update ',
+  'Own Time Patch ',
 ] as const;
 
 const TEST_TASK_TITLE_PREFIXES = [
@@ -82,6 +83,7 @@ const TEST_TASK_TITLE_PREFIXES = [
   'Billable Override ',
   'Billable Auth Task ',
   'Billable Private Task ',
+  'Own Time Patch Task ',
 ] as const;
 
 describe('Projects and tasks (e2e)', () => {
@@ -1132,6 +1134,73 @@ describe('Projects and tasks (e2e)', () => {
     expect(updateRes.status).toBe(404);
   });
 
+  it('denies an own-time participant project updates on an external-reference project', async () => {
+    const name = `Own Time Patch ${randomUUID()}`;
+    const [externalProject] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        name,
+        visibility: 'private',
+        trackingMode: 'external-reference',
+        description: 'Before own-time patch',
+      })
+      .returning({ id: projects.id });
+    if (!externalProject) {
+      throw new Error('Expected external-reference project');
+    }
+
+    const [task] = await db
+      .insert(tasks)
+      .values({
+        workspaceId,
+        projectId: externalProject.id,
+        title: `Own Time Patch Task ${randomUUID()}`,
+      })
+      .returning({ id: tasks.id });
+    if (!task) throw new Error('Expected external task');
+
+    await db.insert(timeEntries).values({
+      workspaceId,
+      taskId: task.id,
+      userId: bobUserId,
+      startedAt: new Date('2026-06-01T09:00:00.000Z'),
+      endedAt: new Date('2026-06-01T10:00:00.000Z'),
+      durationSeconds: 3600,
+      isBillable: false,
+    });
+
+    // The member can read the project through own time, so the denial below
+    // denies a real own-time participant, not an invisible project.
+    const readRes = await request(app.getHttpServer())
+      .get(`/projects/${externalProject.id}`)
+      .set('Authorization', bearer(memberToken));
+    expect(readRes.status).toBe(200);
+    expect(readRes.body).toMatchObject({ accessScope: 'own-time' });
+
+    const updateRes = await request(app.getHttpServer())
+      .patch(`/projects/${externalProject.id}`)
+      .set('Authorization', bearer(memberToken))
+      .send({ name: `Own Time Rename ${randomUUID()}` });
+    expect(updateRes.status).toBe(404);
+    expect(updateRes.body.message).toBe('Project not found');
+
+    const [projectRow] = await db
+      .select({
+        name: projects.name,
+        description: projects.description,
+        isActive: projects.isActive,
+      })
+      .from(projects)
+      .where(eq(projects.id, externalProject.id))
+      .limit(1);
+    expect(projectRow).toEqual({
+      name,
+      description: 'Before own-time patch',
+      isActive: true,
+    });
+  });
+
   it('allows admins to archive and unarchive projects through patch', async () => {
     const createRes = await request(app.getHttpServer())
       .post('/projects')
@@ -1320,6 +1389,43 @@ describe('Projects and tasks (e2e)', () => {
       .where(eq(projects.id, active.id))
       .limit(1);
     expect(activeRow).toEqual({ name, isActive: true });
+  });
+
+  it('refuses a github restore that supplies a different name and stays archived', async () => {
+    const name = `Restore Names ${randomUUID()}`;
+    const repoKey = `octo-org/${randomUUID()}`;
+    const [archived] = await db
+      .insert(projects)
+      .values({ workspaceId, name, isActive: false })
+      .returning({ id: projects.id });
+    if (!archived) throw new Error('Expected restore fixture');
+
+    await db.insert(projectExternalRefs).values({
+      workspaceId,
+      projectId: archived.id,
+      provider: 'github',
+      externalType: 'repository',
+      externalKey: repoKey,
+      externalUrl: `https://github.com/${repoKey}`,
+      metadata: { githubRepo: repoKey },
+      syncedAt: new Date(),
+    });
+
+    const restoreRes = await request(app.getHttpServer())
+      .patch(`/projects/${archived.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ isActive: true, name: `Renamed Restore ${randomUUID()}` });
+    expect(restoreRes.status).toBe(422);
+    expect(restoreRes.body.message).toBe(
+      'GitHub project names cannot be changed in GiTiempo',
+    );
+
+    const [archivedRow] = await db
+      .select({ name: projects.name, isActive: projects.isActive })
+      .from(projects)
+      .where(eq(projects.id, archived.id))
+      .limit(1);
+    expect(archivedRow).toEqual({ name, isActive: false });
   });
 
   it('stops running timers on the project when an admin archives it', async () => {
