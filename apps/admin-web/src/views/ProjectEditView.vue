@@ -158,6 +158,7 @@ function handleProjectSaved(savedProject: ProjectResponse): void {
   const loadedProject = project.value;
   if (!loadedProject) return;
   project.value = { ...loadedProject, ...savedProject };
+  successToast('Project settings saved.');
 }
 
 const isGitHubProject = computed(

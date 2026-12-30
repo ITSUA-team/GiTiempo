@@ -435,6 +435,7 @@ describe('ProjectEditView', () => {
       '00000000-0000-4000-8000-000000000001',
       { name: 'Customer portal' },
     );
+    expect(testMocks.successToast).toHaveBeenCalledWith('Project settings saved.');
     wrapper.unmount();
   });
 
@@ -864,7 +865,12 @@ describe('ProjectEditView', () => {
         logContext: { action: 'backfill-project-default', feature: 'projects' },
       }),
     );
-    expect(testMocks.successToast).not.toHaveBeenCalled();
+    // The settings save itself succeeded (its own toast), but the backfill
+    // did not — no backfill success toast until the retry succeeds.
+    expect(testMocks.successToast).toHaveBeenCalledWith('Project settings saved.');
+    expect(testMocks.successToast).not.toHaveBeenCalledWith(
+      '5 existing records have been updated.',
+    );
     // Existing records stay untouched and the dialog remains open for retry.
     expect(testMocks.backfillProjectBillableDefault).toHaveBeenCalledTimes(1);
     expect(
@@ -904,7 +910,9 @@ describe('ProjectEditView', () => {
       wrapper.find('[data-testid="project-backfill-dialog"]').exists(),
     ).toBe(false);
     expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
-    expect(testMocks.successToast).not.toHaveBeenCalled();
+    // The settings save succeeded; no backfill ran, so only the save toast.
+    expect(testMocks.successToast).toHaveBeenCalledTimes(1);
+    expect(testMocks.successToast).toHaveBeenCalledWith('Project settings saved.');
     wrapper.unmount();
   });
 
@@ -926,7 +934,9 @@ describe('ProjectEditView', () => {
     ).toBe(false);
     expect(testMocks.getProject).toHaveBeenCalledTimes(2);
     expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
-    expect(testMocks.successToast).not.toHaveBeenCalled();
+    // The settings save succeeded; no backfill ran, so only the save toast.
+    expect(testMocks.successToast).toHaveBeenCalledTimes(1);
+    expect(testMocks.successToast).toHaveBeenCalledWith('Project settings saved.');
     wrapper.unmount();
   });
 
