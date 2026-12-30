@@ -29,16 +29,46 @@ export const importProjectFormSchema = createProjectFormSchema.extend({
 
 export type ImportProjectFormInput = z.infer<typeof importProjectFormSchema>;
 
+// Assignments-only inline form for the Projects row expansion (design D12):
+// general information is edited on the project settings page instead.
 export const projectEditFormSchema = z.object({
-  name: z.string().trim().min(1, "Project name is required").max(255),
-  defaultBillableForTasks: z.boolean(),
-  timeRoundingStepMinutes: formRoundingStepSchema.nullable().optional(),
   managerUserId: z.string().nullable().optional(),
-  visibility: z.enum(["public", "private"]),
   memberIds: z.array(z.string()),
 });
 
 export type ProjectEditFormInput = z.infer<typeof projectEditFormSchema>;
+
+/**
+ * General-info form for the project settings page (design D12).
+ * Field rules mirror the creation form and the shared contracts:
+ * description/color follow projectDescriptionSchema and the PATCH color
+ * regex; empty description/color and the rounding inherit sentinel 0
+ * resolve to null, so the parsed input maps onto the updateProject PATCH.
+ */
+export const projectGeneralInfoFormSchema = z.object({
+  name: z.string().trim().min(1, "Project name is required").max(255),
+  description: z
+    .union([z.literal("").transform(() => null), z.string().max(2000)])
+    .nullable()
+    .optional(),
+  color: z
+    .union([
+      z.literal("").transform(() => null),
+      z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+    ])
+    .nullable()
+    .optional(),
+  visibility: z.enum(["public", "private"]),
+  defaultBillableForTasks: z.boolean(),
+  timeRoundingStepMinutes: formRoundingStepSchema
+    .transform((value) => (value === 0 ? null : value))
+    .nullable()
+    .optional(),
+});
+
+export type ProjectGeneralInfoFormInput = z.infer<
+  typeof projectGeneralInfoFormSchema
+>;
 
 export const memberAssignFormSchema = z.object({
   projectIds: z.array(z.string()),
