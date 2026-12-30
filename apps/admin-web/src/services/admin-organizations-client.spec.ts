@@ -245,6 +245,55 @@ describe('createAdminOrganizationsClient', () => {
 		});
 	});
 
+	it('unarchives with a bodyless authenticated POST and validates the restore response', async () => {
+		const response = {
+			affectedProjects: 2,
+			affectedTasks: 3,
+			organization: { ...organizationSummary, inactiveTaskCount: 0 },
+			renamedProjects: [{
+				projectId: '11111111-1111-4111-8111-111111111111',
+				oldName: 'Atlas',
+				newName: 'Atlas (2)',
+			}],
+		};
+		fetchFn.mockResolvedValueOnce(jsonResponse(response));
+		expect(await client.unarchiveOrganization(organizationId)).toEqual(response);
+		expect(fetchFn).toHaveBeenCalledWith(
+			`https://api.example.test/organizations/${organizationId}/unarchive`,
+			expect.objectContaining({
+				method: 'POST',
+				headers: expect.objectContaining({ Authorization: 'Bearer access-token' }),
+			}),
+		);
+		expect(fetchFn.mock.calls[0]?.[1]?.body).toBeUndefined();
+
+		fetchFn.mockResolvedValueOnce(jsonResponse({ ...response, organization: organizationSummary }));
+		await expect(client.unarchiveOrganization(organizationId)).rejects.toThrow();
+		fetchFn.mockResolvedValueOnce(jsonResponse({ ...response, affectedTasks: -1 }));
+		await expect(client.unarchiveOrganization(organizationId)).rejects.toThrow();
+		fetchFn.mockResolvedValueOnce(jsonResponse({ message: 'Try again.' }, 409));
+		await expect(client.unarchiveOrganization(organizationId)).rejects.toMatchObject({
+			message: 'Try again.',
+			status: 409,
+		});
+	});
+
+	it('keeps legacy list, rename and archive contracts compatible with omitted counts', async () => {
+		fetchFn.mockResolvedValueOnce(jsonResponse({ data: [organizationSummary] }));
+		expect((await client.listOrganizations()).data[0]?.inactiveTaskCount).toBeUndefined();
+		fetchFn.mockResolvedValueOnce(jsonResponse(organizationSummary));
+		expect((await client.renameOrganization(organizationId, { displayName: 'Acme Corp' })).inactiveTaskCount).toBeUndefined();
+		fetchFn.mockResolvedValueOnce(jsonResponse({
+			affectedProjects: 0,
+			affectedTasks: 0,
+			organization: { ...organizationSummary, isArchived: true },
+			stoppedRunningEntries: 0,
+		}));
+		expect((await client.archiveOrganization(organizationId)).organization.inactiveTaskCount).toBeUndefined();
+		fetchFn.mockResolvedValueOnce(jsonResponse({ data: [{ ...organizationSummary, inactiveTaskCount: 0 }] }));
+		expect((await client.listOrganizations()).data[0]?.inactiveTaskCount).toBe(0);
+	});
+
 	it('converts an organization to allowed and parses the installation setup', async () => {
 		fetchFn.mockResolvedValue(
 			jsonResponse({

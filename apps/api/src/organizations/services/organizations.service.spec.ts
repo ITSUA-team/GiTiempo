@@ -228,6 +228,7 @@ type AggregateRow = {
   projectCount: number;
   activeProjectCount: number;
   activeTaskCount: number;
+  inactiveTaskCount: number;
   runningTimeEntryCount: number;
 };
 
@@ -244,6 +245,7 @@ function aggregateRow(overrides: Partial<AggregateRow> = {}): AggregateRow {
     projectCount: 0,
     activeProjectCount: 0,
     activeTaskCount: 0,
+    inactiveTaskCount: 0,
     runningTimeEntryCount: 0,
     ...overrides,
   };

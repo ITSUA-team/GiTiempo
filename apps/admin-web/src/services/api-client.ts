@@ -17,6 +17,7 @@ export function getAuthenticatedAppApiClient(): AuthenticatedApiClient {
 
   authenticatedApiClient = createAuthenticatedApiClient({
     apiBaseUrl: appEnv.apiBaseUrl,
+    getSessionVersion: () => authStore.authenticatedSessionVersion,
     getToken: () => authStore.accessToken,
     onRefreshFailed: () => authStore.logout(),
     refreshAccessToken: () => authStore.refreshAccessTokenForRequest(),

@@ -18,6 +18,7 @@ import type {
   OrganizationsListQuery,
   OrganizationsListResponse,
   RenameOrganizationInput,
+  UnarchiveOrganizationResponse,
 } from '@gitiempo/shared';
 import { GithubInstallationsService } from '../../github/services/github-installations.service';
 import {
@@ -42,6 +43,7 @@ import { escapeLikePattern } from '../../commons/utils/escape-like-pattern';
 import { DomainError } from '../../commons/errors/domain-error';
 import { DRIZZLE } from '../../db/db.constants';
 import type { DbTransaction, DrizzleDB } from '../../db/db.types';
+import { getPostgresError } from '../../db/postgres-errors';
 import { workspaceGitHubOrganizations } from '../../github/schemas/workspace-github-organizations.schema';
 import { workspaceGitHubInstallations } from '../../github/schemas/workspace-github-installations.schema';
 import { MembersService } from '../../members/services/members.service';
@@ -53,8 +55,20 @@ import { tasks } from '../../tasks/schemas/tasks.schema';
 import { timeEntries } from '../../time-entries/schemas/time-entries.schema';
 import type { OrganizationClassification } from '../schemas/workspace-organizations.schema';
 import { workspaceOrganizations } from '../schemas/workspace-organizations.schema';
+import { allocateRestoredProjectNames } from './organization-unarchive-names';
 
 const ORGANIZATION_NAME_MAX_LENGTH = 100;
+const UNARCHIVE_ATTEMPTS = 8;
+const UNARCHIVE_LOCK_TIMEOUT = '100ms';
+
+class OrganizationRestoreContention extends Error {}
+
+function isRestoreContention(error: unknown): boolean {
+  return (
+    error instanceof OrganizationRestoreContention ||
+    getPostgresError(error)?.code === '55P03'
+  );
+}
 
 type OrganizationAggregateRow = {
   id: string;
@@ -68,6 +82,7 @@ type OrganizationAggregateRow = {
   projectCount: number;
   activeProjectCount: number;
   activeTaskCount: number;
+  inactiveTaskCount: number;
   runningTimeEntryCount: number;
 };
 
@@ -105,6 +120,13 @@ const organizationAggregateSelection = {
       and ${tasks.isActive}
       and ${tasks.projectId} in (${organizationProjectsSubselect})
   )`,
+  inactiveTaskCount: sql<number>`(
+    select count(*)::int
+    from ${tasks}
+    where ${tasks.workspaceId} = ${workspaceOrganizations.workspaceId}
+      and not ${tasks.isActive}
+      and ${tasks.projectId} in (${organizationProjectsSubselect})
+  )`,
   runningTimeEntryCount: sql<number>`(
     select count(*)::int
     from ${timeEntries}
@@ -120,11 +142,20 @@ const organizationAggregateSelection = {
   )`,
 };
 
-function organizationAggregateQuery(db: DrizzleDB, conditions: SQL) {
+function organizationAggregateQuery(
+  db: Pick<DrizzleDB, 'select'>,
+  conditions: SQL,
+) {
   return db
     .select(organizationAggregateSelection)
     .from(workspaceOrganizations)
-    .leftJoin(projects, eq(projects.organizationId, workspaceOrganizations.id))
+    .leftJoin(
+      projects,
+      and(
+        eq(projects.organizationId, workspaceOrganizations.id),
+        eq(projects.workspaceId, workspaceOrganizations.workspaceId),
+      )!,
+    )
     .where(conditions)
     .groupBy(workspaceOrganizations.id);
 }
@@ -142,7 +173,7 @@ function resolveOrganizationDisplayName(
 
 function toOrganizationSummary(
   row: OrganizationAggregateRow,
-): OrganizationSummary {
+): OrganizationSummary & { inactiveTaskCount: number } {
   return {
     id: row.id,
     displayName: resolveOrganizationDisplayName(row),
@@ -152,6 +183,7 @@ function toOrganizationSummary(
     projectCount: row.projectCount,
     activeProjectCount: row.activeProjectCount,
     activeTaskCount: row.activeTaskCount,
+    inactiveTaskCount: row.inactiveTaskCount,
     runningTimeEntryCount: row.runningTimeEntryCount,
     avatarUrl: row.avatarUrl,
     createdAt: row.createdAt.toISOString(),
@@ -430,6 +462,147 @@ export class OrganizationsService {
     );
 
     return { organization, ...affected };
+  }
+
+  async unarchiveOrganization(
+    user: AuthUser,
+    id: string,
+  ): Promise<UnarchiveOrganizationResponse> {
+    const workspaceId = this.requireWorkspaceId(user);
+    await this.members.requireAdmin(user.sub, workspaceId);
+
+    const organizationScope = and(
+      eq(workspaceOrganizations.id, id),
+      eq(workspaceOrganizations.workspaceId, workspaceId),
+    )!;
+    const readSummary = (executor: Pick<DrizzleDB, 'select'>) =>
+      this.readOrganizationRestoreSummary(executor, organizationScope);
+    const noChanges = (
+      organization: Awaited<ReturnType<typeof readSummary>>,
+    ) => ({
+      organization,
+      affectedProjects: 0,
+      affectedTasks: 0,
+      renamedProjects: [],
+    });
+
+    for (let attempt = 0; attempt < UNARCHIVE_ATTEMPTS; attempt += 1) {
+      try {
+        return await this.db.transaction(async (tx) => {
+          const initial = await readSummary(tx);
+          if (!initial.isArchived) return noChanges(initial);
+
+          // A project PATCH holds its row before taking the namespace lock.
+          // Never wait for either row while holding that namespace lock.
+          await tx.execute(
+            sql`select set_config('lock_timeout', ${UNARCHIVE_LOCK_TIMEOUT}, true)`,
+          );
+          const lock = await tx.execute<{ acquired: boolean }>(
+            sql`select pg_try_advisory_xact_lock(hashtext(${`project-name:${workspaceId}`})) as acquired`,
+          );
+          if (!lock.rows[0]?.acquired)
+            throw new OrganizationRestoreContention();
+
+          const [locked] = await tx
+            .select({ isArchived: workspaceOrganizations.isArchived })
+            .from(workspaceOrganizations)
+            .where(organizationScope)
+            .for('update', { noWait: true })
+            .limit(1);
+          if (!locked) throw new NotFoundException('Organization not found');
+          if (!locked.isArchived) return noChanges(await readSummary(tx));
+
+          const projectScope = and(
+            eq(projects.workspaceId, workspaceId),
+            eq(projects.organizationId, id),
+          )!;
+          const linkedProjects = await tx
+            .select({
+              id: projects.id,
+              name: projects.name,
+              isActive: projects.isActive,
+              normalizedName: sql<string>`lower(${projects.name})`,
+            })
+            .from(projects)
+            .where(projectScope)
+            .orderBy(asc(projects.id))
+            .for('update', { noWait: true });
+          const inactiveProjects = linkedProjects.filter(
+            (project) => !project.isActive,
+          );
+          const renamedProjects = await allocateRestoredProjectNames(
+            tx,
+            workspaceId,
+            inactiveProjects,
+          );
+          const now = new Date();
+          let affectedProjects = 0;
+          if (inactiveProjects.length > 0) {
+            const namesById = Object.fromEntries(
+              renamedProjects.map(({ projectId, newName }) => [
+                projectId,
+                newName,
+              ]),
+            );
+            const result = await tx
+              .update(projects)
+              .set({
+                name: renamedProjects.length
+                  ? sql`coalesce(${JSON.stringify(namesById)}::jsonb ->> ${projects.id}::text, ${projects.name})`
+                  : undefined,
+                isActive: true,
+                updatedAt: now,
+              })
+              .where(and(projectScope, eq(projects.isActive, false)));
+            affectedProjects = result.rowCount ?? 0;
+          }
+          let affectedTasks = 0;
+          if (linkedProjects.length > 0) {
+            const result = await tx
+              .update(tasks)
+              .set({ isActive: true, updatedAt: now })
+              .where(
+                and(
+                  eq(tasks.workspaceId, workspaceId),
+                  inArray(
+                    tasks.projectId,
+                    tx
+                      .select({ id: projects.id })
+                      .from(projects)
+                      .where(projectScope),
+                  ),
+                  eq(tasks.isActive, false),
+                ),
+              );
+            affectedTasks = result.rowCount ?? 0;
+          }
+          await tx
+            .update(workspaceOrganizations)
+            .set({ isArchived: false, updatedAt: now })
+            .where(organizationScope);
+
+          return {
+            organization: await readSummary(tx),
+            affectedProjects,
+            affectedTasks,
+            renamedProjects,
+          };
+        });
+      } catch (error) {
+        if (!isRestoreContention(error)) throw error;
+        // The transaction has rolled back (including all advisory locks).
+        // Retry from a fresh read; no snapshot survives a contention failure.
+        if (attempt + 1 < UNARCHIVE_ATTEMPTS) {
+          await new Promise<void>((resolve) =>
+            setTimeout(resolve, Math.min(25 * (attempt + 1), 100)),
+          );
+        }
+      }
+    }
+
+    const current = await readSummary(this.db);
+    if (!current.isArchived) return noChanges(current);
+    throw new ConflictException('The organization is busy. Please try again.');
   }
 
   async deleteOrganization(
@@ -994,6 +1167,15 @@ export class OrganizationsService {
           sql`lower(${workspaceGitHubOrganizations.normalizedLogin}) = lower(${organization.normalizedLogin})`,
         ),
       );
+  }
+
+  private async readOrganizationRestoreSummary(
+    executor: Pick<DrizzleDB, 'select'>,
+    scope: SQL,
+  ) {
+    const [row] = await organizationAggregateQuery(executor, scope).limit(1);
+    if (!row) throw new NotFoundException('Organization not found');
+    return toOrganizationSummary(row);
   }
 
   private async requireOrganizationSummary(

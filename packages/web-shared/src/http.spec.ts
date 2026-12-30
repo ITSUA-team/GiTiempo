@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { SessionContextChangedError } from "./auth/session-context-changed-error";
 import type { ApiError } from "./http";
-import { createAuthenticatedApiClient, requestJson } from "./http";
+import { createAuthenticatedApiClient, DiscardedMutationSuccess, requestJson } from "./http";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -13,6 +13,103 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("createAuthenticatedApiClient", () => {
+  it.each([
+    { retry: false, switchSession: true },
+    { retry: true, switchSession: true },
+    { retry: false, switchSession: false },
+    { retry: true, switchSession: false },
+  ])("withholds a successful body if the caller changes while reading it (retry=$retry, session=$switchSession)", async ({
+    retry, switchSession,
+  }) => {
+    let version = 1;
+    let token = "original";
+    const response = jsonResponse({ id: "private-id" });
+    const readBody = response.json.bind(response);
+    vi.spyOn(response, "json").mockImplementationOnce(async () => {
+      const body: unknown = await readBody();
+      if (switchSession) version += 1;
+      else token = "different-workspace";
+      return body;
+    });
+    const fetchFn = vi.fn<typeof fetch>();
+    if (retry) fetchFn.mockResolvedValueOnce(jsonResponse({}, 401));
+    fetchFn.mockResolvedValueOnce(response);
+    const client = createAuthenticatedApiClient({
+      fetchFn, getSessionVersion: () => version, getToken: () => token,
+      onRefreshFailed: vi.fn(),
+      refreshAccessToken: async () => (token = "renewed"),
+    });
+
+    await expect(client.requestJson({
+      method: "POST", path: "/organizations/1/unarchive",
+      responseSchema: z.object({ id: z.string() }), reportDiscardedSuccess: true,
+    })).rejects.toBeInstanceOf(DiscardedMutationSuccess);
+    expect(fetchFn).toHaveBeenCalledTimes(retry ? 2 : 1);
+  });
+
+  it.each([
+    { session: 2, user: "admin", role: "admin", workspace: "A" },
+    { session: 1, user: "other", role: "admin", workspace: "A" },
+    { session: 1, user: "admin", role: "member", workspace: "A" },
+    { session: 1, user: "admin", role: "admin", workspace: "B" },
+  ])("withholds a retried write after a session or scope change ($session, $user, $role, $workspace)", async ({
+    session, user, role, workspace,
+  }) => {
+    const tokenFor = (sub: string, role: string, workspaceId: string, nonce: number) =>
+      `header.${btoa(JSON.stringify({ sub, role, workspaceId, nonce }))}.signature`;
+    let version = 1;
+    let token = tokenFor("admin", "admin", "A", 0);
+    const client = createAuthenticatedApiClient({
+      fetchFn: vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonResponse({}, 401))
+        .mockImplementationOnce(async () => {
+          version = session;
+          token = tokenFor(user, role, workspace, 2);
+          return jsonResponse({ id: "private-id" });
+        }),
+      getSessionVersion: () => version,
+      getToken: () => token,
+      onRefreshFailed: vi.fn(),
+      refreshAccessToken: async () => (token = tokenFor("admin", "admin", "A", 1)),
+    });
+    await expect(client.requestJson({
+      method: "POST", path: "/tasks", responseSchema: z.object({ id: z.string() }),
+      reportDiscardedSuccess: true,
+    })).rejects.toBeInstanceOf(DiscardedMutationSuccess);
+  });
+
+  it.each([
+    { optIn: true, body: '{"id":"private-id"}', confirmed: true },
+    { optIn: false, body: '{"id":"private-id"}', confirmed: false },
+    { optIn: true, body: '{"id":123}', confirmed: false },
+    { optIn: true, body: 'invalid', confirmed: false },
+  ])("withholds stale retry payloads and reports only valid opted-in writes ($optIn, $body)", async ({ optIn, body, confirmed }) => {
+    let token = "expired";
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}, 401))
+      .mockImplementationOnce(async () => {
+        token = "another-session";
+        return new Response(body);
+      });
+    const onRefreshFailed = vi.fn();
+    const client = createAuthenticatedApiClient({
+      fetchFn, getToken: () => token, onRefreshFailed,
+      refreshAccessToken: async () => (token = "renewed"),
+    });
+    const pending = client.requestJson({
+      method: "POST", path: "/tasks", responseSchema: z.object({ id: z.string() }),
+      reportDiscardedSuccess: optIn,
+    });
+    await expect(pending).rejects.toBeInstanceOf(SessionContextChangedError);
+    if (confirmed) {
+      await expect(pending).rejects.toBeInstanceOf(DiscardedMutationSuccess);
+    } else {
+      await expect(pending).rejects.not.toBeInstanceOf(DiscardedMutationSuccess);
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+  });
+
   it("does not retry or sign out a changed session after a stale refresh", async () => {
     const fetchFn = vi.fn(async () => jsonResponse({ message: "Unauthorized" }, 401));
     const onRefreshFailed = vi.fn();

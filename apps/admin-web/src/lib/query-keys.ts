@@ -207,6 +207,14 @@ export const adminMutationInvalidationKeys = {
       adminProjectsKeys.all(scope),
     ];
   },
+  afterOrganizationUnarchive(scope: AdminServerStateScope): QueryKey[] {
+    return [
+      adminOrganizationsKeys.all(scope),
+      adminProjectsKeys.all(scope),
+      adminDashboardKeys.all(scope),
+      reportsKeys.all(scope),
+    ];
+  },
   afterProjectMutation(scope: AdminServerStateScope): QueryKey[] {
     return [
       adminProjectsKeys.all(scope),

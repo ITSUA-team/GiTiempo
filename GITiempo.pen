@@ -22361,266 +22361,433 @@
                               "id": "OOdwj",
                               "name": "filterBar",
                               "width": "fill_container",
-                              "gap": 8,
-                              "alignItems": "center",
+                              "gap": 24,
                               "children": [
                                 {
                                   "type": "frame",
-                                  "id": "NKYNX",
-                                  "name": "typeFilter",
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "GcYKj",
-                                      "name": "typeFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All types"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "mS6jA",
-                                      "name": "typeFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "xqExD",
-                                  "name": "dateFilter",
-                                  "width": 100,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "l9ThaH",
-                                      "name": "dateFilterLabel",
-                                      "fill": "$color-text-dark",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Today"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "H5s0g",
-                                      "name": "dateFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "a8MlGN",
-                                  "name": "projectFilter",
-                                  "width": 110,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "PFCIf",
-                                      "name": "projectFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All projects"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "BLzIm",
-                                      "name": "projectFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "U89b3Z",
-                                  "name": "userFilter",
-                                  "width": 100,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "sZokE",
-                                      "name": "userFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All users"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "vOco9",
-                                      "name": "userFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "BU2q3",
-                                  "name": "searchInput",
+                                  "id": "fb691_r139",
+                                  "name": "searchRow",
                                   "width": "fill_container",
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
+                                  "gap": 8,
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "icon",
-                                      "id": "qXcfE",
-                                      "name": "searchIcon",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "search",
-                                      "fill": "$color-text-muted"
+                                      "type": "frame",
+                                      "id": "BU2q3",
+                                      "name": "searchInput",
+                                      "width": 576,
+                                      "height": 38,
+                                      "stroke": "$color-divider",
+                                      "strokeWidth": 1,
+                                      "fill": "$color-surface",
+                                      "cornerRadius": "$radius-sm",
+                                      "gap": 6,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "qXcfE",
+                                          "name": "searchIcon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "library": "lucide",
+                                          "icon": "search",
+                                          "fill": "$color-text-muted"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "QjRyL",
+                                          "name": "searchPlaceholder",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal",
+                                          "content": "Search activity..."
+                                        }
+                                      ]
                                     },
                                     {
-                                      "type": "text",
-                                      "id": "QjRyL",
-                                      "name": "searchPlaceholder",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Search activity..."
+                                      "type": "frame",
+                                      "id": "fb691_sp37",
+                                      "name": "topRowSpacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_rg38",
+                                      "name": "sortAndResetGroup",
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "T824BK",
+                                          "name": "sortFilter",
+                                          "width": 150,
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "i4MJN",
+                                              "name": "sortFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Newest first"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "Omxkg",
+                                              "name": "sortFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "cf634_0",
+                                          "name": "Clear filters",
+                                          "height": 38,
+                                          "width": 104,
+                                          "justifyContent": "center",
+                                          "alignItems": "center",
+                                          "cornerRadius": "$radius-sm",
+                                          "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_clearx",
+                                              "name": "clearIcon",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "x",
+                                              "fill": "$color-brand"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "xEhbc",
+                                              "name": "clearFilters",
+                                              "fill": "$color-brand",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "600",
+                                              "content": "Clear filters"
+                                            }
+                                          ],
+                                          "gap": 4
+                                        }
+                                      ]
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "T824BK",
-                                  "name": "sortFilter",
-                                  "width": 110,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
+                                  "id": "fb691_r240",
+                                  "name": "labeledRow",
+                                  "width": "fill_container",
+                                  "gap": 20,
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "i4MJN",
-                                      "name": "sortFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Newest first"
+                                      "type": "frame",
+                                      "id": "fb691_w141",
+                                      "name": "typeWrap",
+                                      "width": 180,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl42",
+                                          "name": "TypeFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Type"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "NKYNX",
+                                          "name": "typeFilter",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic33",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "tag",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "GcYKj",
+                                              "name": "typeFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "All types"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "mS6jA",
+                                              "name": "typeFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ],
+                                          "width": "fill_container"
+                                        }
+                                      ]
                                     },
                                     {
-                                      "type": "icon",
-                                      "id": "Omxkg",
-                                      "name": "sortFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "cf634_0",
-                                  "name": "Clear filters",
-                                  "height": 38,
-                                  "width": 104,
-                                  "justifyContent": "center",
-                                  "alignItems": "center",
-                                  "cornerRadius": "$radius-sm",
-                                  "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
-                                  "children": [
+                                      "type": "frame",
+                                      "id": "fb691_w243",
+                                      "name": "dateWrap",
+                                      "width": 180,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl44",
+                                          "name": "DateFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Date"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "xqExD",
+                                          "name": "dateFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic34",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "calendar",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "l9ThaH",
+                                              "name": "dateFilterLabel",
+                                              "fill": "$color-text-dark",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Any time"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "H5s0g",
+                                              "name": "dateFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
                                     {
-                                      "type": "text",
-                                      "id": "xEhbc",
-                                      "name": "clearFilters",
-                                      "fill": "$color-brand",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "600",
-                                      "content": "Clear filters"
+                                      "type": "frame",
+                                      "id": "fb691_w345",
+                                      "name": "projectWrap",
+                                      "width": 380,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl46",
+                                          "name": "ProjectsFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Projects"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "a8MlGN",
+                                          "name": "projectFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic35",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "folder",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "PFCIf",
+                                              "name": "projectFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Archived Initiative: Mobile App Refactoring"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "BLzIm",
+                                              "name": "projectFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_w447",
+                                      "name": "userWrap",
+                                      "width": 332,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl48",
+                                          "name": "UsersFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Users"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "U89b3Z",
+                                          "name": "userFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic36",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "user",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "sZokE",
+                                              "name": "userFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Alexandr Kovalenko (Project Lead)"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "vOco9",
+                                              "name": "userFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
                                     }
                                   ]
                                 }
-                              ]
+                              ],
+                              "layout": "vertical"
                             },
                             {
                               "type": "text",
@@ -23510,243 +23677,399 @@
                               "id": "svJYm",
                               "name": "filterBar",
                               "width": "fill_container",
-                              "gap": 8,
-                              "alignItems": "center",
+                              "gap": 24,
                               "children": [
                                 {
                                   "type": "frame",
-                                  "id": "lRV84",
-                                  "name": "typeFilter",
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "fAnDW",
-                                      "name": "typeFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All types"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "sZpYf",
-                                      "name": "typeFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "EuDHr",
-                                  "name": "dateFilter",
-                                  "width": 100,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "a8rxa",
-                                      "name": "dateFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Any time"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "qx5sz",
-                                      "name": "dateFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "xFx22",
-                                  "name": "projectFilter",
-                                  "width": 110,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "IaOBi",
-                                      "name": "projectFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All projects"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "N7LSW",
-                                      "name": "projectFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "OxQyc",
-                                  "name": "userFilter",
-                                  "width": 100,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "c8UbsD",
-                                      "name": "userFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All users"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "Q4x7N",
-                                      "name": "userFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "ADdmH",
-                                  "name": "searchInput",
+                                  "id": "fb691_r123",
+                                  "name": "searchRow",
                                   "width": "fill_container",
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
+                                  "gap": 8,
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "icon",
-                                      "id": "C9Asxl",
-                                      "name": "searchIcon",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "search",
-                                      "fill": "$color-text-muted"
+                                      "type": "frame",
+                                      "id": "ADdmH",
+                                      "name": "searchInput",
+                                      "width": 576,
+                                      "height": 38,
+                                      "stroke": "$color-divider",
+                                      "strokeWidth": 1,
+                                      "fill": "$color-surface",
+                                      "cornerRadius": "$radius-sm",
+                                      "gap": 6,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "C9Asxl",
+                                          "name": "searchIcon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "library": "lucide",
+                                          "icon": "search",
+                                          "fill": "$color-text-muted"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "J8luEH",
+                                          "name": "searchPlaceholder",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal",
+                                          "content": "Search activity..."
+                                        }
+                                      ]
                                     },
                                     {
-                                      "type": "text",
-                                      "id": "J8luEH",
-                                      "name": "searchPlaceholder",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Search activity..."
+                                      "type": "frame",
+                                      "id": "fb691_sp21",
+                                      "name": "topRowSpacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_rg22",
+                                      "name": "sortAndResetGroup",
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "W4oWeq",
+                                          "name": "sortFilter",
+                                          "width": 150,
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "aJad8",
+                                              "name": "sortFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Newest first"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "d8xzR9",
+                                              "name": "sortFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "W4oWeq",
-                                  "name": "sortFilter",
-                                  "width": 110,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
+                                  "id": "fb691_r224",
+                                  "name": "labeledRow",
+                                  "width": "fill_container",
+                                  "gap": 20,
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "aJad8",
-                                      "name": "sortFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Newest first"
+                                      "type": "frame",
+                                      "id": "fb691_w125",
+                                      "name": "typeWrap",
+                                      "width": 180,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl26",
+                                          "name": "TypeFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Type"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "lRV84",
+                                          "name": "typeFilter",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic17",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "tag",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "fAnDW",
+                                              "name": "typeFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "All types"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "sZpYf",
+                                              "name": "typeFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ],
+                                          "width": "fill_container"
+                                        }
+                                      ]
                                     },
                                     {
-                                      "type": "icon",
-                                      "id": "d8xzR9",
-                                      "name": "sortFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
+                                      "type": "frame",
+                                      "id": "fb691_w227",
+                                      "name": "dateWrap",
+                                      "width": 180,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl28",
+                                          "name": "DateFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Date"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "EuDHr",
+                                          "name": "dateFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic18",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "calendar",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "a8rxa",
+                                              "name": "dateFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Any time"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "qx5sz",
+                                              "name": "dateFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_w329",
+                                      "name": "projectWrap",
+                                      "width": 380,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl30",
+                                          "name": "ProjectsFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Projects"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "xFx22",
+                                          "name": "projectFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic19",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "folder",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "IaOBi",
+                                              "name": "projectFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Archived Initiative: Mobile App Refactoring"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "N7LSW",
+                                              "name": "projectFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_w431",
+                                      "name": "userWrap",
+                                      "width": 332,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl32",
+                                          "name": "UsersFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Users"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "OxQyc",
+                                          "name": "userFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic20",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "user",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "c8UbsD",
+                                              "name": "userFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Alexandr Kovalenko (Project Lead)"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "Q4x7N",
+                                              "name": "userFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
                                     }
                                   ]
                                 }
-                              ]
+                              ],
+                              "layout": "vertical"
                             },
                             {
                               "type": "text",
@@ -24851,243 +25174,399 @@
                               "id": "wnCjQ",
                               "name": "filterBar",
                               "width": "fill_container",
-                              "gap": 8,
-                              "alignItems": "center",
+                              "gap": 24,
                               "children": [
                                 {
                                   "type": "frame",
-                                  "id": "MQ9MW",
-                                  "name": "typeFilter",
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "tXPvt",
-                                      "name": "typeFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All types"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "iKxrU",
-                                      "name": "typeFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "c4uwmh",
-                                  "name": "dateFilter",
-                                  "width": 100,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "a3Cbb",
-                                      "name": "dateFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Any time"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "A7m5Xr",
-                                      "name": "dateFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "W4uYb",
-                                  "name": "projectFilter",
-                                  "width": 110,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "Q9XLt",
-                                      "name": "projectFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All projects"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "VP6OJ",
-                                      "name": "projectFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "ab4Lb",
-                                  "name": "userFilter",
-                                  "width": 100,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
-                                  "children": [
-                                    {
-                                      "type": "text",
-                                      "id": "lIzu8",
-                                      "name": "userFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "All users"
-                                    },
-                                    {
-                                      "type": "icon",
-                                      "id": "djRA2",
-                                      "name": "userFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "type": "frame",
-                                  "id": "D0Xd8I",
-                                  "name": "searchInput",
+                                  "id": "fb691_r17",
+                                  "name": "searchRow",
                                   "width": "fill_container",
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
+                                  "gap": 8,
                                   "alignItems": "center",
                                   "children": [
                                     {
-                                      "type": "icon",
-                                      "id": "sPREk",
-                                      "name": "searchIcon",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "search",
-                                      "fill": "$color-text-muted"
+                                      "type": "frame",
+                                      "id": "D0Xd8I",
+                                      "name": "searchInput",
+                                      "width": 576,
+                                      "height": 38,
+                                      "stroke": "$color-divider",
+                                      "strokeWidth": 1,
+                                      "fill": "$color-surface",
+                                      "cornerRadius": "$radius-sm",
+                                      "gap": 6,
+                                      "padding": [
+                                        0,
+                                        10
+                                      ],
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "icon",
+                                          "id": "sPREk",
+                                          "name": "searchIcon",
+                                          "width": 14,
+                                          "height": 14,
+                                          "library": "lucide",
+                                          "icon": "search",
+                                          "fill": "$color-text-muted"
+                                        },
+                                        {
+                                          "type": "text",
+                                          "id": "nqh3J",
+                                          "name": "searchPlaceholder",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 13,
+                                          "fontWeight": "normal",
+                                          "content": "Search activity..."
+                                        }
+                                      ]
                                     },
                                     {
-                                      "type": "text",
-                                      "id": "nqh3J",
-                                      "name": "searchPlaceholder",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Search activity..."
+                                      "type": "frame",
+                                      "id": "fb691_sp5",
+                                      "name": "topRowSpacer",
+                                      "width": "fill_container",
+                                      "height": 1
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_rg6",
+                                      "name": "sortAndResetGroup",
+                                      "gap": 8,
+                                      "alignItems": "center",
+                                      "children": [
+                                        {
+                                          "type": "frame",
+                                          "id": "cZqSV",
+                                          "name": "sortFilter",
+                                          "width": 150,
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "text",
+                                              "id": "j5YWm",
+                                              "name": "sortFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Newest first"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "ztyEN",
+                                              "name": "sortFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
                                     }
                                   ]
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "cZqSV",
-                                  "name": "sortFilter",
-                                  "width": 110,
-                                  "height": 32,
-                                  "stroke": "$color-divider",
-                                  "strokeWidth": 1,
-                                  "fill": "$color-surface",
-                                  "cornerRadius": "$radius-sm",
-                                  "gap": 6,
-                                  "padding": [
-                                    0,
-                                    10
-                                  ],
-                                  "alignItems": "center",
+                                  "id": "fb691_r28",
+                                  "name": "labeledRow",
+                                  "width": "fill_container",
+                                  "gap": 20,
                                   "children": [
                                     {
-                                      "type": "text",
-                                      "id": "j5YWm",
-                                      "name": "sortFilterLabel",
-                                      "fill": "$color-text-muted",
-                                      "fontFamily": "Inter",
-                                      "fontSize": 13,
-                                      "fontWeight": "normal",
-                                      "content": "Newest first"
+                                      "type": "frame",
+                                      "id": "fb691_w19",
+                                      "name": "typeWrap",
+                                      "width": 180,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl10",
+                                          "name": "TypeFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Type"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "MQ9MW",
+                                          "name": "typeFilter",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic1",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "tag",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "tXPvt",
+                                              "name": "typeFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "All types"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "iKxrU",
+                                              "name": "typeFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ],
+                                          "width": "fill_container"
+                                        }
+                                      ]
                                     },
                                     {
-                                      "type": "icon",
-                                      "id": "ztyEN",
-                                      "name": "sortFilterChevron",
-                                      "width": 14,
-                                      "height": 14,
-                                      "library": "lucide",
-                                      "icon": "chevron-down",
-                                      "fill": "$color-text-muted"
+                                      "type": "frame",
+                                      "id": "fb691_w211",
+                                      "name": "dateWrap",
+                                      "width": 180,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl12",
+                                          "name": "DateFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Date"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "c4uwmh",
+                                          "name": "dateFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic2",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "calendar",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "a3Cbb",
+                                              "name": "dateFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Any time"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "A7m5Xr",
+                                              "name": "dateFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_w313",
+                                      "name": "projectWrap",
+                                      "width": 380,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl14",
+                                          "name": "ProjectsFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Projects"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "W4uYb",
+                                          "name": "projectFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic3",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "folder",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "Q9XLt",
+                                              "name": "projectFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Archived Initiative: Mobile App Refactoring"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "VP6OJ",
+                                              "name": "projectFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "frame",
+                                      "id": "fb691_w415",
+                                      "name": "userWrap",
+                                      "width": 332,
+                                      "layout": "vertical",
+                                      "gap": 4,
+                                      "children": [
+                                        {
+                                          "type": "text",
+                                          "id": "fb691_lbl16",
+                                          "name": "UsersFilterLabel",
+                                          "fill": "$color-text-muted",
+                                          "fontFamily": "Inter",
+                                          "fontSize": 12,
+                                          "fontWeight": "500",
+                                          "content": "Users"
+                                        },
+                                        {
+                                          "type": "frame",
+                                          "id": "ab4Lb",
+                                          "name": "userFilter",
+                                          "width": "fill_container",
+                                          "height": 38,
+                                          "stroke": "$color-divider",
+                                          "strokeWidth": 1,
+                                          "fill": "$color-surface",
+                                          "cornerRadius": "$radius-sm",
+                                          "gap": 6,
+                                          "padding": [
+                                            0,
+                                            10
+                                          ],
+                                          "alignItems": "center",
+                                          "children": [
+                                            {
+                                              "type": "icon",
+                                              "id": "fb691_ic4",
+                                              "name": "leadingIcon",
+                                              "width": 16,
+                                              "height": 16,
+                                              "library": "lucide",
+                                              "icon": "user",
+                                              "fill": "$color-text-muted"
+                                            },
+                                            {
+                                              "type": "text",
+                                              "id": "lIzu8",
+                                              "name": "userFilterLabel",
+                                              "fill": "$color-text-muted",
+                                              "fontFamily": "Inter",
+                                              "fontSize": 13,
+                                              "fontWeight": "normal",
+                                              "content": "Alexandr Kovalenko (Project Lead)"
+                                            },
+                                            {
+                                              "type": "icon",
+                                              "id": "djRA2",
+                                              "name": "userFilterChevron",
+                                              "width": 14,
+                                              "height": 14,
+                                              "library": "lucide",
+                                              "icon": "chevron-down",
+                                              "fill": "$color-text-muted"
+                                            }
+                                          ]
+                                        }
+                                      ]
                                     }
                                   ]
                                 }
-                              ]
+                              ],
+                              "layout": "vertical"
                             },
                             {
                               "type": "text",
@@ -119562,7 +120041,7 @@
                                   "fontFamily": "Inter",
                                   "fontSize": 12,
                                   "fontWeight": "500",
-                                  "content": "Date range"
+                                  "content": "Date"
                                 },
                                 {
                                   "type": "frame",
@@ -119691,7 +120170,7 @@
                                   "fontFamily": "Inter",
                                   "fontSize": 12,
                                   "fontWeight": "500",
-                                  "content": "Project"
+                                  "content": "Projects"
                                 },
                                 {
                                   "type": "frame",
@@ -119751,7 +120230,7 @@
                                   "fontFamily": "Inter",
                                   "fontSize": 12,
                                   "fontWeight": "500",
-                                  "content": "User"
+                                  "content": "Users"
                                 },
                                 {
                                   "type": "frame",
@@ -119827,6 +120306,16 @@
                               "context": "Visible only with active filters. Keyboard activation returns focus to search or the first enabled filter. Use accent tint on hover and a visible focus ring.",
                               "children": [
                                 {
+                                  "type": "icon",
+                                  "id": "fb691_clearx_m",
+                                  "name": "clearIcon",
+                                  "width": 14,
+                                  "height": 14,
+                                  "library": "lucide",
+                                  "icon": "x",
+                                  "fill": "$color-brand"
+                                },
+                                {
                                   "type": "text",
                                   "id": "S2RswJ",
                                   "name": "clearFiltersMobile",
@@ -119836,7 +120325,8 @@
                                   "fontWeight": "600",
                                   "content": "Clear filters"
                                 }
-                              ]
+                              ],
+                              "gap": 4
                             }
                           ]
                         }

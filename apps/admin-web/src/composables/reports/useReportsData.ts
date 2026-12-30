@@ -118,7 +118,6 @@ export function useReportsData({
     appliedFilters: filters.appliedFilters,
     enabled,
     isAdminScope,
-    memberOptions: reportOptions.memberOptions,
     membersLoaded,
     membersQuery,
     // Row labels fall back to the workspace-wide project list, not the

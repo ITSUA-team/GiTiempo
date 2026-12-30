@@ -34,4 +34,18 @@ describe('ClearFiltersButton', () => {
     await wrapper.get('button').trigger('click');
     expect(wrapper.emitted('clear')).toEqual([[]]);
   });
+
+  it('keeps the shared text variant by default', () => {
+    const wrapper = mount(ClearFiltersButton, { global: { plugins: [PrimeVue] } });
+    const button = wrapper.get('button');
+    expect(button.classes()).toContain('text-brand');
+    expect(button.classes()).not.toContain('border-divider');
+    expect(button.classes()).not.toContain('bg-surface-primary');
+    expect(button.classes()).toContain('rounded-sm');
+    const icon = button.find('svg');
+    expect(icon.exists()).toBe(true);
+    expect(icon.attributes('aria-hidden')).toBe('true');
+    expect(icon.classes()).toContain('size-4');
+    expect(icon.classes()).toContain('text-brand');
+  });
 });
