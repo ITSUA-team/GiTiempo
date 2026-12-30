@@ -29,6 +29,13 @@ export function describeProjectNameConflict(takenName: string): string {
   return `A project named "${takenName}" already exists in this workspace.`;
 }
 
+export function describeGitHubRestoreConflict(
+  conflictingName: string,
+  restoreName: string,
+): string {
+  return `A project named "${conflictingName}" already exists in this workspace. Rename that project first to restore "${restoreName}".`;
+}
+
 export async function findActiveProjectNameConflict(
   executor: ProjectNameExecutor,
   workspaceId: string,

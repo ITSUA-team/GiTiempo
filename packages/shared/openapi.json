@@ -8718,6 +8718,12 @@
               "remainingCount"
             ],
             "nullable": true
+          },
+          "hasExistingTasks": {
+            "type": "boolean"
+          },
+          "hasExistingTimeEntries": {
+            "type": "boolean"
           }
         },
         "required": [

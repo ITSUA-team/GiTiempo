@@ -112,6 +112,8 @@ export const projectDetailResponseSchema = projectResponseSchema.extend({
   providerSummary: projectProviderSummarySchema,
   trackedSummary: projectTrackedSummarySchema,
   assignedMembersSummary: projectAssignedMembersSummarySchema.nullable(),
+  hasExistingTasks: z.boolean().optional(),
+  hasExistingTimeEntries: z.boolean().optional(),
 }).superRefine((data, ctx) => {
   if (
     data.accessScope === 'own-time' &&
