@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { EllipsisHorizontalIcon } from '@heroicons/vue/24/outline';
 import type { ProjectResponse } from '@gitiempo/shared';
 import {
-  BillableDefaultBackfillDialog,
   StatCard,
   SurfaceCard,
   useIsMobileViewport,
@@ -40,7 +39,6 @@ import {
 } from '@/composables/organizations/useAdminOrganizationsData';
 import { useAdminProjectsData } from '@/composables/projects/useAdminProjectsData';
 import { useProjectArchiveActions } from '@/composables/projects/useProjectArchiveActions';
-import { useProjectBillableBackfillFlow } from '@/composables/projects/useProjectBillableBackfillFlow';
 import { useProjectEditActions } from '@/composables/projects/useProjectEditActions';
 import { useProjectsInstallationCallback } from '@/composables/projects/useProjectsInstallationCallback';
 import { useProjectsOrganizationDialogs } from '@/composables/projects/useProjectsOrganizationDialogs';
@@ -49,7 +47,6 @@ import { useAdminSettingsGitHubConnection } from '@/composables/settings/useAdmi
 import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/useAdminWorkspaceGitHubInstallations';
 import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
 import { appEnv } from '@/config/env';
-import { useWorkspaceRoundingSettings } from '@/composables/useWorkspaceRoundingSettings';
 import type { ProjectsTableExpandedRows } from '@/lib/projects-table';
 import { getAdminServerStateScope } from '@/lib/server-state-scope';
 import { adminProjectsClient } from '@/services/admin-projects-client';
@@ -378,13 +375,6 @@ const gitHubAddGateMessage = computed(() => {
   return null;
 });
 
-const { workspaceRoundingStepMinutes } = useWorkspaceRoundingSettings({
-  enabled: canAccessProjects,
-  fallback: 1,
-  feature: 'projects',
-  scope,
-});
-
 const {
   collapseRow: collapseProjectRow,
   expandedRows: projectTableExpandedRows,
@@ -461,26 +451,12 @@ function retryGitHubConnectionStatus(): void {
   void retryGitHubConnectionLoad();
 }
 
-const {
-  closeProjectBackfillDialog,
-  handleProjectBackfillSubmitted,
-  openProjectBackfillDialogIfNeeded,
-  projectBackfillDialog,
-  submittingProjectBackfill,
-} = useProjectBillableBackfillFlow({
-  getVisit,
-  onError: notifyProjectsError,
-  onSuccess: successToast,
-  refreshProjects,
-});
-
 const { handleProjectEditSubmitted, savingProjectEditId } =
   useProjectEditActions({
     getVisit,
     accessToken,
     collapseProjectRow,
     onError: notifyProjectsError,
-    openProjectBackfillDialogIfNeeded,
     refreshProjects,
   });
 
@@ -764,6 +740,17 @@ function handleEditProject(project: ProjectResponse): void {
     return;
   }
 
+  router.push({
+    name: routeNames.projectEdit,
+    params: { id: project.id },
+  });
+}
+
+function handleToggleProjectExpansion(project: ProjectResponse): void {
+  if (isProjectEditSaving(project)) {
+    return;
+  }
+
   toggleProjectExpansion(project);
 }
 
@@ -777,8 +764,6 @@ watch(
     handledInstallationCallback.value = false;
     projectTableFilters.memberIds = [];
     setProjectTableExpandedRows({});
-    projectBackfillDialog.value = null;
-    submittingProjectBackfill.value = false;
     savingProjectEditId.value = null;
     allProjectsCount.value = 0;
     ungroupedProjectCount.value = 0;
@@ -876,6 +861,7 @@ onScopeDispose(() => {
             @clear-filters="handleClearFilters"
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
+            @toggle-project-expansion="handleToggleProjectExpansion"
             @unarchive-project="handleUnarchive"
             @update:expanded-rows="setProjectTableExpandedRowsGuarded"
             @update:filters="updateProjectTableFilters"
@@ -920,7 +906,6 @@ onScopeDispose(() => {
                 :all-members="members"
                 :saving="savingProjectEditId === row.id"
                 :unarchive-disabled="isProjectUnderArchivedOrganization(row.project)"
-                :workspace-rounding-step-minutes="workspaceRoundingStepMinutes"
                 @archive="handleArchive(row.project)"
                 @save="handleProjectEditSubmitted(row.project, $event)"
                 @unarchive="handleUnarchive(row.project)"
@@ -959,20 +944,6 @@ onScopeDispose(() => {
         </a>
       </template>
     </Menu>
-
-    <BillableDefaultBackfillDialog
-      v-if="projectBackfillDialog"
-      v-model:update-tasks="projectBackfillDialog.updateTasks"
-      v-model:update-time-entries="projectBackfillDialog.updateTimeEntries"
-      :entity-name="projectBackfillDialog.projectName"
-      :has-tasks="projectBackfillDialog.hasTasks"
-      :has-time-entries="projectBackfillDialog.hasTimeEntries"
-      :is-open="true"
-      :is-submitting="submittingProjectBackfill"
-      variant="project"
-      @close="closeProjectBackfillDialog"
-      @submit="handleProjectBackfillSubmitted"
-    />
 
     <OrganizationCreateDialog
       :busy="organizationMutating"

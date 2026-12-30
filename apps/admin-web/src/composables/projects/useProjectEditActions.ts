@@ -2,7 +2,6 @@ import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from 'v
 import {
   WorkspaceRoles,
   type ProjectResponse,
-  type UpdateProjectInput,
 } from '@gitiempo/shared';
 import type { ProjectEditFormInput } from '@gitiempo/web-shared';
 
@@ -16,13 +15,9 @@ import { getAdminServerStateScope } from '@/lib/server-state-scope';
 interface UseProjectEditActionsOptions {
   getVisit?: () => number;
   accessToken: Ref<string | null> | ComputedRef<string | null>;
-  client?: Pick<
-    AdminProjectsClient,
-    'assignMember' | 'removeAssignment' | 'updateProject'
-  >;
+  client?: Pick<AdminProjectsClient, 'assignMember' | 'removeAssignment'>;
   collapseProjectRow: (project: ProjectResponse) => void;
   onError: (message: string, error: unknown, action: string) => void;
-  openProjectBackfillDialogIfNeeded: (project: ProjectResponse) => Promise<void>;
   refreshProjects: () => Promise<void>;
 }
 
@@ -36,7 +31,6 @@ export function useProjectEditActions({
   client = adminProjectsClient,
   collapseProjectRow,
   onError,
-  openProjectBackfillDialogIfNeeded,
   refreshProjects,
 }: UseProjectEditActionsOptions) {
   const savingProjectEditId = ref<string | null>(null);
@@ -72,24 +66,21 @@ export function useProjectEditActions({
     const isMutationCurrent = () => eligible && canEdit();
     const isViewCurrent = () => isMutationCurrent() && visit === getVisit();
 
-    const nextMemberIds =
-      input.visibility === 'private'
-        ? input.memberIds
-        : project.members.map((member) => member.userId);
-    const { memberIdsToAdd, memberIdsToRemove } =
-      input.visibility === 'private'
-        ? diffProjectMemberAssignments({ nextMemberIds, project })
-        : { memberIdsToAdd: [], memberIdsToRemove: [] };
+    // The editor only renders the member list for stored-private projects, so
+    // a public save carries the untouched memberships and produces no diff.
+    const { memberIdsToAdd, memberIdsToRemove } = diffProjectMemberAssignments({
+      nextMemberIds: input.memberIds,
+      project,
+    });
 
     const currentManagerUserId =
       project.members.find((m) => m.role === WorkspaceRoles.PM)?.userId ?? null;
     const nextManagerUserId = input.managerUserId ?? null;
-    const managerChanged =
-      (nextManagerUserId ?? null) !== (currentManagerUserId ?? null);
+    const managerChanged = nextManagerUserId !== currentManagerUserId;
     const managerToAdd =
       managerChanged &&
       nextManagerUserId !== null &&
-      !nextMemberIds.includes(nextManagerUserId)
+      !input.memberIds.includes(nextManagerUserId)
         ? nextManagerUserId
         : null;
     const managerToRemove =
@@ -99,26 +90,9 @@ export function useProjectEditActions({
         ? currentManagerUserId
         : null;
 
-    let savedProject: ProjectResponse | null = null;
-
-    const updateInput: UpdateProjectInput = {
-      defaultBillableForTasks: input.defaultBillableForTasks,
-      timeRoundingStepMinutes: input.timeRoundingStepMinutes,
-      visibility: input.visibility,
-    };
-    // An archived project can share its name with an active project, and the
-    // API rejects such names with a 409 even when the submitted name itself
-    // has not changed, so unchanged names are omitted from the PATCH.
-    if (input.name !== project.name) {
-      updateInput.name = input.name;
-    }
-
     savingProjectEditId.value = project.id;
 
     try {
-      savedProject = await client.updateProject(project.id, updateInput);
-      if (!isMutationCurrent()) return;
-
       for (const userId of memberIdsToAdd) {
         await client.assignMember(project.id, userId);
         if (!isMutationCurrent()) return;
@@ -140,23 +114,9 @@ export function useProjectEditActions({
       if (!isViewCurrent()) return;
       collapseProjectRow(project);
       await refreshProjects();
-      if (!isViewCurrent()) return;
-
-      if (savedProject.defaultBillableForTasks !== project.defaultBillableForTasks) {
-        await openProjectBackfillDialogIfNeeded(savedProject);
-        if (!isMutationCurrent()) return;
-      }
     } catch (error) {
       if (!isViewCurrent()) return;
       onError(getErrorMessage(error), error, 'update-project');
-
-      if (
-        savedProject &&
-        savedProject.defaultBillableForTasks !== project.defaultBillableForTasks
-      ) {
-        await openProjectBackfillDialogIfNeeded(savedProject);
-        if (!isMutationCurrent()) return;
-      }
     } finally {
       mutationScope.stop();
       if (isViewCurrent()) savingProjectEditId.value = null;

@@ -222,6 +222,49 @@ describe('createAdminProjectsClient', () => {
 		expect(fetchFn).not.toHaveBeenCalled();
 	});
 
+	it('requests a project detail with the server-derived provider summary', async () => {
+		fetchFn.mockResolvedValue(
+			jsonResponse({
+				...projectResponse,
+				providerSummary: {
+					source: 'github',
+					externalType: 'repository',
+					externalKey: 'itsua-team/gitiempo',
+					externalUrl: 'https://github.com/itsua-team/gitiempo',
+				},
+				trackedSummary: {
+					billableSeconds: 1800,
+					billableShare: 0.5,
+					lastActivityAt: '2026-05-02T10:00:00.000Z',
+					totalSeconds: 3600,
+				},
+				assignedMembersSummary: {
+					count: 0,
+					previewMembers: [],
+					remainingCount: 0,
+				},
+			}),
+		);
+
+		const result = await client.getProject(projectResponse.id);
+
+		expect(fetchFn).toHaveBeenCalledWith(
+			`https://api.example.test/projects/${projectResponse.id}`,
+			expect.objectContaining({
+				headers: expect.objectContaining({
+					Authorization: 'Bearer access-token',
+				}),
+				method: 'GET',
+			}),
+		);
+		expect(result.providerSummary).toEqual({
+			source: 'github',
+			externalType: 'repository',
+			externalKey: 'itsua-team/gitiempo',
+			externalUrl: 'https://github.com/itsua-team/gitiempo',
+		});
+	});
+
 	it('requests the management summary scoped by organization context', async () => {
 		fetchFn.mockImplementation(() =>
 			Promise.resolve(

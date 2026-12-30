@@ -6,7 +6,6 @@ import type * as VueRouter from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   OrganizationSummary,
-  WorkspaceSettingsResponse,
   WorkspaceGitHubInstallation,
   WorkspaceGitHubOrganizationResponse,
 } from '@gitiempo/shared';
@@ -286,22 +285,6 @@ function createInstallationFixture(
   };
 }
 
-function createWorkspaceSettingsFixture(
-  overrides: Partial<WorkspaceSettingsResponse> = {},
-): WorkspaceSettingsResponse {
-  return {
-    createdAt: '2026-01-01T00:00:00.000Z',
-    currency: 'USD',
-    defaultHourlyRate: null,
-    id: '77777777-7777-4777-8777-777777777777',
-    timeRoundingStepMinutes: 5,
-    timeZone: 'UTC',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    workspaceId: '33333333-3333-4333-8333-333333333333',
-    ...overrides,
-  };
-}
-
 function mockMatchMedia(matches = false): void {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -329,6 +312,7 @@ const ProjectsTableStub = {
   emits: [
     'edit-project',
     'new-project',
+    'toggle-project-expansion',
     'update:expandedRows',
     'clear-filters',
     'update:filters',
@@ -357,9 +341,17 @@ const ProjectsTableStub = {
     <h2 data-testid="projects-panel-title">{{ title }}</h2>
     <slot name="badge" />
     {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }} | archived-orgs={{ archivedOrganizationIds ? archivedOrganizationIds.size : 0 }} | busy={{ busyProjectId }} | new-project-disabled={{ newProjectDisabled }}
+    <!-- project-edit-intent kept its testid for the expansion-opening tests;
+         since the Edit entry points landed it emits the row-expansion toggle,
+         while project-edit-navigation-intent carries the edit intent. -->
     <button
       v-if="rows[0]"
       data-testid="project-edit-intent"
+      @click="$emit('toggle-project-expansion', rows[0].project)"
+    />
+    <button
+      v-if="rows[0]"
+      data-testid="project-edit-navigation-intent"
       @click="$emit('edit-project', rows[0].project)"
     />
     <button
@@ -381,18 +373,13 @@ const ProjectEditFormStub = {
     project: { type: Object, required: true },
     saving: { type: Boolean, default: false },
     unarchiveDisabled: { type: Boolean, default: false },
-    workspaceRoundingStepMinutes: { type: Number, default: 1 },
   },
   template: `
     <div data-testid="project-edit-form">
-      Edit {{ project.name }} with {{ allMembers.length }} members | saving={{ saving }} | rounding={{ workspaceRoundingStepMinutes }}
+      Edit {{ project.name }} with {{ allMembers.length }} members | saving={{ saving }}
       <button
         data-testid="project-edit-save"
-        @click="$emit('save', { name: project.name, defaultBillableForTasks: project.defaultBillableForTasks, timeRoundingStepMinutes: null, visibility: 'private', memberIds: ['user-3'] })"
-      />
-      <button
-        data-testid="project-edit-save-default-change"
-        @click="$emit('save', { name: project.name, defaultBillableForTasks: !project.defaultBillableForTasks, timeRoundingStepMinutes: project.timeRoundingStepMinutes ?? null, visibility: project.visibility, memberIds: [] })"
+        @click="$emit('save', { memberIds: ['user-3'], managerUserId: null })"
       />
       <button
         v-if="project.isActive"
@@ -411,34 +398,6 @@ const ProjectEditFormStub = {
         :disabled="saving"
         @click="$emit('cancelled')"
       />
-    </div>
-  `,
-};
-
-const BillableDefaultBackfillDialogStub = {
-  name: 'BillableDefaultBackfillDialog',
-  emits: [
-    'close',
-    'submit',
-    'update:updateTasks',
-    'update:updateTimeEntries',
-  ],
-  props: {
-    entityName: { type: String, required: true },
-    hasTasks: { type: Boolean, required: true },
-    hasTimeEntries: { type: Boolean, required: true },
-    isOpen: { type: Boolean, required: true },
-    isSubmitting: { type: Boolean, default: false },
-    updateTasks: { type: Boolean, default: false },
-    updateTimeEntries: { type: Boolean, required: true },
-    variant: { type: String, required: true },
-  },
-  template: `
-    <div data-testid="project-backfill-dialog">
-      {{ entityName }} | tasks={{ hasTasks }} | entries={{ hasTimeEntries }} | updateTasks={{ updateTasks }} | updateEntries={{ updateTimeEntries }} | submitting={{ isSubmitting }} | {{ variant }}
-      <button data-testid="project-backfill-submit" @click="$emit('submit')" />
-      <button data-testid="project-backfill-close" @click="$emit('close')" />
-      <button data-testid="project-backfill-disable-tasks" @click="$emit('update:updateTasks', false)" />
     </div>
   `,
 };
@@ -607,7 +566,6 @@ function mountProjectsView(
         createTestQueryPlugin(),
       ],
       stubs: {
-        BillableDefaultBackfillDialog: BillableDefaultBackfillDialogStub,
         OrganizationAddGitHubDialog: OrganizationAddGitHubDialogStub,
         OrganizationArchiveConfirm: OrganizationArchiveConfirmStub,
         OrganizationConvertDialog: OrganizationConvertDialogStub,
@@ -767,9 +725,6 @@ describe('ProjectsView', () => {
       state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
     });
 
-    testMocks.getWorkspaceSettings.mockResolvedValue(
-      createWorkspaceSettingsFixture(),
-    );
     testMocks.getGitHubConnectionStatus.mockResolvedValue(
       connectedGitHubStatus,
     );
@@ -1636,6 +1591,38 @@ describe('ProjectsView', () => {
     });
   });
 
+  it('navigates to the project edit page when the table emits edit', async () => {
+    testMocks.listProjects.mockResolvedValue([
+      createProject(),
+      createProject({ isActive: false }),
+    ]);
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
+
+    expect(testMocks.routerPush).toHaveBeenCalledTimes(1);
+    expect(testMocks.routerPush).toHaveBeenCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-active' },
+    });
+    // The edit intent navigates instead of opening the inline expansion.
+    expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
+
+    // Archived projects keep working Edit entry points on both branches.
+    await wrapper
+      .findComponent({ name: 'ProjectsTable' })
+      .vm.$emit('edit-project', createProject({ isActive: false }));
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-archived' },
+    });
+    wrapper.unmount();
+  });
+
   it('does not navigate to add-project when the selected organization is archived', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -1916,18 +1903,32 @@ describe('ProjectsView', () => {
   });
 
   it('does not continue assignment changes after an old edit completes', async () => {
-    testMocks.listProjects.mockResolvedValue([createProject()]);
-    const update = createDeferred<ReturnType<typeof createProject>>();
-    testMocks.updateProject.mockReturnValueOnce(update.promise);
+    const project = {
+      ...createProject(),
+      members: [
+        {
+          avatarUrl: null,
+          displayName: 'Old member',
+          email: 'old@example.com',
+          role: 'member' as const,
+          userId: 'old-member',
+        },
+      ],
+    };
+    testMocks.listProjects.mockResolvedValue([project]);
+    const assignment = createDeferred<void>();
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
     const wrapper = mountProjectsView(workspaceToken('A'));
     await flushPromises();
     await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
     await wrapper.get('[data-testid="project-edit-save"]').trigger('click');
     useAuthStore().accessToken = workspaceToken('B');
     await flushPromises();
-    update.resolve(createProject());
+    assignment.resolve();
     await flushPromises();
-    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
     wrapper.unmount();
@@ -1938,7 +1939,6 @@ describe('ProjectsView', () => {
     async (managerUserId) => {
       const project = {
         ...createProject(),
-        visibility: 'private' as const,
         members: [
           { avatarUrl: null, displayName: 'Member', email: 'member@example.com', role: 'member' as const, userId: 'member' },
         ],
@@ -1948,117 +1948,90 @@ describe('ProjectsView', () => {
       await flushPromises();
       await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
 
+      // The editor never edits visibility or member assignments for a stored
+      // public project, so the save carries the untouched memberships.
       wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
-        defaultBillableForTasks: project.defaultBillableForTasks,
-        timeRoundingStepMinutes: null,
-        visibility: 'public',
-        memberIds: ['new-manager', 'hidden-member-edit'],
+        memberIds: ['member'],
         managerUserId,
       });
       await flushPromises();
 
-      expect(testMocks.updateProject).toHaveBeenCalledWith(
-        project.id,
-        expect.objectContaining({ visibility: 'public' }),
-      );
+      expect(testMocks.updateProject).not.toHaveBeenCalled();
       expect(testMocks.assignMember.mock.calls).toEqual(
-        managerUserId ? [[project.id, managerUserId]] : [],
+        managerUserId ? [[project.id, 'new-manager']] : [],
       );
       expect(testMocks.removeAssignment).not.toHaveBeenCalled();
       wrapper.unmount();
     },
   );
 
-  it.each(['patch', 'assignment'] as const)(
-    'finishes member and manager writes after same-workspace navigation during %s',
-    async (phase) => {
-      const project = {
-        ...createProject(),
-        members: [
-          { avatarUrl: null, displayName: 'Old member', email: 'old@example.com', role: 'member' as const, userId: 'old-member' },
-          { avatarUrl: null, displayName: 'Old manager', email: 'pm@example.com', role: 'pm' as const, userId: 'old-manager' },
-        ],
-      };
-      const update = createDeferred<ReturnType<typeof createProject>>();
-      const assignment = createDeferred<void>();
-      testMocks.listProjects.mockResolvedValue([project]);
-      testMocks.updateProject.mockReturnValueOnce(update.promise);
-      testMocks.assignMember.mockReturnValueOnce(assignment.promise);
-      const wrapper = mountProjectsView();
-      await flushPromises();
-      await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-      wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
-        defaultBillableForTasks: false,
-        timeRoundingStepMinutes: null,
-        visibility: 'private',
-        memberIds: ['new-member', 'old-manager'],
-        managerUserId: 'new-manager',
-      });
-      if (phase === 'assignment') {
-        update.resolve(createProject({ defaultBillableForTasks: false }));
-        await flushPromises();
-        expect(testMocks.assignMember).toHaveBeenCalledWith(project.id, 'new-member');
-      }
-      wrapper.unmount();
-      useAuthStore().accessToken = workspaceToken('A', 1);
-      update.resolve(createProject({ defaultBillableForTasks: false }));
-      assignment.resolve();
-      await flushPromises();
+  it('finishes member and manager writes after same-workspace navigation during assignments', async () => {
+    const project = {
+      ...createProject(),
+      members: [
+        { avatarUrl: null, displayName: 'Old member', email: 'old@example.com', role: 'member' as const, userId: 'old-member' },
+        { avatarUrl: null, displayName: 'Old manager', email: 'pm@example.com', role: 'pm' as const, userId: 'old-manager' },
+      ],
+    };
+    const assignment = createDeferred<void>();
+    testMocks.listProjects.mockResolvedValue([project]);
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
+      memberIds: ['new-member', 'old-manager'],
+      managerUserId: 'new-manager',
+    });
+    await wrapper.vm.$nextTick();
+    expect(testMocks.assignMember).toHaveBeenCalledWith(project.id, 'new-member');
+    wrapper.unmount();
+    useAuthStore().accessToken = workspaceToken('A', 1);
+    assignment.resolve();
+    await flushPromises();
 
-      expect(testMocks.assignMember.mock.calls).toEqual([
-        [project.id, 'new-member'],
-        [project.id, 'new-manager'],
-      ]);
-      expect(testMocks.removeAssignment.mock.calls).toEqual([
-        [project.id, 'old-member'],
-        [project.id, 'old-manager'],
-      ]);
-      expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
-      expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
-      expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
-      expect(testMocks.listProjectTimeEntries).not.toHaveBeenCalled();
-      expect(testMocks.errorToast).not.toHaveBeenCalled();
-      expect(testMocks.successToast).not.toHaveBeenCalled();
-    },
-  );
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember.mock.calls).toEqual([
+      [project.id, 'new-member'],
+      [project.id, 'new-manager'],
+    ]);
+    expect(testMocks.removeAssignment.mock.calls).toEqual([
+      [project.id, 'old-member'],
+      [project.id, 'old-manager'],
+    ]);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
+    expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
+    expect(testMocks.listProjectTimeEntries).not.toHaveBeenCalled();
+    expect(testMocks.errorToast).not.toHaveBeenCalled();
+    expect(testMocks.successToast).not.toHaveBeenCalled();
+  });
 
-  it.each(['patch', 'assignment'] as const)(
-    'permanently stops a pending edit after an unmounted A-B-A switch during %s',
-    async (phase) => {
-      const project = createProject();
-      const update = createDeferred<ReturnType<typeof createProject>>();
-      const assignment = createDeferred<void>();
-      testMocks.listProjects.mockResolvedValue([project]);
-      testMocks.updateProject.mockReturnValueOnce(update.promise);
-      testMocks.assignMember.mockReturnValueOnce(assignment.promise);
-      const wrapper = mountProjectsView();
-      await flushPromises();
-      await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-      wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
-        defaultBillableForTasks: false,
-        timeRoundingStepMinutes: null,
-        visibility: 'private',
-        memberIds: ['new-member'],
-        managerUserId: 'new-manager',
-      });
-      if (phase === 'assignment') {
-        update.resolve(createProject({ defaultBillableForTasks: false }));
-        await flushPromises();
-      }
-      wrapper.unmount();
-      useAuthStore().accessToken = workspaceToken('B');
-      useAuthStore().accessToken = workspaceToken('A');
-      update.resolve(createProject({ defaultBillableForTasks: false }));
-      assignment.resolve();
-      await flushPromises();
+  it('permanently stops a pending edit after an unmounted A-B-A switch during assignments', async () => {
+    const project = createProject();
+    const assignment = createDeferred<void>();
+    testMocks.listProjects.mockResolvedValue([project]);
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
+      memberIds: ['member'],
+      managerUserId: 'new-manager',
+    });
+    wrapper.unmount();
+    useAuthStore().accessToken = workspaceToken('B');
+    useAuthStore().accessToken = workspaceToken('A');
+    assignment.resolve();
+    await flushPromises();
 
-      expect(testMocks.assignMember).toHaveBeenCalledTimes(phase === 'patch' ? 0 : 1);
-      expect(testMocks.removeAssignment).not.toHaveBeenCalled();
-      expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
-      expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
-      expect(testMocks.errorToast).not.toHaveBeenCalled();
-    },
-  );
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
+    expect(testMocks.errorToast).not.toHaveBeenCalled();
+  });
 
   it.each([
     { sub: 'admin', role: 'pm', workspaceId: 'A' },
@@ -2072,13 +2045,14 @@ describe('ProjectsView', () => {
     const form = wrapper.getComponent(ProjectEditFormStub);
     useAuthStore().accessToken = `header.${btoa(JSON.stringify(claims))}.signature`;
     form.vm.$emit('save', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'private',
-      memberIds: [],
+      memberIds: ['user-3'],
+      managerUserId: 'user-5',
     });
     await flushPromises();
     expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 
@@ -2296,7 +2270,7 @@ describe('ProjectsView', () => {
     );
   });
 
-  it('opens project edit expansion, saves settings, refreshes, and collapses', async () => {
+  it('opens project edit expansion, saves assignments, refreshes, and collapses', async () => {
     const project = {
       ...createProject(),
       members: [
@@ -2371,11 +2345,9 @@ describe('ProjectsView', () => {
     await wrapper.get('[data-testid="project-edit-save"]').trigger('click');
     await flushPromises();
 
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: true,
-      timeRoundingStepMinutes: null,
-      visibility: 'private',
-    });
+    // The inline save applies the assignment diff through the assignment
+    // routes only: no project PATCH carries general-info fields.
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
     expect(testMocks.assignMember).toHaveBeenCalledWith('project-active', 'user-3');
     expect(testMocks.removeAssignment).toHaveBeenCalledWith('project-active', 'user-2');
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
@@ -2387,237 +2359,6 @@ describe('ProjectsView', () => {
     );
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
     expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
-    expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
-  });
-
-  it('passes the workspace rounding step to the inline project settings form', async () => {
-    testMocks.getWorkspaceSettings.mockResolvedValue(
-      createWorkspaceSettingsFixture({ timeRoundingStepMinutes: 5 }),
-    );
-    testMocks.listProjects.mockResolvedValue([createProject()]);
-
-    const wrapper = mountProjectsView();
-    await flushPromises();
-
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    expect(wrapper.get('[data-testid="project-edit-form"]').text()).toContain(
-      'rounding=5',
-    );
-  });
-
-  it('toasts an error when the workspace settings request fails', async () => {
-    testMocks.getWorkspaceSettings.mockRejectedValueOnce(
-      new Error('Settings unavailable'),
-    );
-    testMocks.listProjects.mockResolvedValue([createProject()]);
-
-    mountProjectsView();
-    await flushPromises();
-
-    expect(testMocks.errorToast).toHaveBeenCalledWith(
-      'Settings unavailable',
-      expect.objectContaining({
-        logContext: {
-          action: 'load-workspace-settings',
-          feature: 'projects',
-        },
-      }),
-    );
-  });
-
-  it('opens a billable-default backfill dialog when changed defaults have historical downstream records', async () => {
-    const project = createProject({ defaultBillableForTasks: true });
-
-    testMocks.listProjects
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project]);
-    testMocks.listProjectTasks.mockResolvedValue([
-      {
-        createdAt: '2026-05-01T10:00:00.000Z',
-        defaultBillableForTimeEntries: false,
-        githubIssue: null,
-        id: 'task-1',
-        isActive: false,
-        projectId: project.id,
-        status: 'open',
-        title: 'Improve reports filters',
-        updatedAt: '2026-05-01T10:00:00.000Z',
-        workspaceId: project.workspaceId,
-      },
-    ]);
-    testMocks.listProjectTimeEntries.mockResolvedValue({
-      items: [],
-      meta: { limit: 1, page: 1, total: 2, totalPages: 2 },
-    });
-    testMocks.backfillProjectBillableDefault.mockResolvedValue({
-      tasksUpdated: 0,
-      timeEntriesUpdated: 2,
-    });
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'public',
-    });
-    expect(testMocks.listProjectTasks).toHaveBeenCalledWith('project-active', {
-      includeInactive: true,
-    });
-    expect(testMocks.listProjectTimeEntries).toHaveBeenCalledWith(
-      'project-active',
-      { limit: 1 },
-    );
-    expect(wrapper.get('[data-testid="project-backfill-dialog"]').text()).toContain(
-      'Project Orion | tasks=true | entries=true | updateTasks=true | updateEntries=true',
-    );
-
-    await wrapper.get('[data-testid="project-backfill-disable-tasks"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-backfill-submit"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.backfillProjectBillableDefault).toHaveBeenCalledWith(
-      'project-active',
-      { updateTasks: false, updateTimeEntries: true },
-    );
-    expect(testMocks.successToast).toHaveBeenCalledWith(
-      '2 existing records have been updated.',
-    );
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(false);
-  });
-
-  it('opens the billable-default backfill dialog from saved project state when assignment updates fail', async () => {
-    const project = {
-      ...createProject({ defaultBillableForTasks: true }),
-      members: [
-        {
-          avatarUrl: null,
-          displayName: 'Pat PM',
-          email: 'pat@example.com',
-          role: 'pm' as const,
-          userId: 'user-2',
-        },
-      ],
-    };
-
-    testMocks.listProjects.mockResolvedValue([project]);
-    testMocks.removeAssignment.mockRejectedValueOnce(new Error('Assignment update failed'));
-    testMocks.listProjectTasks.mockResolvedValue([
-      {
-        createdAt: '2026-05-01T10:00:00.000Z',
-        defaultBillableForTimeEntries: false,
-        githubIssue: null,
-        id: 'task-1',
-        isActive: true,
-        projectId: project.id,
-        status: 'open',
-        title: 'Improve reports filters',
-        updatedAt: '2026-05-01T10:00:00.000Z',
-        workspaceId: project.workspaceId,
-      },
-    ]);
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'public',
-    });
-    expect(testMocks.removeAssignment).toHaveBeenCalledWith('project-active', 'user-2');
-    expect(testMocks.errorToast).toHaveBeenCalledWith(
-      'Assignment update failed',
-      expect.objectContaining({
-        logContext: { action: 'update-project', feature: 'projects' },
-      }),
-    );
-    expect(testMocks.listProjectTasks).toHaveBeenCalledWith('project-active', {
-      includeInactive: true,
-    });
-    expect(wrapper.get('[data-testid="project-backfill-dialog"]').text()).toContain(
-      'Project Orion | tasks=true | entries=false | updateTasks=true | updateEntries=false',
-    );
-    expect(testMocks.successToast).not.toHaveBeenCalled();
-  });
-
-  it('skips the billable-default backfill dialog when a changed default has no downstream records', async () => {
-    const project = createProject({ defaultBillableForTasks: true });
-
-    testMocks.listProjects
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project]);
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'public',
-    });
-    expect(testMocks.listProjectTasks).toHaveBeenCalledWith('project-active', {
-      includeInactive: true,
-    });
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(false);
-    expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
-  });
-
-  it('dismisses the billable-default backfill dialog without updating existing records', async () => {
-    const project = createProject({ defaultBillableForTasks: true });
-
-    testMocks.listProjects
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project]);
-    testMocks.listProjectTasks.mockResolvedValue([
-      {
-        createdAt: '2026-05-01T10:00:00.000Z',
-        defaultBillableForTimeEntries: false,
-        githubIssue: null,
-        id: 'task-1',
-        isActive: true,
-        projectId: project.id,
-        status: 'open',
-        title: 'Improve reports filters',
-        updatedAt: '2026-05-01T10:00:00.000Z',
-        workspaceId: project.workspaceId,
-      },
-    ]);
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(true);
-
-    await wrapper.get('[data-testid="project-backfill-close"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(false);
     expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
   });
 
@@ -2639,7 +2380,7 @@ describe('ProjectsView', () => {
 
   it('freezes project edit interactions while the save is pending', async () => {
     const saveRequest = createDeferred<unknown>();
-    testMocks.updateProject.mockImplementationOnce(() => saveRequest.promise);
+    testMocks.assignMember.mockReturnValueOnce(saveRequest.promise);
     testMocks.listProjects.mockResolvedValue([createProject()]);
 
     const wrapper = mountProjectsView();
@@ -2684,27 +2425,68 @@ describe('ProjectsView', () => {
       'saving=true',
     );
 
-    // Archive and unarchive requests wait until the save settles.
+    // Archive and unarchive and edit-navigation requests wait until the save
+    // settles; the pending assignment is the only in-flight mutation.
     await wrapper.findComponent({ name: 'ProjectEditForm' }).vm.$emit('archive');
     await wrapper.findComponent({ name: 'ProjectEditForm' }).vm.$emit('unarchive');
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
     expect(testMocks.requireConfirmation).not.toHaveBeenCalled();
-    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
+    expect(testMocks.routerPush).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
 
-    saveRequest.resolve(createProject());
+    saveRequest.resolve(undefined);
     await flushPromises();
 
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
-    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     wrapper.unmount();
   });
 
   it.each([false, true])('keeps the page-two project draft when reset is attempted during a failed save (mobile %s)', async (mobile) => {
-    const saveRequest = createDeferred<unknown>();
-    testMocks.updateProject.mockReturnValueOnce(saveRequest.promise);
+    const assignment = createDeferred<void>();
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
+    testMocks.listMembers.mockResolvedValue([
+      {
+        avatarUrl: null,
+        displayName: 'Pat PM',
+        email: 'pat@example.com',
+        id: 'member-2',
+        joinedAt: '2026-05-01T10:00:00.000Z',
+        lastActiveAt: null,
+        projectsAssignedCount: 1,
+        role: 'pm',
+        userId: 'pat-pm',
+      },
+      {
+        avatarUrl: null,
+        displayName: 'Old PM',
+        email: 'old-pm@example.com',
+        id: 'member-3',
+        joinedAt: '2026-05-01T10:00:00.000Z',
+        lastActiveAt: null,
+        projectsAssignedCount: 0,
+        role: 'pm',
+        userId: 'old-pm',
+      },
+    ]);
     testMocks.listProjects.mockResolvedValue(Array.from({ length: 21 }, (_, index) => {
       const number = String(index + 1).padStart(2, '0');
-      return { ...createProject({ name: `Project ${number}` }), id: `project-${number}` };
+      return {
+        ...createProject({ name: `Project ${number}` }),
+        id: `project-${number}`,
+        members: [
+          {
+            avatarUrl: null,
+            displayName: 'Old PM',
+            email: 'old-pm@example.com',
+            role: 'pm' as const,
+            userId: 'old-pm',
+          },
+        ],
+      };
     }));
     const wrapper = mountProjectsView(undefined, { mobile, realProjectEditor: true });
 
@@ -2713,35 +2495,57 @@ describe('ProjectsView', () => {
       const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
       await search.setValue('Project');
       await wrapper.get('button[aria-label="Next page"]').trigger('click');
-      await wrapper.get('button[aria-label="Edit project Project 21"]').trigger('click');
+      // The name chevron keeps the row-expansion toggle; the Edit pencil on
+      // this branch would navigate to the edit page instead.
+      await wrapper
+        .get(mobile
+          ? '[data-testid="project-mobile-name-project-21"]'
+          : '[data-testid="project-name-project-21"]')
+        .trigger('click');
       const getForm = () => wrapper.get('form:has([data-testid="project-edit-form-layout"])');
       const form = getForm();
-      const draft = () => getForm().get<HTMLInputElement>('[data-testid="edit-project-name"]');
+      const managerSelect = () =>
+        wrapper
+          .findAllComponents({ name: 'Select' })
+          .find((candidate) => candidate.props('inputId') === 'edit-project-manager')!;      const managerLabel = () => managerSelect().get('#edit-project-manager').text();
       const reset = () => wrapper.getComponent({ name: 'ClearFiltersButton' }).get<HTMLButtonElement>('button');
       const table = wrapper.getComponent({ name: 'ProjectsTable' });
       const reads = testMocks.listProjects.mock.calls.length;
 
-      await draft().setValue('Unsaved project name');
+      // The unsaved manager change is the inline draft: pick Pat PM over the
+      // stored Old PM through the real control.
+      expect(managerLabel()).toContain('Old PM');
+      await managerSelect().trigger('click');
+      await flushPromises();
+      const patOption = Array.from(
+        document.body.querySelectorAll<HTMLLIElement>('.p-select-overlay li.p-select-option'),
+      ).find((option) => option.textContent?.includes('Pat PM'));
+      expect(patOption).toBeTruthy();
+      patOption!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await wrapper.vm.$nextTick();
+      expect(managerLabel()).toContain('Pat PM');
+
       await form.trigger('submit');
       await flushPromises();
-      expect(testMocks.updateProject).toHaveBeenCalledWith('project-21', expect.objectContaining({
-        name: 'Unsaved project name',
-      }));
+      expect(testMocks.updateProject).not.toHaveBeenCalled();
+      expect(testMocks.assignMember).toHaveBeenCalledWith('project-21', 'pat-pm');
 
       const resetWasDisabled = reset().element.disabled;
+      expect(resetWasDisabled).toBe(true);
+      expect(managerSelect().props('disabled')).toBe(true);
       await reset().trigger('click');
       table.vm.$emit('clear-filters');
       await wrapper.vm.$nextTick();
-      saveRequest.reject(new Error('Project save failed'));
+      assignment.reject(new Error('Project save failed'));
       await flushPromises();
       expect(testMocks.errorToast).toHaveBeenCalledWith('Project save failed', expect.anything());
       expect(table.props('page')).toBe(2);
-      expect(resetWasDisabled).toBe(true);
       expect(search.element.value).toBe('Project');
       expect(getForm().element).toBe(form.element);
-      expect(draft().element.value).toBe('Unsaved project name');
-      expect(draft().element.disabled).toBe(false);
+      expect(managerLabel()).toContain('Pat PM');
+      expect(managerSelect().props('disabled')).toBe(false);
       expect(reset().element.disabled).toBe(false);
+      expect(testMocks.removeAssignment).not.toHaveBeenCalled();
 
       await reset().trigger('click');
       expect(table.props('page')).toBe(1);

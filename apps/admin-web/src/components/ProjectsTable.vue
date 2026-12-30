@@ -119,6 +119,7 @@ const emit = defineEmits<{
   'archive-project': [project: ProjectResponse];
   'edit-project': [project: ProjectResponse];
   'new-project': [];
+  'toggle-project-expansion': [project: ProjectResponse];
   'unarchive-project': [project: ProjectResponse];
   'update:expandedRows': [expandedRows: ProjectsTableExpandedRows | undefined];
   'clear-filters': [];
@@ -185,8 +186,8 @@ function getUnarchiveActionLabel(row: ProjectsTableRow): string {
     : `Unarchive project ${row.name}`;
 }
 
-function getProjectEditLabel(row: ProjectsTableRow): string {
-  return `Edit project ${row.name}${row.isExternal ? ' (External)' : ''}${row.isActive ? '' : ' (Archived)'}`;
+function getProjectSettingsLabel(row: ProjectsTableRow): string {
+  return `Project settings for ${row.name}${row.isExternal ? ' (External)' : ''}${row.isActive ? '' : ' (Archived)'}`;
 }
 
 </script>
@@ -395,7 +396,7 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
               type="button"
               variant="link"
               :aria-expanded="Boolean(expandedRows[row.id])"
-              :aria-label="getProjectEditLabel(row)"
+              :aria-label="getProjectSettingsLabel(row)"
               :data-testid="`project-mobile-name-${row.id}`"
               :disabled="isRowBusy(row.id)"
               :pt="{
@@ -406,7 +407,7 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
                   ],
                 },
               }"
-              @click="emit('edit-project', row.project)"
+              @click="emit('toggle-project-expansion', row.project)"
             >
               <span class="truncate">{{ row.name }}</span>
               <span
@@ -605,45 +606,56 @@ function getProjectEditLabel(row: ProjectsTableRow): string {
 
     <Column :pt="adminTableColumnPt">
       <template #body="{ data }">
-        <Button
-          type="button"
-          variant="link"
-          :aria-expanded="Boolean(expandedRows[data.id])"
-          :aria-label="getProjectEditLabel(data)"
-          :data-testid="`project-name-${data.id}`"
-          :disabled="isRowBusy(data.id)"
-          :pt="{
-            root: {
-              class: [
-                'group flex w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[14px] leading-none font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                data.nameClass,
-              ],
-            },
-          }"
-          @click="emit('edit-project', data.project)"
-        >
-          <span class="truncate">{{ data.name }}</span>
-          <span
-            aria-hidden="true"
-            class="flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-200"
-            :class="expandedRows[data.id] ? 'bg-accent-tint' : 'bg-app-bg group-hover:bg-accent-tint'"
+        <div class="flex min-w-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="link"
+            :aria-expanded="Boolean(expandedRows[data.id])"
+            :aria-label="getProjectSettingsLabel(data)"
+            :data-testid="`project-name-${data.id}`"
+            :disabled="isRowBusy(data.id)"
+            :pt="{
+              root: {
+                class: [
+                  'group flex min-w-0 flex-1 items-center justify-start gap-1.5 rounded-none border-0 bg-transparent p-0 text-left text-[14px] leading-none font-semibold shadow-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                  data.nameClass,
+                ],
+              },
+            }"
+            @click="emit('toggle-project-expansion', data.project)"
           >
-            <ChevronDownIcon
-              class="size-[11px] stroke-[2.5] transition-all duration-200"
-              :class="expandedRows[data.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
+            <span class="truncate">{{ data.name }}</span>
+            <span
+              aria-hidden="true"
+              class="flex size-[18px] shrink-0 items-center justify-center rounded-full transition-colors duration-200"
+              :class="expandedRows[data.id] ? 'bg-accent-tint' : 'bg-app-bg group-hover:bg-accent-tint'"
+            >
+              <ChevronDownIcon
+                class="size-[11px] stroke-[2.5] transition-all duration-200"
+                :class="expandedRows[data.id] ? 'text-brand rotate-180' : 'text-text-muted group-hover:text-brand'"
+              />
+            </span>
+            <Tag
+              v-if="data.isExternal"
+              value="External"
+              :pt="externalTagPt"
             />
-          </span>
-          <Tag
-            v-if="data.isExternal"
-            value="External"
-            :pt="externalTagPt"
+            <Tag
+              v-if="!data.isActive"
+              value="Archived"
+              :pt="archivedTagPt"
+            />
+          </Button>
+          <ManagementTableRowAction
+            :data-testid="`project-edit-${data.id}`"
+            :disabled="isRowBusy(data.id)"
+            :icon="PencilIcon"
+            :label="`Edit project ${data.name}`"
+            size="sm"
+            tone="brand"
+            @click="emit('edit-project', data.project)"
           />
-          <Tag
-            v-if="!data.isActive"
-            value="Archived"
-            :pt="archivedTagPt"
-          />
-        </Button>
+        </div>
       </template>
     </Column>
 

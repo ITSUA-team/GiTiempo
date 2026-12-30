@@ -19,9 +19,7 @@ interface UseProjectBillableBackfillFlowOptions {
   getVisit?: () => number;
   client?: Pick<
     AdminProjectsClient,
-    | 'backfillProjectBillableDefault'
-    | 'listProjectTasks'
-    | 'listProjectTimeEntries'
+    'backfillProjectBillableDefault' | 'getProject'
   >;
   onError: (message: string, error: unknown, action: string) => void;
   onSuccess: (message: string) => void;
@@ -47,13 +45,13 @@ export function useProjectBillableBackfillFlow({
   ): Promise<void> {
     const visit = getVisit();
     try {
-      const [tasksData, timeEntriesData] = await Promise.all([
-        client.listProjectTasks(project.id, { includeInactive: true }),
-        client.listProjectTimeEntries(project.id, { limit: 1 }),
-      ]);
+      // GET /projects/:id stays read-authorized for archived projects, unlike
+      // the task-listing discovery it replaces; the optional indicators read
+      // as "no records" when absent, as own-time detail reads omit them.
+      const detail = await client.getProject(project.id);
       if (visit !== getVisit()) return;
-      const hasTasks = tasksData.length > 0;
-      const hasTimeEntries = timeEntriesData.meta.total > 0;
+      const hasTasks = detail.hasExistingTasks === true;
+      const hasTimeEntries = detail.hasExistingTimeEntries === true;
 
       if (!hasTasks && !hasTimeEntries) {
         return;

@@ -86,11 +86,10 @@ const pageName = computed(
     ADMIN_PAGE_NAMES_BY_ROUTE_NAME[routeNames.dashboard],
 );
 
-// TODO: Replace with an `activeNames` prop on WorkspaceNavigation when a second project subpage arrives.
 const activeName = computed(() => {
   const name = route.name?.toString();
 
-  if (name === routeNames.addProject) {
+  if (name === routeNames.addProject || name === routeNames.projectEdit) {
     return routeNames.projects;
   }
 
