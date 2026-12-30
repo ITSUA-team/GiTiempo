@@ -9,6 +9,7 @@ export const routeNames = {
   login: 'admin-login',
   members: 'admin-members',
   notFound: 'admin-not-found',
+  projectEdit: 'admin-project-edit',
   projects: 'admin-projects',
   reports: 'admin-reports',
   resetPassword: 'reset-password',

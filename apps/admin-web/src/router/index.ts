@@ -26,6 +26,7 @@ const InvoicesView = () => import('@/views/InvoicesView.vue');
 const MembersView = () => import('@/views/MembersView.vue');
 const NotFoundView = () => import('@/views/NotFoundView.vue');
 const ProjectsView = () => import('@/views/ProjectsView.vue');
+const ProjectEditView = () => import('@/views/ProjectEditView.vue');
 const ResetPasswordView = () => import('@/views/ResetPasswordView.vue');
 const ReportsView = () => import('@/views/ReportsView.vue');
 const SettingsView = () => import('@/views/SettingsView.vue');
@@ -55,6 +56,7 @@ export const adminRouteAllowedRoles = {
   [routeNames.invoiceDetail]: managementRoles,
   [routeNames.invoices]: managementRoles,
   [routeNames.members]: adminOnlyRoles,
+  [routeNames.projectEdit]: adminOnlyRoles,
   [routeNames.projects]: adminOnlyRoles,
   [routeNames.reports]: managementRoles,
   [routeNames.settings]: adminOnlyRoles,
@@ -169,6 +171,15 @@ const protectedRoutes: RouteRecordRaw[] = [
     meta: {
       allowedRoles: adminRouteAllowedRoles[routeNames.addProject],
       pageName: 'New Project',
+    },
+  },
+  {
+    path: 'projects/:id/edit',
+    name: routeNames.projectEdit,
+    component: ProjectEditView,
+    meta: {
+      allowedRoles: adminRouteAllowedRoles[routeNames.projectEdit],
+      pageName: 'Project settings',
     },
   },
   {

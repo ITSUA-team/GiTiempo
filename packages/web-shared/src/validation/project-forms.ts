@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   createProjectSchema,
+  projectColorSchema,
+  projectDescriptionSchema,
   roundingStepMinutesSchema,
 } from "@gitiempo/shared";
 
@@ -29,16 +31,55 @@ export const importProjectFormSchema = createProjectFormSchema.extend({
 
 export type ImportProjectFormInput = z.infer<typeof importProjectFormSchema>;
 
+// Assignments-only inline form for the Projects row expansion (design D12):
+// general information is edited on the project settings page instead.
 export const projectEditFormSchema = z.object({
-  name: z.string().trim().min(1, "Project name is required").max(255),
-  defaultBillableForTasks: z.boolean(),
-  timeRoundingStepMinutes: formRoundingStepSchema.nullable().optional(),
   managerUserId: z.string().nullable().optional(),
-  visibility: z.enum(["public", "private"]),
   memberIds: z.array(z.string()),
 });
 
 export type ProjectEditFormInput = z.infer<typeof projectEditFormSchema>;
+
+/**
+ * General-info form for the project settings page (design D12).
+ * Field rules mirror the shared contracts (`createProjectSchema` /
+ * `updateProjectSchema` in packages/shared): description reuses
+ * `projectDescriptionSchema` and the color branches reuse
+ * `projectColorSchema`, plus a bare-hex branch because PrimeVue
+ * ColorPicker emits hex without the `#` prefix. Empty description/color
+ * and the rounding inherit sentinel 0 resolve to null, so the parsed
+ * input maps onto the updateProject PATCH.
+ */
+export const projectGeneralInfoFormSchema = z.object({
+  name: z.string().trim().min(1, "Project name is required").max(255),
+  description: z
+    .union([z.literal("").transform(() => null), projectDescriptionSchema])
+    .nullable()
+    .optional(),
+  color: z
+    .union([
+      z.literal("").transform(() => null),
+      projectColorSchema,
+      z
+        .string()
+        .regex(/^[0-9A-Fa-f]{6}$/)
+        .transform((value) => `#${value}`),
+    ])
+    .nullable()
+    .optional(),
+  visibility: z.enum(["public", "private"]),
+  defaultBillableForTasks: z.boolean(),
+  timeRoundingStepMinutes: formRoundingStepSchema
+    .transform((value) => (value === 0 ? null : value))
+    .nullable()
+    .optional(),
+});
+
+// Form-model side: pre-transform inputs (the empty string, the 0 inherit
+// sentinel, and a bare ColorPicker hex) rather than the parsed PATCH shape.
+export type ProjectGeneralInfoFormInput = z.input<
+  typeof projectGeneralInfoFormSchema
+>;
 
 export const memberAssignFormSchema = z.object({
   projectIds: z.array(z.string()),

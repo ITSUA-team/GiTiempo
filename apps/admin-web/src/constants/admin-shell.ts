@@ -19,6 +19,7 @@ export const ADMIN_PAGE_NAMES_BY_ROUTE_NAME: Record<string, string> = {
   [routeNames.invoiceDetail]: 'Invoices',
   [routeNames.invoices]: 'Invoices',
   [routeNames.members]: 'Members',
+  [routeNames.projectEdit]: 'Project settings',
   [routeNames.projects]: 'Projects',
   [routeNames.reports]: 'Reports',
   [routeNames.settings]: 'Settings',

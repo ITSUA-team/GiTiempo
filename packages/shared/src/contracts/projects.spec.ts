@@ -121,12 +121,14 @@ describe('projectListResponseSchema', () => {
           classification: 'external',
           displayName: 'Acme Corp',
           id: '018f08cc-7f7f-7f7f-8f8f-9f9f9f9f9001',
+          inactiveTaskCount: 3,
         },
       },
     ]);
 
     expect(result[0]?.organization?.displayName).toBe('Acme Corp');
     expect(result[0]?.organization?.classification).toBe('external');
+    expect(result[0]?.organization).not.toHaveProperty('inactiveTaskCount');
   });
 
   it('accepts unassociated items without an organization key', () => {

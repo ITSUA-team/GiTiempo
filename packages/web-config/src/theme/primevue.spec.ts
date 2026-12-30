@@ -112,8 +112,9 @@ describe("giTiempoPrimeVueOptions", () => {
     expect(giTiempoDatePickerInputClass).toContain("ps-3");
     expect(giTiempoDatePickerInputClass).not.toContain("px-3");
     expect(giTiempoDropdownControlInputClass).toContain("px-3");
-    expect(giTiempoDatePickerPt.clearIcon.class).toContain("bg-surface-primary");
-    expect(giTiempoDatePickerPt.clearIcon.class).toContain("end-[38px]");
+    expect(giTiempoDatePickerPt.clearIcon.class).not.toContain("bg-surface-primary");
+    expect(giTiempoDatePickerPt.clearIcon.class).toContain("absolute");
+    expect(giTiempoDatePickerPt.clearIcon.class).toContain("end-[31px]");
     expect(giTiempoAutoCompleteDropdownPt.root?.class).toContain("border-divider");
     expect(giTiempoAutoCompleteDropdownPt.pcInputText?.root?.class).toContain(
       "border-0",

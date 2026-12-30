@@ -12,7 +12,6 @@ import {
 import {
   DialogFooterActionGroups,
   EditFormPanel,
-  LabeledCheckbox,
   projectEditFormSchema,
 } from '@gitiempo/web-shared';
 import type { ProjectEditFormInput } from '@gitiempo/web-shared';
@@ -20,23 +19,13 @@ import { Form } from '@primevue/forms';
 import { zodResolver } from '@primevue/forms/resolvers/zod';
 import AutoComplete from 'primevue/autocomplete';
 import Button from 'primevue/button';
-import InputText from 'primevue/inputtext';
 import Select from 'primevue/select';
-
-import type { RoundingStepOption } from '@/lib/rounding-step-options';
-import {
-  getInheritRoundingStepOption,
-  getRoundingStepOptions,
-  toApiRoundingStepMinutes,
-  toFormRoundingStepMinutes,
-} from '@/lib/rounding-step-options';
 
 const props = defineProps<{
   project: ProjectResponse;
   allMembers: WorkspaceMemberListResponse;
   saving?: boolean;
   unarchiveDisabled?: boolean;
-  workspaceRoundingStepMinutes: number;
 }>();
 
 const emit = defineEmits<{
@@ -55,24 +44,8 @@ const managerOptions = props.allMembers
   .filter((m) => m.role === WorkspaceRoles.PM)
   .map((m) => ({ label: m.displayName ?? m.email, value: m.userId }));
 
-const visibilityOptions = [
-  { label: 'Public', value: 'public' as const },
-  { label: 'Private', value: 'private' as const },
-];
-const roundingStepOptions = computed<RoundingStepOption[]>(() => [
-  getInheritRoundingStepOption(props.workspaceRoundingStepMinutes),
-  ...getRoundingStepOptions(),
-]);
-const isExternalProject = computed(
-  () => props.project.trackingMode === 'external-reference',
-);
 const unarchiveBlocked = computed(
   () => !props.project.isActive && props.unarchiveDisabled,
-);
-const availableVisibilityOptions = computed(() =>
-  isExternalProject.value
-    ? visibilityOptions.filter((option) => option.value === 'private')
-    : visibilityOptions,
 );
 
 interface AutoCompleteCompleteEvent {
@@ -92,13 +65,9 @@ function handleMemberComplete(event: AutoCompleteCompleteEvent): void {
 }
 
 const initialValues: ProjectEditFormInput = {
-  name: props.project.name,
-  defaultBillableForTasks: props.project.defaultBillableForTasks,
-  timeRoundingStepMinutes: toFormRoundingStepMinutes(props.project.timeRoundingStepMinutes),
   managerUserId:
     props.project.members.find((m) => m.role === WorkspaceRoles.PM)?.userId ??
     null,
-  visibility: props.project.visibility,
   memberIds: props.project.members.map((m) => m.userId),
 };
 
@@ -115,11 +84,7 @@ function handleSave({
     return;
   }
 
-  const formInput = values as ProjectEditFormInput;
-  emit('save', {
-    ...formInput,
-    timeRoundingStepMinutes: toApiRoundingStepMinutes(formInput.timeRoundingStepMinutes),
-  });
+  emit('save', values as ProjectEditFormInput);
 }
 </script>
 
@@ -135,28 +100,8 @@ function handleSave({
         data-testid="project-edit-form-layout"
         class="flex flex-col gap-3"
       >
-        <div class="flex min-w-0 flex-col gap-1.5">
-          <label
-            for="edit-project-name"
-            class="text-text-dark font-sans text-[12px] leading-none font-medium"
-          >Project name</label>
-          <InputText
-            id="edit-project-name"
-            name="name"
-            data-testid="edit-project-name"
-            :invalid="$form.name?.invalid"
-            :disabled="saving"
-            class="h-[38px] w-full rounded-[6px] px-3 text-[14px] font-medium"
-            placeholder="Customer Portal"
-          />
-          <small
-            v-if="$form.name?.invalid"
-            class="text-status-error-text text-xs"
-          >{{ $form.name.error?.message }}</small>
-        </div>
-
         <div
-          v-show="($form.visibility?.value ?? initialValues.visibility) === 'private'"
+          v-show="project.visibility === 'private'"
           class="flex min-w-0 flex-col gap-1.5"
         >
           <label
@@ -183,79 +128,24 @@ function handleSave({
           />
         </div>
 
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-2.5">
-          <div class="flex min-w-0 flex-1 flex-col gap-1.5">
-            <label
-              for="edit-project-manager"
-              class="text-text-dark font-sans text-[12px] leading-none font-medium"
-            >Project manager</label>
-            <Select
-              input-id="edit-project-manager"
-              name="managerUserId"
-              :options="managerOptions"
-              option-label="label"
-              option-value="value"
-              placeholder="Unassigned"
-              show-clear
-              :invalid="$form.managerUserId?.invalid"
-              :disabled="saving"
-              :pt="giTiempoSelectPt"
-              fluid
-            />
-          </div>
-
-          <div class="flex min-w-0 flex-col gap-1.5 sm:w-[180px] sm:shrink-0">
-            <label
-              for="edit-visibility"
-              class="text-text-dark font-sans text-[12px] leading-none font-medium"
-            >Visibility</label>
-            <Select
-              input-id="edit-visibility"
-              name="visibility"
-              :options="availableVisibilityOptions"
-              option-label="label"
-              option-value="value"
-              :invalid="$form.visibility?.invalid"
-              :disabled="saving || isExternalProject"
-              :pt="giTiempoSelectPt"
-              fluid
-            />
-            <small
-              v-if="isExternalProject"
-              class="text-text-muted text-xs"
-            >External projects are private.</small>
-          </div>
-
-          <div class="flex min-w-0 flex-col gap-1.5 sm:w-[200px] sm:shrink-0">
-            <span class="text-text-dark font-sans text-[13px] leading-none font-medium">
-              New task billable default
-            </span>
-            <LabeledCheckbox
-              input-id="edit-default-billable-for-tasks"
-              label="Billable by default"
-              name="defaultBillableForTasks"
-              root-class="border-divider bg-surface-primary flex h-[42px] cursor-pointer items-center gap-2.5 rounded-[6px] border px-3"
-              :disabled="saving"
-            />
-          </div>
-
-          <div class="flex min-w-0 flex-col gap-1.5 sm:w-[250px] sm:shrink-0">
-            <label
-              for="edit-rounding-step"
-              class="text-text-dark font-sans text-[13px] leading-none font-medium"
-            >Time rounding step</label>
-            <Select
-              input-id="edit-rounding-step"
-              name="timeRoundingStepMinutes"
-              :options="roundingStepOptions"
-              option-label="label"
-              option-value="value"
-              :invalid="$form.timeRoundingStepMinutes?.invalid"
-              :disabled="saving"
-              :pt="giTiempoSelectPt"
-              fluid
-            />
-          </div>
+        <div class="flex min-w-0 flex-col gap-1.5">
+          <label
+            for="edit-project-manager"
+            class="text-text-dark font-sans text-[12px] leading-none font-medium"
+          >Project manager</label>
+          <Select
+            input-id="edit-project-manager"
+            name="managerUserId"
+            :options="managerOptions"
+            option-label="label"
+            option-value="value"
+            placeholder="Unassigned"
+            show-clear
+            :invalid="$form.managerUserId?.invalid"
+            :disabled="saving"
+            :pt="giTiempoSelectPt"
+            fluid
+          />
         </div>
 
         <DialogFooterActionGroups

@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import { CalendarIcon, FolderIcon, TagIcon, UserIcon } from '@heroicons/vue/24/outline';
 import PrimeVue from 'primevue/config';
 import type {
   ProjectListResponse,
@@ -29,6 +30,14 @@ import type {
   AdminDashboardActivityType,
 } from '@/lib/admin-dashboard-view-model';
 import DashboardRecentActivityFeed from './DashboardRecentActivityFeed.vue';
+
+// @heroicons/vue exports anonymous render functions, so every icon reports the
+// same runtime name ("render") and VTU treats any icon selector as matching
+// every other icon. Restoring unique names lets findComponent tell them apart.
+Object.defineProperty(TagIcon, 'name', { value: 'TagIcon' });
+Object.defineProperty(CalendarIcon, 'name', { value: 'CalendarIcon' });
+Object.defineProperty(FolderIcon, 'name', { value: 'FolderIcon' });
+Object.defineProperty(UserIcon, 'name', { value: 'UserIcon' });
 
 type FeedProps = InstanceType<typeof DashboardRecentActivityFeed>['$props'];
 
@@ -203,11 +212,13 @@ function mountActivityFeed(props: FeedProps = createFeedProps()) {
       directives: {
         tooltip: {
           mounted(el, binding) {
-            el.setAttribute('data-tooltip', String(binding.value));
-            el.setAttribute(
-              'data-tooltip-position',
-              Object.keys(binding.modifiers)[0] ?? '',
-            );
+            if (binding.value !== null) {
+              el.setAttribute('data-tooltip', String(binding.value));
+              el.setAttribute(
+                'data-tooltip-position',
+                Object.keys(binding.modifiers)[0] ?? '',
+              );
+            }
           },
         },
       },
@@ -321,7 +332,14 @@ function mountFilteredFeed({
       directives: {
         tooltip: {
           mounted(el, binding) {
-            el.setAttribute('data-tooltip', String(binding.value));
+            if (binding.value !== null) {
+              el.setAttribute('data-tooltip', String(binding.value));
+            }
+          },
+          updated(el, binding) {
+            if (binding.value !== null) {
+              el.setAttribute('data-tooltip', String(binding.value));
+            }
           },
         },
       },
@@ -336,6 +354,12 @@ function findButton(wrapper: ReturnType<typeof mount>, text: string) {
 
 function findSearchInput(wrapper: ReturnType<typeof mount>) {
   return wrapper.find('input[aria-label="Search activity"]');
+}
+
+function findSelectByPlaceholder(wrapper: ReturnType<typeof mount>, placeholder: string) {
+  return wrapper.findAllComponents(Select).find(
+    (select) => select.props('placeholder') === placeholder,
+  );
 }
 
 interface MultiSelectPt {
@@ -405,7 +429,7 @@ describe('DashboardRecentActivityFeed', () => {
     const searchField = wrapper.findComponent(IconField);
     expect(searchField.classes()).toContain('flex-1');
     expect(searchField.classes()).toContain('min-w-[150px]');
-    expect(searchField.classes()).toContain('max-w-[360px]');
+    expect(searchField.classes()).toContain('max-w-[576px]');
 
     expect(wrapper.text()).not.toContain('Clear filters');
   });
@@ -424,7 +448,7 @@ describe('DashboardRecentActivityFeed', () => {
       }),
     );
 
-    expect(wrapper.find('[aria-label="Filter activity by type"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-labelledby="desktop-activity-type-filter-label"]').exists()).toBe(true);
 
     const multiSelect = wrapper.findComponent(MultiSelect);
     expect(multiSelect.props('maxSelectedLabels')).toBe(1);
@@ -445,36 +469,108 @@ describe('DashboardRecentActivityFeed', () => {
     expect(multiSelectPt.label?.class).not.toContain('flex-wrap');
   });
 
-  it('reserves a usable search width by letting fixed-width filter controls wrap', () => {
+  it('splits the desktop filter bar into a search row and a labeled filter row', () => {
     const wrapper = mountActivityFeed(createFeedProps({ hasActiveFilters: true }));
 
-    const searchField = wrapper.findComponent(IconField);
-    const filterRow = searchField.element.parentElement as HTMLElement;
+    const searchRow = wrapper.find('[data-filter-search-row]');
+    expect(searchRow.exists()).toBe(true);
+    expect(searchRow.classes()).toContain('items-center');
 
-    expect(filterRow.classList.contains('flex-wrap')).toBe(true);
-
-    const controlsWithWidth = (widthClass: string) =>
-      Array.from(filterRow.children).filter((child) =>
-        (child as HTMLElement).classList.contains(widthClass),
-      );
-    const fixedControls = [
-      ...controlsWithWidth('w-[150px]'),
-      ...controlsWithWidth('w-[190px]'),
-      ...controlsWithWidth('w-[170px]'),
-    ];
-
-    expect(controlsWithWidth('w-[150px]')).toHaveLength(2);
-    expect(controlsWithWidth('w-[190px]')).toHaveLength(2);
-    expect(controlsWithWidth('w-[170px]')).toHaveLength(1);
-    expect(fixedControls).toHaveLength(5);
+    const rightGroup = searchRow.find('.ml-auto');
+    expect(rightGroup.exists()).toBe(true);
+    expect(rightGroup.classes()).toContain('shrink-0');
+    expect(rightGroup.findAllComponents(Select)).toHaveLength(1);
     expect(
-      fixedControls.every((control) => control.classList.contains('shrink-0')),
+      [...rightGroup.findAll('button')].some((button) => button.text() === 'Clear filters'),
     ).toBe(true);
+    expect(searchRow.findAllComponents(MultiSelect)).toHaveLength(0);
+    expect(searchRow.findAll('label')).toHaveLength(0);
 
-    expect(searchField.classes()).toContain('flex-1');
-    expect(searchField.classes()).toContain('max-w-[360px]');
+    const labeledRow = wrapper.find('[data-filter-labeled-row]');
+    expect(labeledRow.exists()).toBe(true);
+    expect(labeledRow.classes()).toContain('flex-wrap');
 
-    expect(filterRow.textContent).toContain('Clear filters');
+    const labeledWrappers = labeledRow.findAll(':scope > div');
+    expect(labeledWrappers).toHaveLength(4);
+    const labels = labeledWrappers.map(
+      (labeledWrapper) => labeledWrapper.find('label').text(),
+    );
+    expect(labels).toEqual(['Type', 'Date', 'Projects', 'Users']);
+    const labelTargets = labeledWrappers.map(
+      (labeledWrapper) => labeledWrapper.find('label').attributes('for'),
+    );
+    expect(labelTargets).toEqual([
+      'desktop-activity-type-filter',
+      'desktop-activity-date-filter',
+      'desktop-activity-project-filter',
+      'desktop-activity-user-filter',
+    ]);
+
+    const compactWrappers = [labeledWrappers[0], labeledWrappers[1]];
+    const wideWrappers = [labeledWrappers[2], labeledWrappers[3]];
+    expect(compactWrappers.every((control) => control.classes().includes('min-w-[150px]'))).toBe(true);
+    expect(compactWrappers.every((control) => control.classes().includes('grow-[1]'))).toBe(true);
+    expect(compactWrappers.every((control) => control.classes().includes('basis-[15%]'))).toBe(true);
+    expect(wideWrappers.every((control) => control.classes().includes('min-w-[220px]'))).toBe(true);
+    expect(wideWrappers.every((control) => control.classes().includes('basis-[30%]'))).toBe(true);
+    expect(labeledWrappers[2].classes()).toContain('grow-[2.25]');
+    expect(labeledWrappers[3].classes()).toContain('grow-[2]');
+
+    const clearButton = findButton(wrapper, 'Clear filters');
+    expect(clearButton?.classes()).toContain('text-brand');
+    expect(clearButton?.classes()).not.toContain('border-divider');
+    expect(clearButton?.find('svg').classes()).toContain('text-brand');
+  });
+
+  it('shows a leading icon in each labeled desktop selector', () => {
+    const wrapper = mountActivityFeed();
+
+    const labeledRow = wrapper.find('[data-filter-labeled-row]');
+    const iconWrappers = labeledRow.findAll('.relative');
+    expect(iconWrappers).toHaveLength(4);
+
+    // Selector-to-icon contract: Type → tag, Date → calendar,
+    // Projects → folder, Users → person.
+    const iconsBySelector = [TagIcon, CalendarIcon, FolderIcon, UserIcon];
+    iconWrappers.forEach((iconWrapper, index) => {
+      const expectedIcon = iconsBySelector[index];
+      const wrongIcons = iconsBySelector.filter((icon) => icon !== expectedIcon);
+
+      expect(iconWrapper.findComponent(expectedIcon).exists()).toBe(true);
+      wrongIcons.forEach((wrongIcon) => {
+        expect(iconWrapper.findComponent(wrongIcon).exists()).toBe(false);
+      });
+
+      const icon = iconWrapper.find('svg');
+      expect(icon.exists()).toBe(true);
+      expect(icon.classes()).toContain('pointer-events-none');
+      expect(icon.classes()).toContain('text-text-muted');
+      expect(icon.classes()).toContain('z-10');
+    });
+  });
+
+  it('shows no tooltips on the desktop labeled controls while they display placeholders', () => {
+    const wrapper = mountActivityFeed();
+
+    expect(wrapper.findComponent(MultiSelect).attributes('data-tooltip')).toBeUndefined();
+    expect(findSelectByPlaceholder(wrapper, 'Any time')?.attributes('data-tooltip')).toBe('Any time');
+    expect(findSelectByPlaceholder(wrapper, 'All projects')?.attributes('data-tooltip')).toBeUndefined();
+    expect(findSelectByPlaceholder(wrapper, 'All users')?.attributes('data-tooltip')).toBeUndefined();
+  });
+
+  it('reveals the full selected values in tooltips on the desktop labeled controls', async () => {
+    const wrapper = mountFilteredFeed();
+
+    await wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['invite', 'member']);
+    await findSelectByPlaceholder(wrapper, 'Any time')?.vm.$emit('update:modelValue', 'today');
+    await findSelectByPlaceholder(wrapper, 'All projects')?.vm.$emit('update:modelValue', 'project-1');
+    await findSelectByPlaceholder(wrapper, 'All users')?.vm.$emit('update:modelValue', 'user-1');
+    await nextTick();
+
+    expect(wrapper.findComponent(MultiSelect).attributes('data-tooltip')).toBe('Invite, Member');
+    expect(findSelectByPlaceholder(wrapper, 'Any time')?.attributes('data-tooltip')).toBe('Today');
+    expect(findSelectByPlaceholder(wrapper, 'All projects')?.attributes('data-tooltip')).toBe('Project Orion');
+    expect(findSelectByPlaceholder(wrapper, 'All users')?.attributes('data-tooltip')).toBe('Alex Admin');
   });
 
   it('exposes the desktop result count as a polite live region', () => {
@@ -488,23 +584,22 @@ describe('DashboardRecentActivityFeed', () => {
 
   it('emits filter updates from every control including cleared values', async () => {
     const wrapper = mountActivityFeed();
-    const selects = wrapper.findAllComponents(Select);
 
     await wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['invite']);
-    await selects[0].vm.$emit('update:modelValue', 'today');
-    await selects[1].vm.$emit('update:modelValue', 'project-2');
-    await selects[2].vm.$emit('update:modelValue', 'user-2');
-    await selects[3].vm.$emit('update:modelValue', 'oldest');
+    await findSelectByPlaceholder(wrapper, 'Newest first')?.vm.$emit('update:modelValue', 'oldest');
+    await findSelectByPlaceholder(wrapper, 'Any time')?.vm.$emit('update:modelValue', 'today');
+    await findSelectByPlaceholder(wrapper, 'All projects')?.vm.$emit('update:modelValue', 'project-2');
+    await findSelectByPlaceholder(wrapper, 'All users')?.vm.$emit('update:modelValue', 'user-2');
     await findSearchInput(wrapper).setValue('orion');
-    await selects[0].vm.$emit('update:modelValue', null);
+    await findSelectByPlaceholder(wrapper, 'Any time')?.vm.$emit('update:modelValue', null);
     await wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', []);
 
     expect(wrapper.emitted('update:filters')).toEqual([
       [{ types: ['invite'] }],
+      [{ sort: 'oldest' }],
       [{ dateRange: 'today' }],
       [{ projectId: 'project-2' }],
       [{ userId: 'user-2' }],
-      [{ sort: 'oldest' }],
       [{ search: 'orion' }],
       [{ dateRange: 'any' }],
       [{ types: [] }],
@@ -522,12 +617,45 @@ describe('DashboardRecentActivityFeed', () => {
     expect(findButton(inactiveWrapper, 'Clear filters')).toBeUndefined();
   });
 
-  it('hides the user filter for the PM role', () => {
+  it('hides the user filter for the PM role and stretches the remaining labeled controls', () => {
     const wrapper = mountActivityFeed(createFeedProps({ showUserFilter: false }));
 
     expect(wrapper.findAllComponents(Select)).toHaveLength(3);
-    expect(wrapper.find('[aria-label="Filter activity by user"]').exists()).toBe(false);
-    expect(wrapper.find('[aria-label="Filter activity by project"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-labelledby="desktop-activity-project-filter-label"]').exists()).toBe(true);
+
+    const labeledRow = wrapper.find('[data-filter-labeled-row]');
+    const labeledWrappers = labeledRow.findAll(':scope > div');
+    expect(labeledWrappers).toHaveLength(3);
+    const labels = labeledWrappers.map(
+      (labeledWrapper) => labeledWrapper.find('label').text(),
+    );
+    expect(labels).toEqual(['Type', 'Date', 'Projects']);
+    expect(labeledWrappers.every((labeledWrapper) => labeledWrapper.classes().some(
+      (className) => className.startsWith('grow-['),
+    ))).toBe(true);
+  });
+
+  it('keeps the same leading icon mapping on the remaining labeled selectors for the PM role', () => {
+    const wrapper = mountActivityFeed(createFeedProps({ showUserFilter: false }));
+
+    const labeledRow = wrapper.find('[data-filter-labeled-row]');
+    const iconWrappers = labeledRow.findAll('.relative');
+    expect(iconWrappers).toHaveLength(3);
+
+    const iconsBySelector = [TagIcon, CalendarIcon, FolderIcon];
+    const allIcons = [TagIcon, CalendarIcon, FolderIcon, UserIcon];
+    iconWrappers.forEach((iconWrapper, index) => {
+      const expectedIcon = iconsBySelector[index];
+      const wrongIcons = allIcons.filter((icon) => icon !== expectedIcon);
+
+      expect(iconWrapper.findComponent(expectedIcon).exists()).toBe(true);
+      wrongIcons.forEach((wrongIcon) => {
+        expect(iconWrapper.findComponent(wrongIcon).exists()).toBe(false);
+      });
+    });
+
+    expect(wrapper.findComponent(UserIcon).exists()).toBe(false);
   });
 
   it('renders the no-match state with a clear action when filters exclude all rows', async () => {
@@ -561,7 +689,7 @@ describe('DashboardRecentActivityFeed', () => {
   it('narrows rows when the date range filter changes', async () => {
     const wrapper = mountFilteredFeed();
 
-    await wrapper.findAllComponents(Select)[0].vm.$emit('update:modelValue', 'today');
+    await findSelectByPlaceholder(wrapper, 'Any time')?.vm.$emit('update:modelValue', 'today');
     await nextTick();
 
     const rowTexts = wrapper.findAll('li').map((row) => row.text());
@@ -573,7 +701,7 @@ describe('DashboardRecentActivityFeed', () => {
   it('narrows rows when the project filter changes', async () => {
     const wrapper = mountFilteredFeed();
 
-    await wrapper.findAllComponents(Select)[1].vm.$emit('update:modelValue', 'project-1');
+    await findSelectByPlaceholder(wrapper, 'All projects')?.vm.$emit('update:modelValue', 'project-1');
     await nextTick();
 
     const rowTexts = wrapper.findAll('li').map((row) => row.text());
@@ -590,14 +718,14 @@ describe('DashboardRecentActivityFeed', () => {
       ],
     });
 
-    await wrapper.findAllComponents(Select)[2].vm.$emit('update:modelValue', 'user-1');
+    await findSelectByPlaceholder(wrapper, 'All users')?.vm.$emit('update:modelValue', 'user-1');
     await nextTick();
 
     let rowTexts = wrapper.findAll('li').map((row) => row.text());
     expect(rowTexts).toHaveLength(1);
     expect(rowTexts[0]).toContain('Alex Admin was active in the workspace');
 
-    await wrapper.findAllComponents(Select)[2].vm.$emit('update:modelValue', 'user-2');
+    await findSelectByPlaceholder(wrapper, 'All users')?.vm.$emit('update:modelValue', 'user-2');
     await nextTick();
 
     rowTexts = wrapper.findAll('li').map((row) => row.text());
@@ -622,7 +750,7 @@ describe('DashboardRecentActivityFeed', () => {
 
     expect(wrapper.findAll('li')[0].text()).toContain('2h tracked on Project Orion');
 
-    await wrapper.findAllComponents(Select)[3].vm.$emit('update:modelValue', 'oldest');
+    await findSelectByPlaceholder(wrapper, 'Newest first')?.vm.$emit('update:modelValue', 'oldest');
     await nextTick();
 
     expect(wrapper.findAll('li')[0].text()).toContain(
@@ -630,7 +758,7 @@ describe('DashboardRecentActivityFeed', () => {
     );
     expect(wrapper.findAll('li')[4].text()).toContain('2h tracked on Project Orion');
 
-    await wrapper.findAllComponents(Select)[3].vm.$emit('update:modelValue', 'byType');
+    await findSelectByPlaceholder(wrapper, 'Newest first')?.vm.$emit('update:modelValue', 'byType');
     await nextTick();
 
     expect(wrapper.findAll('li')[0].text()).toContain('Invite sent to pat@example.com');
@@ -653,9 +781,50 @@ describe('DashboardRecentActivityFeed', () => {
     expect(wrapper.text()).not.toContain('No activities match your filters.');
     expect(wrapper.findAll('li')).toHaveLength(5);
     expect(wrapper.findComponent(MultiSelect).props('modelValue')).toEqual([]);
-    expect(wrapper.findAllComponents(Select)[0].props('modelValue')).toBe('any');
-    expect(wrapper.findAllComponents(Select)[3].props('modelValue')).toBe('newest');
+    expect(findSelectByPlaceholder(wrapper, 'Any time')?.props('modelValue')).toBe('any');
+    expect(findSelectByPlaceholder(wrapper, 'Newest first')?.props('modelValue')).toBe('newest');
     expect(findButton(wrapper, 'Clear filters')).toBeUndefined();
+  });
+
+  it('recovers a PM from a sort-only change through a single clear filters emission', async () => {
+    const wrapper = mountFilteredFeed({ showUserFilter: false });
+    const feed = wrapper.findComponent(DashboardRecentActivityFeed);
+
+    expect(findButton(wrapper, 'Clear filters')).toBeUndefined();
+    expect(
+      wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists(),
+    ).toBe(false);
+
+    await findSelectByPlaceholder(wrapper, 'Newest first')?.vm.$emit('update:modelValue', 'oldest');
+    await nextTick();
+
+    expect(findButton(wrapper, 'Clear filters')).toBeDefined();
+    expect(
+      wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists(),
+    ).toBe(false);
+
+    await findButton(wrapper, 'Clear filters')?.trigger('click');
+    await nextTick();
+
+    expect(findSelectByPlaceholder(wrapper, 'Newest first')?.props('modelValue')).toBe('newest');
+    expect(findButton(wrapper, 'Clear filters')).toBeUndefined();
+    expect(
+      wrapper.find('[aria-labelledby="desktop-activity-user-filter-label"]').exists(),
+    ).toBe(false);
+
+    // The feed owns no API clients, so "no additional requests" means the full
+    // emission record holds exactly the sort update and the single clearFilters
+    // event; any data fetching stays the parent's concern. The trailing "click"
+    // is VTU's native-event recording: the emitted click on the shared
+    // ClearFiltersButton bubbles to the feed's root surface. It performs no
+    // data operation.
+    expect(feed.emitted('update:filters')).toEqual([[{ sort: 'oldest' }]]);
+    expect(feed.emitted('clearFilters')).toHaveLength(1);
+    expect(Object.keys(feed.emitted())).toEqual([
+      'update:filters',
+      'clearFilters',
+      'click',
+    ]);
   });
 
   it('hides the expand button when filters reduce results to the preview limit', async () => {
@@ -663,7 +832,7 @@ describe('DashboardRecentActivityFeed', () => {
 
     expect(wrapper.text()).toContain('View all activity');
 
-    await wrapper.findAllComponents(Select)[1].vm.$emit('update:modelValue', 'project-1');
+    await findSelectByPlaceholder(wrapper, 'All projects')?.vm.$emit('update:modelValue', 'project-1');
     await nextTick();
 
     expect(wrapper.text()).toContain('2 of 7 activities');

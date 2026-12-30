@@ -19,13 +19,11 @@ interface UseProjectBillableBackfillFlowOptions {
   getVisit?: () => number;
   client?: Pick<
     AdminProjectsClient,
-    | 'backfillProjectBillableDefault'
-    | 'listProjectTasks'
-    | 'listProjectTimeEntries'
+    'backfillProjectBillableDefault' | 'getProject'
   >;
   onError: (message: string, error: unknown, action: string) => void;
   onSuccess: (message: string) => void;
-  refreshProjects: () => Promise<void>;
+  refreshProjects?: () => Promise<void>;
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -47,13 +45,13 @@ export function useProjectBillableBackfillFlow({
   ): Promise<void> {
     const visit = getVisit();
     try {
-      const [tasksData, timeEntriesData] = await Promise.all([
-        client.listProjectTasks(project.id, { includeInactive: true }),
-        client.listProjectTimeEntries(project.id, { limit: 1 }),
-      ]);
+      // GET /projects/:id stays read-authorized for archived projects, unlike
+      // the task-listing discovery it replaces; the optional indicators read
+      // as "no records" when absent, as own-time detail reads omit them.
+      const detail = await client.getProject(project.id);
       if (visit !== getVisit()) return;
-      const hasTasks = tasksData.length > 0;
-      const hasTimeEntries = timeEntriesData.meta.total > 0;
+      const hasTasks = detail.hasExistingTasks === true;
+      const hasTimeEntries = detail.hasExistingTimeEntries === true;
 
       if (!hasTasks && !hasTimeEntries) {
         return;
@@ -110,7 +108,9 @@ export function useProjectBillableBackfillFlow({
         `${updatedCount} existing ${updatedCount === 1 ? 'record has' : 'records have'} been updated.`,
       );
       projectBackfillDialog.value = null;
-      await refreshProjects();
+      // Optional caller hook: pages that keep no project collection to refresh
+      // (for example the project edit page) simply omit the option.
+      await refreshProjects?.();
       if (visit !== getVisit()) return;
     } catch (error) {
       if (visit !== getVisit()) return;

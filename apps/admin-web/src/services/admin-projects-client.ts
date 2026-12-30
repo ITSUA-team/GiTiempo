@@ -11,6 +11,7 @@ import {
 	organizationIdQuerySchema,
 	projectListResponseSchema,
 	projectBillableDefaultBackfillResponseSchema,
+	projectDetailResponseSchema,
 	projectResponseSchema,
 	taskListResponseSchema,
 	taskListQuerySchema,
@@ -27,6 +28,7 @@ import {
 	type ManagementProjectSummaryResponse,
 	type OrganizationIdQuery,
 	type ProjectBillableDefaultBackfillResponse,
+	type ProjectDetailResponse,
 	type ProjectListResponse,
 	type ProjectResponse,
 	type TaskListResponse,
@@ -80,6 +82,7 @@ export interface AdminProjectsClient {
 	getManagementSummary(
 		query?: AdminProjectsListQuery,
 	): Promise<ManagementProjectSummaryResponse>;
+	getProject(projectId: string): Promise<ProjectDetailResponse>;
 	listProjectTasks(
 		projectId: string,
 		query?: Partial<TaskListQuery>,
@@ -163,6 +166,13 @@ export function createAdminProjectsClient({
 			return apiClient.requestJson({
 				path: `/projects/management-summary${organizationIdQueryString(query)}`,
 				responseSchema: managementProjectSummaryResponseSchema,
+			});
+		},
+
+		getProject(projectId) {
+			return apiClient.requestJson({
+				path: `/projects/${projectId}`,
+				responseSchema: projectDetailResponseSchema,
 			});
 		},
 
@@ -251,6 +261,9 @@ export const adminProjectsClient: AdminProjectsClient = {
 	},
 	getManagementSummary(query?: AdminProjectsListQuery) {
 		return createDefaultAdminProjectsClient().getManagementSummary(query);
+	},
+	getProject(projectId: string) {
+		return createDefaultAdminProjectsClient().getProject(projectId);
 	},
 	listProjectTasks(projectId, query) {
 		return createDefaultAdminProjectsClient().listProjectTasks(

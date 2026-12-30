@@ -604,6 +604,41 @@ describe("AdminAppShell", () => {
     expect(wrapper.findAll('a[aria-label="Projects"][aria-current="page"]')).toHaveLength(2);
   });
 
+  it("keeps Projects active for admins on the project edit route", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const authStore = useAuthStore(pinia);
+    authStore.accessToken = "admin-access-token";
+    authStore.bootstrapComplete = true;
+    authStore.profile = createAuthProfile();
+
+    const router = createAppRouter({
+      history: createMemoryHistory(),
+      pinia,
+    });
+    await router.push("/projects/fixture/edit");
+    await router.isReady();
+
+    const wrapper = mount(AdminAppShell, {
+      global: {
+        directives: {
+          tooltip: {
+            mounted(el, binding) {
+              el.setAttribute('data-tooltip', String(binding.value));
+            },
+          },
+        },
+        plugins: [pinia, router, [PrimeVue, giTiempoPrimeVueOptions], ToastService],
+        stubs: {
+          RouterView: RouterViewStub,
+          WorkspaceHeader: WorkspaceHeaderStub,
+        },
+      },
+    });
+
+    expect(wrapper.findAll('a[aria-label="Projects"][aria-current="page"]')).toHaveLength(2);
+  });
+
   it.each([true, false])("returns to the admin dashboard after switching to another admin-accessible workspace (memberships reloaded: %s)", async (membershipsReloaded) => {
     const pinia = createPinia();
     setActivePinia(pinia);

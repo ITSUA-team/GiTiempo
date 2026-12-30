@@ -56,6 +56,7 @@ import { projectAssignments } from '../schemas/project-assignments.schema';
 import { projectExternalRefs } from '../schemas/project-external-refs.schema';
 import { projectRowSelection, projects } from '../schemas/projects.schema';
 import {
+  describeGitHubRestoreConflict,
   describeProjectNameConflict,
   findActiveProjectNameConflict,
   lockProjectNamespace,
@@ -370,15 +371,11 @@ export class ProjectsService {
       project.id,
     );
     if (!row) throw new NotFoundException('Project not found');
-    const [providerSummary, trackedSummary] = await Promise.all([
-      this.getProviderSummary(user.workspaceId, project.id, row.source),
-      this.getTrackedSummary(
-        user.workspaceId,
-        project.id,
-        access.scope === 'own-time' ? user.sub : null,
-      ),
-    ]);
     if (access.scope === 'own-time') {
+      const [providerSummary, trackedSummary] = await Promise.all([
+        this.getProviderSummary(user.workspaceId, project.id, row.source),
+        this.getTrackedSummary(user.workspaceId, project.id, user.sub),
+      ]);
       return {
         ...this.toOwnTimeProjectResponse(row, trackedSummary),
         providerSummary,
@@ -386,12 +383,25 @@ export class ProjectsService {
         assignedMembersSummary: null,
       };
     }
+    const [
+      providerSummary,
+      trackedSummary,
+      hasExistingTasks,
+      hasExistingTimeEntries,
+    ] = await Promise.all([
+      this.getProviderSummary(user.workspaceId, project.id, row.source),
+      this.getTrackedSummary(user.workspaceId, project.id, null),
+      this.hasProjectTasks(user.workspaceId, project.id),
+      this.hasProjectTimeEntries(user.workspaceId, project.id),
+    ]);
     const members = this.parseProjectMembers(row.members);
     return {
       ...this.toProjectResponse(row, members, access.canManageTasks),
       providerSummary,
       trackedSummary,
       assignedMembersSummary: this.toAssignedMembersSummary(members),
+      hasExistingTasks,
+      hasExistingTimeEntries,
     };
   }
 
@@ -413,6 +423,103 @@ export class ProjectsService {
     }
   }
 
+  /**
+   * Resolves the stored GitHub association and the name an update applies,
+   * including the reactivation guards, so updateProject stays a linear
+   * guard → resolve → apply chain. The order inside is behavior, not
+   * preference: the GitHub 422 precedes restore handling, the restore
+   * conflict check keys off the stored name regardless of a supplied name,
+   * and the unchanged-name skip applies only outside reactivations.
+   */
+  private async resolveProjectUpdateName(
+    tx: Pick<DrizzleDB, 'select' | 'execute'>,
+    user: AuthUser,
+    project: ProjectRow,
+    input: UpdateProjectInput,
+    isReactivating: boolean,
+  ): Promise<string | null> {
+    let nextName = input.name ?? null;
+
+    // The association comes from the stored external-reference row alone:
+    // a linked name is immutable, so a reactivation PATCH repeating it must
+    // not be mistaken for a rename request.
+    const isGitHubProject =
+      (nextName !== null || isReactivating) &&
+      (await this.hasStoredGitHubReference(tx, user.workspaceId, project.id));
+    if (
+      isGitHubProject &&
+      input.name !== undefined &&
+      input.name !== project.name
+    ) {
+      throw new UnprocessableEntityException(
+        'GitHub project names cannot be changed in GiTiempo',
+      );
+    }
+
+    if (nextName !== null || isReactivating) {
+      // Same lock order as create/import: the advisory namespace lock
+      // precedes the organization FOR UPDATE in the reactivation guard
+      // below, so no project write path can circular-wait on both locks.
+      await lockProjectNamespace(tx, user.workspaceId);
+    }
+
+    if (isReactivating) {
+      // Reactivation counts as (re)assignment: a project whose organization
+      // was archived after it was must not come back active under it.
+      await this.requireOrganizationInWorkspace(
+        tx,
+        user.workspaceId,
+        project.organizationId,
+      );
+      if (isGitHubProject) {
+        // Restores never auto-rename a GitHub project: the guard keys off
+        // the stored name whether or not the request repeats it, so the
+        // conflicting active project is renamed first instead.
+        const conflict = await findActiveProjectNameConflict(
+          tx,
+          user.workspaceId,
+          project.name,
+          project.id,
+        );
+        if (conflict) {
+          throw new ConflictException(
+            describeGitHubRestoreConflict(conflict.name, project.name),
+          );
+        }
+      } else if (nextName === null) {
+        const available = await resolveAvailableProjectName(
+          tx,
+          user.workspaceId,
+          project.name,
+        );
+
+        nextName = available === project.name ? null : available;
+      } else {
+        await this.requireNameAvailable(
+          tx,
+          user.workspaceId,
+          nextName,
+          project.id,
+        );
+      }
+    } else if (
+      nextName !== null &&
+      nextName.toLowerCase() !== project.name.toLowerCase()
+    ) {
+      // An unchanged name (case-insensitive) keeps its own name: no
+      // conflict check, so an archived project saves cleanly under a name
+      // an active project currently holds. The requested casing is kept.
+      await this.requireNameAvailable(
+        tx,
+        user.workspaceId,
+        nextName,
+        project.id,
+      );
+    }
+
+    return nextName;
+  }
+
   async updateProject(
     user: AuthUser,
     projectId: string,
@@ -424,17 +531,12 @@ export class ProjectsService {
       // reactivation guard below) or waits behind this transaction, so the
       // unconditional UPDATE below can no longer revive a project while its
       // organization is being archived.
-      const { project, role } = await this.requireProjectForUpdate(
+      const project = await this.requireProjectForUpdate(
         user,
         projectId,
         tx,
         true,
       );
-      if (role === 'pm' && input.isActive !== undefined) {
-        throw new ForbiddenException(
-          'Only admins can change project active state',
-        );
-      }
       if (
         project.trackingMode === 'external-reference' &&
         input.visibility === 'public'
@@ -445,41 +547,13 @@ export class ProjectsService {
       }
 
       const isReactivating = input.isActive === true && !project.isActive;
-      let nextName = input.name ?? null;
-
-      if (nextName !== null || isReactivating) {
-        // Same lock order as create/import: the advisory namespace lock
-        // precedes the organization FOR UPDATE in the reactivation guard
-        // below, so no project write path can circular-wait on both locks.
-        await lockProjectNamespace(tx, user.workspaceId);
-      }
-
-      if (isReactivating) {
-        // Reactivation counts as (re)assignment: a project whose organization
-        // was archived after it was must not come back active under it.
-        await this.requireOrganizationInWorkspace(
-          tx,
-          user.workspaceId,
-          project.organizationId,
-        );
-      }
-
-      if (nextName !== null) {
-        await this.requireNameAvailable(
-          tx,
-          user.workspaceId,
-          nextName,
-          projectId,
-        );
-      } else if (isReactivating) {
-        const available = await resolveAvailableProjectName(
-          tx,
-          user.workspaceId,
-          project.name,
-        );
-
-        nextName = available === project.name ? null : available;
-      }
+      const nextName = await this.resolveProjectUpdateName(
+        tx,
+        user,
+        project,
+        input,
+        isReactivating,
+      );
 
       const [updated] = await tx
         .update(projects)
@@ -536,11 +610,7 @@ export class ProjectsService {
     input: BackfillProjectBillableDefaultInput,
   ): Promise<ProjectBillableDefaultBackfillResponse> {
     return this.db.transaction(async (tx) => {
-      const { project } = await this.requireProjectForUpdate(
-        user,
-        projectId,
-        tx,
-      );
+      const project = await this.requireProjectForUpdate(user, projectId, tx);
       let { defaultBillableForTasks } = project;
       if (input.updateTasks === true && input.updateTimeEntries === true) {
         // Serialize with managed edits before locking tasks and entries in reverse order.
@@ -844,28 +914,44 @@ export class ProjectsService {
     projectId: string,
     db: Pick<DrizzleDB, 'select'> = this.db,
     lockProjectRow = false,
-  ): Promise<{ project: ProjectRow; role: 'admin' | 'pm' }> {
-    const membership = await this.members.requireRole(
+  ): Promise<ProjectRow> {
+    const membership = await this.members.requireActiveMembership(
       user.sub,
       user.workspaceId,
-      ['admin', 'pm'],
     );
     if (membership.role === 'admin') {
-      return {
-        project: await this.requireProjectInWorkspace(
-          user.workspaceId,
-          projectId,
-          db,
-          lockProjectRow,
-        ),
-        role: 'admin',
-      };
+      return this.requireProjectInWorkspace(
+        user.workspaceId,
+        projectId,
+        db,
+        lockProjectRow,
+      );
     }
 
-    return {
-      project: await this.requireVisibleProject(user, projectId, db),
-      role: 'pm',
-    };
+    // General-info updates are admin-only, but a non-admin still learns 404
+    // for projects they cannot see (unassigned private or inactive) instead
+    // of a revealing 403.
+    await this.requireVisibleProject(user, projectId, db);
+    throw new ForbiddenException('Only workspace admins can update projects');
+  }
+
+  private async hasStoredGitHubReference(
+    executor: ProjectNameExecutor,
+    workspaceId: string,
+    projectId: string,
+  ): Promise<boolean> {
+    const [row] = await executor
+      .select({ id: projectExternalRefs.id })
+      .from(projectExternalRefs)
+      .where(
+        and(
+          eq(projectExternalRefs.workspaceId, workspaceId),
+          eq(projectExternalRefs.projectId, projectId),
+          eq(projectExternalRefs.provider, 'github'),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   private async requireProjectInWorkspace(
@@ -1243,6 +1329,45 @@ export class ProjectsService {
       billableShare: totalSeconds > 0 ? billableSeconds / totalSeconds : null,
       lastActivityAt: toIsoDateString(row?.lastActivityAt),
     };
+  }
+
+  /**
+   * Record-existence probes for the billable-backfill flow, scoped by
+   * workspace and project and indifferent to the project's active state, so
+   * an archived project still reports its stored records. Time entries reach
+   * a project through the project's tasks, matching the backfill update.
+   */
+  private async hasProjectTasks(
+    workspaceId: string,
+    projectId: string,
+  ): Promise<boolean> {
+    const [row] = await this.db
+      .select({ one: sql<number>`1` })
+      .from(tasks)
+      .where(
+        and(eq(tasks.workspaceId, workspaceId), eq(tasks.projectId, projectId)),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
+  private async hasProjectTimeEntries(
+    workspaceId: string,
+    projectId: string,
+  ): Promise<boolean> {
+    const [row] = await this.db
+      .select({ one: sql<number>`1` })
+      .from(timeEntries)
+      .innerJoin(tasks, eq(tasks.id, timeEntries.taskId))
+      .where(
+        and(
+          eq(timeEntries.workspaceId, workspaceId),
+          eq(tasks.workspaceId, workspaceId),
+          eq(tasks.projectId, projectId),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   private parseProjectMembers(members: unknown): ProjectMember[] {

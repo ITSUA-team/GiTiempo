@@ -87,7 +87,18 @@ export const giTiempoDatePickerPt = {
     root: { class: giTiempoDatePickerInputClass },
   },
   dropdown: { class: giTiempoDropdownControlTriggerClass },
-  clearIcon: { class: "box-content bg-surface-primary end-[38px]" },
+  // Absolute positioning is explicit: PrimeVue's base clear-icon rule that
+  // should position it never matches (its selector is mangled to `.p-n` in
+  // this @primeuix/styles build while the rendered class stays
+  // p-datepicker-clear-icon), so without `absolute` the button stays a flex
+  // item that steals input width. No surface backing either: the input
+  // reserves the icon strip explicitly (see DateRangePicker's pickerPt) so
+  // value text never runs under the glyph. The offset lands the 14px x glyph
+  // (centered in DateRangePicker's 28px button) with its right edge ~38px
+  // from the field's end, hugging the calendar icon the way Select clear
+  // icons hug their dropdown trigger. Surfaces reusing this class with the
+  // default clear icon must reserve the strip the same way.
+  clearIcon: { class: "absolute end-[31px]" },
   buttonbar: {
     class: "border-divider border-t pt-3",
   },

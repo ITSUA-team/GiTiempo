@@ -161,6 +161,7 @@ describe("admin router", () => {
     expect(router.hasRoute(routeNames.timeEntries)).toBe(true);
     expect(router.hasRoute(routeNames.members)).toBe(true);
     expect(router.hasRoute(routeNames.addProject)).toBe(true);
+    expect(router.hasRoute(routeNames.projectEdit)).toBe(true);
     expect(router.hasRoute(routeNames.forbidden)).toBe(true);
     expect(router.hasRoute(routeNames.notFound)).toBe(true);
     expect(router.hasRoute(routeNames.projects)).toBe(true);
@@ -215,6 +216,11 @@ describe("admin router", () => {
         allowedRoles: [WorkspaceRoles.Admin],
         path: "/projects/new",
         name: routeNames.addProject,
+      },
+      {
+        allowedRoles: [WorkspaceRoles.Admin],
+        path: "/projects/project-1/edit",
+        name: routeNames.projectEdit,
       },
       {
         allowedRoles: [WorkspaceRoles.Admin],
@@ -341,6 +347,27 @@ describe("admin router", () => {
     expect(router.currentRoute.value.matched).toHaveLength(1);
   });
 
+  it("redirects PM users away from admin-only pages", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    setRestorableSession(WorkspaceRoles.PM);
+    const router = createAppRouter({
+      history: createMemoryHistory(),
+      pinia,
+    });
+
+    await router.push("/settings");
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe(routeNames.forbidden);
+
+    await router.push("/projects/project-1/edit");
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe(routeNames.forbidden);
+    expect(router.currentRoute.value.matched).toHaveLength(1);
+  });
+
   it("redirects member users from admin product routes to the standalone forbidden route", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -357,6 +384,11 @@ describe("admin router", () => {
     expect(router.currentRoute.value.matched[0]?.components?.default).toBe(
       ForbiddenView,
     );
+
+    await router.push("/projects/project-1/edit");
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe(routeNames.forbidden);
   });
 
   it("redirects authenticated users without a resolved profile role to forbidden", async () => {
@@ -647,6 +679,11 @@ describe("admin router", () => {
     await router.isReady();
 
     expect(router.currentRoute.value.name).toBe(routeNames.settings);
+
+    await router.push("/projects/project-1/edit");
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe(routeNames.projectEdit);
   });
 
   it("keeps the standalone forbidden route reachable for lower-privilege users", async () => {

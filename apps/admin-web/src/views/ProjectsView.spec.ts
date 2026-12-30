@@ -6,13 +6,14 @@ import type * as VueRouter from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   OrganizationSummary,
-  WorkspaceSettingsResponse,
   WorkspaceGitHubInstallation,
   WorkspaceGitHubOrganizationResponse,
 } from '@gitiempo/shared';
 import { giTiempoPrimeVueOptions } from '@gitiempo/web-config/theme';
+import { ApiError, createAuthenticatedApiClient } from '@gitiempo/web-shared/http';
 
-import { createTestQueryPlugin } from '@/test/query-client';
+import { createTestQueryClient, createTestQueryPlugin } from '@/test/query-client';
+import type * as OrganizationsClient from '@/services/admin-organizations-client';
 import { useAuthStore } from '@/stores/auth';
 
 const testMocks = vi.hoisted(() => ({
@@ -46,6 +47,7 @@ const testMocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
   setupWorkspaceGitHubInstallation: vi.fn(),
   successToast: vi.fn(),
+  unarchiveOrganization: vi.fn(),
   unlinkFromAllowList: vi.fn(),
   updateProject: vi.fn(),
 }));
@@ -74,6 +76,7 @@ vi.mock('@/services/admin-organizations-client', () => ({
     deleteOrganization: testMocks.deleteOrganization,
     listOrganizations: testMocks.listOrganizations,
     renameOrganization: testMocks.renameOrganization,
+    unarchiveOrganization: testMocks.unarchiveOrganization,
     unlinkFromAllowList: testMocks.unlinkFromAllowList,
   },
 }));
@@ -286,22 +289,6 @@ function createInstallationFixture(
   };
 }
 
-function createWorkspaceSettingsFixture(
-  overrides: Partial<WorkspaceSettingsResponse> = {},
-): WorkspaceSettingsResponse {
-  return {
-    createdAt: '2026-01-01T00:00:00.000Z',
-    currency: 'USD',
-    defaultHourlyRate: null,
-    id: '77777777-7777-4777-8777-777777777777',
-    timeRoundingStepMinutes: 5,
-    timeZone: 'UTC',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    workspaceId: '33333333-3333-4333-8333-333333333333',
-    ...overrides,
-  };
-}
-
 function mockMatchMedia(matches = false): void {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -329,6 +316,7 @@ const ProjectsTableStub = {
   emits: [
     'edit-project',
     'new-project',
+    'toggle-project-expansion',
     'update:expandedRows',
     'clear-filters',
     'update:filters',
@@ -357,9 +345,17 @@ const ProjectsTableStub = {
     <h2 data-testid="projects-panel-title">{{ title }}</h2>
     <slot name="badge" />
     {{ rows.length }} rows | page={{ page }} of {{ rowsPerPage }} | {{ memberFilterOptions.length }} member filters | loading={{ loading }} | search={{ filters.global }} | empty={{ emptyDescription }} | archived-orgs={{ archivedOrganizationIds ? archivedOrganizationIds.size : 0 }} | busy={{ busyProjectId }} | new-project-disabled={{ newProjectDisabled }}
+    <!-- project-edit-intent kept its testid for the expansion-opening tests;
+         since the Edit entry points landed it emits the row-expansion toggle,
+         while project-edit-navigation-intent carries the edit intent. -->
     <button
       v-if="rows[0]"
       data-testid="project-edit-intent"
+      @click="$emit('toggle-project-expansion', rows[0].project)"
+    />
+    <button
+      v-if="rows[0]"
+      data-testid="project-edit-navigation-intent"
       @click="$emit('edit-project', rows[0].project)"
     />
     <button
@@ -381,18 +377,13 @@ const ProjectEditFormStub = {
     project: { type: Object, required: true },
     saving: { type: Boolean, default: false },
     unarchiveDisabled: { type: Boolean, default: false },
-    workspaceRoundingStepMinutes: { type: Number, default: 1 },
   },
   template: `
     <div data-testid="project-edit-form">
-      Edit {{ project.name }} with {{ allMembers.length }} members | saving={{ saving }} | rounding={{ workspaceRoundingStepMinutes }}
+      Edit {{ project.name }} with {{ allMembers.length }} members | saving={{ saving }}
       <button
         data-testid="project-edit-save"
-        @click="$emit('save', { name: project.name, defaultBillableForTasks: project.defaultBillableForTasks, timeRoundingStepMinutes: null, visibility: 'private', memberIds: ['user-3'] })"
-      />
-      <button
-        data-testid="project-edit-save-default-change"
-        @click="$emit('save', { name: project.name, defaultBillableForTasks: !project.defaultBillableForTasks, timeRoundingStepMinutes: project.timeRoundingStepMinutes ?? null, visibility: project.visibility, memberIds: [] })"
+        @click="$emit('save', { memberIds: ['user-3'], managerUserId: null })"
       />
       <button
         v-if="project.isActive"
@@ -411,34 +402,6 @@ const ProjectEditFormStub = {
         :disabled="saving"
         @click="$emit('cancelled')"
       />
-    </div>
-  `,
-};
-
-const BillableDefaultBackfillDialogStub = {
-  name: 'BillableDefaultBackfillDialog',
-  emits: [
-    'close',
-    'submit',
-    'update:updateTasks',
-    'update:updateTimeEntries',
-  ],
-  props: {
-    entityName: { type: String, required: true },
-    hasTasks: { type: Boolean, required: true },
-    hasTimeEntries: { type: Boolean, required: true },
-    isOpen: { type: Boolean, required: true },
-    isSubmitting: { type: Boolean, default: false },
-    updateTasks: { type: Boolean, default: false },
-    updateTimeEntries: { type: Boolean, required: true },
-    variant: { type: String, required: true },
-  },
-  template: `
-    <div data-testid="project-backfill-dialog">
-      {{ entityName }} | tasks={{ hasTasks }} | entries={{ hasTimeEntries }} | updateTasks={{ updateTasks }} | updateEntries={{ updateTimeEntries }} | submitting={{ isSubmitting }} | {{ variant }}
-      <button data-testid="project-backfill-submit" @click="$emit('submit')" />
-      <button data-testid="project-backfill-close" @click="$emit('close')" />
-      <button data-testid="project-backfill-disable-tasks" @click="$emit('update:updateTasks', false)" />
     </div>
   `,
 };
@@ -585,7 +548,11 @@ function workspaceToken(workspaceId: string, nonce = 0): string {
 
 function mountProjectsView(
   token = workspaceToken('A'),
-  options: { mobile?: boolean; realProjectEditor?: boolean } = {},
+  options: {
+    mobile?: boolean;
+    realProjectEditor?: boolean;
+    queryClient?: ReturnType<typeof createTestQueryClient>;
+  } = {},
 ) {
   mockMatchMedia(options.mobile ?? false);
 
@@ -604,10 +571,9 @@ function mountProjectsView(
       plugins: [
         pinia,
         [PrimeVue, giTiempoPrimeVueOptions],
-        createTestQueryPlugin(),
+        createTestQueryPlugin(options.queryClient),
       ],
       stubs: {
-        BillableDefaultBackfillDialog: BillableDefaultBackfillDialogStub,
         OrganizationAddGitHubDialog: OrganizationAddGitHubDialogStub,
         OrganizationArchiveConfirm: OrganizationArchiveConfirmStub,
         OrganizationConvertDialog: OrganizationConvertDialogStub,
@@ -708,6 +674,70 @@ function createMenuItem(
   return menuItemIn(createMenuItems(wrapper), label);
 }
 
+function restoreFixture(
+  overrides: Partial<OrganizationSummary> = {},
+): OrganizationSummary {
+  return createOrganizationSummary({
+    id: ARCHIVED_ORG_ID,
+    displayName: 'Legacy Holding',
+    classification: 'manual',
+    canonicalLogin: null,
+    isArchived: true,
+    activeProjectCount: 0,
+    projectCount: 2,
+    inactiveTaskCount: 3,
+    ...overrides,
+  });
+}
+
+function restoreResponse(organization: OrganizationSummary, renamedProjects: Array<{ projectId: string; oldName: string; newName: string }> = []) {
+  return {
+    organization: {
+      ...organization,
+      isArchived: false,
+      activeProjectCount: organization.projectCount,
+      activeTaskCount: organization.inactiveTaskCount,
+      inactiveTaskCount: 0,
+    },
+    affectedProjects: organization.projectCount,
+    affectedTasks: organization.inactiveTaskCount,
+    renamedProjects,
+  };
+}
+
+async function mockRestoreTransport(response: Promise<Response>, retry: boolean) {
+  const { createAdminOrganizationsClient } = await vi.importActual<typeof OrganizationsClient>(
+    '@/services/admin-organizations-client',
+  );
+  const fetchFn = vi.fn<typeof fetch>();
+  if (retry) fetchFn.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+  fetchFn.mockReturnValueOnce(response);
+  const onRefreshFailed = vi.fn();
+  const apiClient = createAuthenticatedApiClient({
+    fetchFn,
+    getToken: () => useAuthStore().accessToken,
+    getSessionVersion: () => useAuthStore().authenticatedSessionVersion,
+    refreshAccessToken: async () => {
+      useAuthStore().accessToken = workspaceToken('A', 1);
+      return useAuthStore().accessToken;
+    },
+    onRefreshFailed,
+  });
+  testMocks.unarchiveOrganization.mockImplementationOnce(createAdminOrganizationsClient({ apiClient }).unarchiveOrganization);
+  return { fetchFn, onRefreshFailed };
+}
+
+async function openUnarchive(
+  wrapper: ReturnType<typeof mountProjectsView>,
+  organizationId = ARCHIVED_ORG_ID,
+) {
+  await wrapper.get(`[data-testid="organization-tag-${organizationId}"]`).trigger('click');
+  await flushPromises();
+  manageMenuItem(wrapper, 'Unarchive').command?.();
+  await flushPromises();
+  return wrapper.getComponent({ name: 'OrganizationUnarchiveConfirm' });
+}
+
 describe('ProjectsView', () => {
   beforeEach(() => {
     testMocks.addWorkspaceGitHubOrganization.mockReset();
@@ -740,6 +770,7 @@ describe('ProjectsView', () => {
     testMocks.routerPush.mockReset();
     testMocks.setupWorkspaceGitHubInstallation.mockReset();
     testMocks.successToast.mockReset();
+    testMocks.unarchiveOrganization.mockReset();
     testMocks.unlinkFromAllowList.mockReset();
     testMocks.updateProject.mockReset();
 
@@ -767,9 +798,6 @@ describe('ProjectsView', () => {
       state: '5f8a3c9d2e7b4a1f8c6d3e9b2a7f4c8d',
     });
 
-    testMocks.getWorkspaceSettings.mockResolvedValue(
-      createWorkspaceSettingsFixture(),
-    );
     testMocks.getGitHubConnectionStatus.mockResolvedValue(
       connectedGitHubStatus,
     );
@@ -837,6 +865,848 @@ describe('ProjectsView', () => {
           ...input,
         }),
     );
+  });
+
+  it.each(
+    [false, true].flatMap((mobile) =>
+      (['manual', 'external', 'allowed'] as const).map((classification) => ({ mobile, classification })),
+    ),
+  )('shows complete archived menu and preserves active/preset actions ($classification, mobile=$mobile)', async ({ mobile, classification }) => {
+    const organization = restoreFixture({
+      classification,
+      canonicalLogin: classification === 'manual' ? null : 'legacy-holding',
+      inactiveTaskCount: 0,
+    });
+    testMocks.listOrganizations.mockResolvedValue({ data: [
+      ...createOrganizationsFixture().filter(({ id }) => id !== ARCHIVED_ORG_ID),
+      organization,
+    ] });
+    const wrapper = mountProjectsView(undefined, { mobile, realProjectEditor: true });
+    try {
+      await flushPromises();
+      expect(wrapper.find('[data-testid="organization-manage-menu"]').exists()).toBe(false);
+      await wrapper.get('[data-testid="organization-tag-ungrouped"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="organization-manage-menu"]').exists()).toBe(false);
+      await wrapper.get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`).trigger('click');
+      await flushPromises();
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toEqual([
+        'Rename', 'Archive', 'Delete permanently', 'Unlink', 'Install App',
+      ]);
+      await wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).trigger('click');
+      await flushPromises();
+      expect(wrapper.get('[data-testid="organization-manage-menu"]').attributes('aria-label')).toBe('Manage Legacy Holding');
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toEqual(['Rename', 'Unarchive', 'Delete permanently']);
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('isMobileViewport')).toBe(mobile);
+      expect(wrapper.find('[data-testid="projects-stats"]').exists()).toBe(!mobile);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true])('confirms full hidden-project impact, cancels, retries and reconciles in place (mobile=%s)', async (mobile) => {
+    const organization = restoreFixture();
+    const response = restoreResponse(organization);
+    let restored = false;
+    const projects = [
+      { ...createProject({ name: 'Orion project', isActive: false, organization }), id: 'orion-project' },
+      { ...createProject({ name: 'Hidden project', isActive: false, organization }), id: 'hidden-project' },
+    ];
+    testMocks.listOrganizations.mockImplementation(async () => ({ data: [restored ? response.organization : organization] }));
+    testMocks.listProjects.mockImplementation(async () => projects.map((project) => ({ ...project, isActive: restored })));
+    testMocks.getManagementSummary.mockImplementation(async () => ({ activeProjects: restored ? 2 : 0, publicProjects: restored ? 2 : 0, privateProjects: 0 }));
+    const pending = createDeferred<unknown>();
+    testMocks.unarchiveOrganization
+      .mockReturnValueOnce(pending.promise)
+      .mockImplementationOnce(async () => {
+        restored = true;
+        return response;
+      });
+    const queryClient = createTestQueryClient();
+    const cancelQueries = vi.spyOn(queryClient, 'cancelQueries');
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = mountProjectsView(undefined, {
+      mobile,
+      realProjectEditor: true,
+      queryClient,
+    });
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
+      await search.setValue('Orion');
+      const tag = wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`);
+      expect(tag.attributes('aria-pressed')).toBe('true');
+      expect(tag.classes()).toContain('opacity-60');
+      expect(tag.find('.line-through').exists()).toBe(true);
+      expect(document.body.textContent).toContain('2 projects, 3 tasks');
+      expect(document.body.textContent).toContain('including those archived separately');
+      expect(document.body.textContent).toContain('Stopped timers will stay stopped.');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('rows')).toHaveLength(1);
+      document.querySelector<HTMLButtonElement>('[data-testid="organization-unarchive-confirm-cancel"]')!.click();
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.unarchiveOrganization).not.toHaveBeenCalled();
+      expect(cancelQueries).not.toHaveBeenCalled();
+      expect(invalidateQueries).not.toHaveBeenCalled();
+      expect(search.element.value).toBe('Orion');
+      expect(tag.attributes('aria-pressed')).toBe('true');
+
+      manageMenuItem(wrapper, 'Unarchive').command?.();
+      await flushPromises();
+      // PrimeVue's Escape listener is exercised with real transition hooks in
+      // OrganizationUnarchiveConfirm.spec.ts; here verify the route handling
+      // of the same visibility event without depending on animation timing.
+      dialog.getComponent({ name: 'Dialog' }).vm.$emit('update:visible', false);
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.unarchiveOrganization).not.toHaveBeenCalled();
+      expect(search.element.value).toBe('Orion');
+      expect(tag.attributes('aria-pressed')).toBe('true');
+
+      manageMenuItem(wrapper, 'Unarchive').command?.();
+      await flushPromises();
+      dialog.vm.$emit('unarchive');
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(dialog.props('busy')).toBe(true);
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledTimes(1);
+      pending.reject(new ApiError('Restore is busy; try again.', { status: 409 }));
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(true);
+      expect(dialog.props('busy')).toBe(false);
+      expect(dialog.props('error')).toContain('Restore is busy');
+      expect(tag.classes()).toContain('opacity-60');
+      expect(invalidateQueries).not.toHaveBeenCalled();
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.unarchiveOrganization.mock.calls).toEqual([[ARCHIVED_ORG_ID], [ARCHIVED_ORG_ID]]);
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(tag.attributes('aria-pressed')).toBe('true');
+      expect(tag.classes()).not.toContain('opacity-60');
+      expect(tag.find('.line-through').exists()).toBe(false);
+      expect(search.element.value).toBe('Orion');
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toEqual(['Rename', 'Archive', 'Delete permanently']);
+      expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('newProjectDisabled')).toBe(false);
+      if (mobile) {
+        expect(wrapper.find('[data-testid="project-mobile-archive-orion-project"]').exists()).toBe(true);
+        expect(wrapper.find('[data-testid="project-mobile-unarchive-orion-project"]').exists()).toBe(false);
+      } else {
+        expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('2');
+        await wrapper.get('[data-testid="project-name-orion-project"]').trigger('click');
+        expect(wrapper.getComponent({ name: 'ProjectEditForm' }).props('project').isActive).toBe(true);
+      }
+      expect(invalidateQueries).toHaveBeenCalledTimes(4);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['listProjects', 'getManagementSummary'] as const)('reports automatic rename names and retries only reads after a committed write when %s fails', async (read) => {
+    const organization = restoreFixture();
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const response = restoreResponse(organization, [
+        { projectId: 'first', oldName: 'Atlas', newName: 'Atlas (2)' },
+        { projectId: 'second', oldName: 'Orion', newName: 'Orion (3)' },
+      ]);
+      testMocks.unarchiveOrganization.mockResolvedValueOnce(response);
+      testMocks.listOrganizations.mockResolvedValue({ data: [response.organization] });
+      let selectedReads = 0;
+      testMocks[read].mockImplementation(async (query?: { organizationId?: string }) => {
+        if (query?.organizationId === ARCHIVED_ORG_ID && ++selectedReads === 1) {
+          throw new Error('Read failed');
+        }
+        return read === 'listProjects'
+          ? []
+          : { activeProjects: 0, privateProjects: 0, publicProjects: 0 };
+      });
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.successToast).toHaveBeenCalledWith(expect.stringContaining('name conflicts'));
+      expect(testMocks.successToast.mock.calls[0]?.[0]).toContain('Atlas (2)');
+      expect(testMocks.successToast.mock.calls[0]?.[0]).toContain('Orion (3)');
+      expect(wrapper.text()).toContain('Failed to load projects');
+      expect(wrapper.text()).toContain('Read failed');
+      await wrapper.getComponent({ name: 'RequestErrorCard' }).vm.$emit('retry');
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'RequestErrorCard' }).exists()).toBe(false);
+      expect(selectedReads).toBe(2);
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true])('reopens all 200 project name changes and clears them on workspace switch (mobile=%s)', async (mobile) => {
+    const organization = restoreFixture({ projectCount: 201 });
+    const renames = Array.from({ length: 200 }, (_, index) => ({
+      projectId: String(index),
+      oldName: 'Atlas',
+      newName: `Atlas (${index + 2})`,
+    }));
+    const response = restoreResponse(organization, renames);
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.unarchiveOrganization.mockResolvedValueOnce(response);
+    const wrapper = mountProjectsView(undefined, { mobile });
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      testMocks.listOrganizations.mockResolvedValue({ data: [response.organization] });
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      const notice = '[data-testid="organization-rename-notice"]';
+      expect(wrapper.get(notice).text()).toContain('Legacy Holding renamed 200 projects because of name conflicts');
+      const show = wrapper.get('[data-testid="view-renamed-projects"]');
+      const list = () => document.querySelector('[data-testid="renamed-projects"]');
+      expect(list()).toBeNull();
+      await show.trigger('click');
+      await flushPromises();
+      expect(list()?.getAttribute('tabindex')).toBe('0');
+      expect(Array.from(list()!.children, (row) => row.lastElementChild?.textContent))
+        .toEqual(renames.map(({ newName }) => `New name: ${newName}`));
+      expect(list()?.firstElementChild?.textContent).toContain('Previous name: Atlas');
+      list()!.closest('[role="dialog"]')!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      await flushPromises();
+      expect(list()).toBeNull();
+      await show.trigger('click');
+      await flushPromises();
+      expect(list()?.children).toHaveLength(200);
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      expect(list()).toBeNull();
+      expect(wrapper.find(notice).exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps even one long rename readable and lets the admin dismiss the notice', async () => {
+    const organization = restoreFixture();
+    const original = 'A'.repeat(255);
+    const renamed = `${original.slice(0, 251)} (2)`;
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.unarchiveOrganization.mockResolvedValueOnce(restoreResponse(organization, [
+      { projectId: 'first', oldName: original, newName: renamed },
+    ]));
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      const notice = wrapper.get('[data-testid="organization-rename-notice"]');
+      expect(notice.text()).toContain('renamed 1 project because of name conflicts');
+      expect(notice.text()).not.toContain(original);
+      await notice.get('[data-testid="view-renamed-projects"]').trigger('click');
+      await flushPromises();
+      const list = document.querySelector('[data-testid="renamed-projects"]')!;
+      expect(list.textContent).toContain(original);
+      expect(list.textContent).toContain(renamed);
+      list.closest('[role="dialog"]')!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      await flushPromises();
+      await notice.get('button[aria-label="Close"]').trigger('click');
+      expect(wrapper.find('[data-testid="organization-rename-notice"]').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(['Rename', 'Archive'])('hides Unarchive immediately after a legacy %s until a count returns', async (action) => {
+    const organization = restoreFixture({ isArchived: action === 'Rename', inactiveTaskCount: 0 });
+    const legacy = restoreFixture();
+    delete legacy.inactiveTaskCount;
+    testMocks.listOrganizations.mockResolvedValueOnce({ data: [organization] });
+    const pending = createDeferred<{ data: OrganizationSummary[] }>();
+    testMocks.listOrganizations.mockReturnValueOnce(pending.promise);
+    testMocks.renameOrganization.mockResolvedValueOnce(legacy);
+    testMocks.archiveOrganization.mockResolvedValueOnce({
+      organization: legacy, affectedProjects: 0, affectedTasks: 0, stoppedRunningEntries: 0,
+    });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      await wrapper.get(`[data-testid="organization-tag-${organization.id}"]`).trigger('click');
+      await flushPromises();
+      const labels = () => manageMenuItems(wrapper).map((item) => item.label);
+      if (action === 'Rename') expect(labels()).toContain('Unarchive');
+      manageMenuItem(wrapper, action).command?.();
+      await flushPromises();
+      const submit = action === 'Rename' ? 'organization-rename-dialog-submit' : 'organization-archive-confirm-submit';
+      await wrapper.get(`[data-testid="${submit}"]`).trigger('click');
+      await flushPromises();
+      expect(labels()).toEqual(['Rename', 'Delete permanently']);
+      pending.resolve({ data: [{ ...legacy, inactiveTaskCount: 0 }] });
+      await flushPromises();
+      expect(labels()).toEqual(['Rename', 'Unarchive', 'Delete permanently']);
+      expect(testMocks.unarchiveOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { present: true, chooseAll: false },
+    { present: false, chooseAll: false },
+    { present: true, chooseAll: true },
+  ])('recovers only a still-visible restore selection (present=$present, chooseAll=$chooseAll)', async ({ present, chooseAll }) => {
+    const organization = restoreFixture();
+    const result = restoreResponse(organization);
+    testMocks.listOrganizations.mockResolvedValueOnce({ data: [organization] })
+      .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+      .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+      .mockResolvedValueOnce({ data: present ? [result.organization] : [] });
+    testMocks.unarchiveOrganization.mockResolvedValueOnce(result);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(wrapper.find(`[data-testid="organization-tag-${organization.id}"]`).exists()).toBe(false);
+      const reads = testMocks.listProjects.mock.calls.length;
+      if (chooseAll) {
+        await wrapper.get('[data-testid="organization-tag-all"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+        expect(testMocks.listProjects).toHaveBeenLastCalledWith({ organizationId: undefined });
+      }
+      await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+      await flushPromises();
+      const expectedId = present && !chooseAll ? organization.id : undefined;
+      expect(wrapper.get(`[data-testid="organization-tag-${expectedId ?? 'all'}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('orion');
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      expect(testMocks.listProjects).toHaveBeenLastCalledWith({ organizationId: expectedId });
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { selection: ARCHIVED_ORG_ID, present: true, chooseAll: false },
+    { selection: MANUAL_ORG_ID, present: true, chooseAll: false },
+    { selection: MANUAL_ORG_ID, present: false, chooseAll: false },
+    { selection: ARCHIVED_ORG_ID, present: true, chooseAll: true },
+    { selection: 'ungrouped', present: true, chooseAll: false },
+  ])('recovers the current selection after a late restore and list errors ($selection, present=$present, chooseAll=$chooseAll)', async ({ selection, present, chooseAll }) => {
+    const organization = restoreFixture();
+    const other = restoreFixture({ id: MANUAL_ORG_ID, displayName: 'Other organization' });
+    const restored = restoreResponse(organization, [{ projectId: 'atlas', oldName: 'Atlas', newName: 'Atlas (2)' }]);
+    const pending = createDeferred<unknown>();
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization, other] });
+    testMocks.unarchiveOrganization.mockReturnValueOnce(pending.promise);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const first = await openUnarchive(wrapper);
+      first.vm.$emit('unarchive');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      await flushPromises();
+      await wrapper.get(`[data-testid="organization-tag-${selection}"]`).trigger('click');
+      await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.get(`[data-testid="organization-tag-${selection}"]`).attributes('aria-pressed')).toBe('true');
+
+      const fresh = present ? [restored.organization, other] : [restored.organization];
+      testMocks.listOrganizations
+        .mockResolvedValue({ data: fresh })
+        .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+        .mockRejectedValueOnce(new ApiError('Read failed', { status: 404 }));
+      pending.resolve(restored);
+      await flushPromises();
+      expect(wrapper.find(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).exists()).toBe(false);
+      expect(wrapper.find('[data-testid="organizations-retry"]').exists()).toBe(true);
+      const reads = testMocks.listProjects.mock.calls.length;
+      if (chooseAll) {
+        await wrapper.get('[data-testid="organization-tag-all"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      }
+      await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+      await flushPromises();
+      const expected = present && !chooseAll ? selection : 'all';
+      expect(wrapper.get(`[data-testid="organization-tag-${expected}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('orion');
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      expect(testMocks.listProjects).toHaveBeenLastCalledWith({
+        organizationId: expected === 'all' ? undefined : expected === 'ungrouped' ? 'none' : expected,
+      });
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([null, 404, 503])('keeps a new confirmation of the same organization accurate after late success from an earlier visit (readError=%s)', async (readError) => {
+    const organization = restoreFixture();
+    const restored = restoreResponse(organization);
+    const pending = createDeferred<unknown>();
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    testMocks.unarchiveOrganization.mockReturnValueOnce(pending.promise);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const first = await openUnarchive(wrapper);
+      first.vm.$emit('unarchive');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      await flushPromises();
+      const current = await openUnarchive(wrapper);
+      expect(current.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: true });
+      testMocks.listOrganizations.mockResolvedValue({ data: [restored.organization] });
+      if (readError === 404) {
+        testMocks.listOrganizations
+          .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+          .mockRejectedValueOnce(new ApiError('Read failed', { status: 404 }));
+      } else if (readError === 503) {
+        testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('Unavailable', { status: 503 }));
+      }
+      pending.resolve(restored);
+      await flushPromises();
+      expect(current.props('isOpen')).toBe(true);
+      expect(current.props('busy')).toBe(false);
+      expect(current.props('error')).toBe('');
+      if (readError !== null) {
+        if (readError === 404) {
+          expect(current.props('organization')).toBeNull();
+        } else {
+          expect(current.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: true, inactiveTaskCount: undefined });
+          expect(manageMenuItems(wrapper).map((item) => item.label)).not.toContain('Unarchive');
+          expect(manageMenuItem(wrapper, 'Delete permanently').disabled).toBe(true);
+        }
+        current.vm.$emit('unarchive');
+        await flushPromises();
+        expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+        await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        await flushPromises();
+        expect(current.props('isOpen')).toBe(true);
+      }
+      expect(current.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: false });
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toContain('Archive');
+      current.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledOnce();
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      current.vm.$emit('close');
+      await flushPromises();
+      expect(current.props('isOpen')).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([404, 503])('after a missing restore route keeps only a retryable target on list error %s', async (status) => {
+    testMocks.listOrganizations.mockResolvedValue({ data: [restoreFixture()] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const reads = testMocks.listOrganizations.mock.calls.length;
+      const projectReads = testMocks.listProjects.mock.calls.length;
+      scopeProjectDataByOrganization([], [createProject({ name: 'Recovered project' })]);
+      testMocks.unarchiveOrganization.mockRejectedValueOnce(new ApiError('Missing', { status: 404 }));
+      testMocks.listOrganizations
+        .mockRejectedValueOnce(new ApiError('Missing', { status: 404 }))
+        .mockRejectedValueOnce(new ApiError('Read failed', { status }));
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + 2);
+      expect(dialog.props('isOpen')).toBe(status === 503);
+      expect(dialog.props('busy')).toBe(false);
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(projectReads);
+      if (status === 404) {
+        await wrapper.get('[data-testid="organizations-retry"]').trigger('click');
+        await flushPromises();
+        expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + 3);
+        expect(dialog.props('isOpen')).toBe(false);
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(projectReads + 1);
+        expect(testMocks.listProjects).toHaveBeenLastCalledWith({ organizationId: undefined });
+        expect(wrapper.get('[data-testid="projects-panel-title"]').text()).toBe('All projects');
+        expect(wrapper.get('[data-testid="projects-table"]').text()).toContain('1 rows');
+        expect(wrapper.get('[data-testid="projects-stats"]').text()).toContain('12');
+      } else {
+        expect(dialog.props('organization')).toMatchObject({ id: ARCHIVED_ORG_ID, isArchived: true });
+      }
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { rotate: false, recheck: false },
+    { rotate: true, recheck: false },
+    { rotate: false, recheck: true },
+    { rotate: true, recheck: true },
+  ])('reconciles the legacy summary after a 404 without resubmission (rotate=$rotate, recheck=$recheck)', async ({ rotate, recheck }) => {
+    const organization = restoreFixture({ inactiveTaskCount: undefined });
+    testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      await wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).trigger('click');
+      await flushPromises();
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toEqual(['Rename', 'Delete permanently']);
+      testMocks.listOrganizations.mockResolvedValueOnce({ data: [{ ...organization, inactiveTaskCount: 0 }] });
+      manageMenuItem(wrapper, 'Rename').command?.();
+      await flushPromises();
+      wrapper.getComponent({ name: 'OrganizationRenameDialog' }).vm.$emit('rename', { displayName: 'Legacy Holding' });
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const pending = createDeferred<Response>();
+      const { fetchFn } = await mockRestoreTransport(pending.promise, rotate);
+      const reads = testMocks.listOrganizations.mock.calls.length;
+      if (recheck) testMocks.listOrganizations.mockRejectedValueOnce(new ApiError('Not Found', { status: 404 }));
+      testMocks.listOrganizations.mockResolvedValue({ data: [organization] });
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      if (rotate) useAuthStore().accessToken = workspaceToken('A', 2);
+      pending.resolve(new Response('{}', { status: 404 }));
+      await flushPromises();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + (recheck ? 2 : 1));
+      expect(fetchFn).toHaveBeenCalledTimes(rotate ? 2 : 1);
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(manageMenuItems(wrapper).map((item) => item.label)).toEqual(['Rename', 'Delete permanently']);
+      expect(wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).classes()).toContain('opacity-60');
+      expect(testMocks.unarchiveOrganization).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true])('dismisses even an unsubmitted restore confirmation on a workspace switch (mobile=%s)', async (mobile) => {
+    testMocks.listOrganizations.mockResolvedValue({ data: [restoreFixture()] });
+    const wrapper = mountProjectsView(undefined, { mobile });
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      expect(dialog.props('isOpen')).toBe(true);
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(wrapper.get('[data-testid="organization-tag-all"]').attributes('aria-pressed')).toBe('true');
+      expect(testMocks.unarchiveOrganization).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([false, true])('ignores a retried 401 whose body arrives in a new workspace visit (returnToA=%s)', async (returnToA) => {
+    testMocks.listOrganizations.mockResolvedValue({ data: [restoreFixture()] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const body = createDeferred<unknown>();
+      const unauthorized = new Response(null, { status: 401 });
+      const read = vi.spyOn(unauthorized, 'json').mockReturnValue(body.promise);
+      const { onRefreshFailed } = await mockRestoreTransport(Promise.resolve(unauthorized), true);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(read).toHaveBeenCalledOnce();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      if (returnToA) {
+        useAuthStore().accessToken = workspaceToken('A', 2);
+        await flushPromises();
+      }
+      const current = await openUnarchive(wrapper);
+      body.resolve({ message: 'Old session expired' });
+      await flushPromises();
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(current.props('isOpen')).toBe(true);
+      expect(current.props('error')).toBe('');
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('explains automatic renames when the token rotates again in the same visit during a retry', async () => {
+    const original = restoreFixture();
+    const restored = restoreResponse(original, [{
+      projectId: '11111111-1111-4111-8111-111111111111', oldName: 'Atlas', newName: 'Atlas (2)',
+    }]);
+    testMocks.listOrganizations.mockResolvedValue({ data: [original] });
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      const pending = createDeferred<Response>();
+      const { fetchFn, onRefreshFailed } = await mockRestoreTransport(pending.promise, true);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      testMocks.listOrganizations.mockResolvedValue({ data: [restored.organization] });
+      pending.resolve(new Response(JSON.stringify(restored)));
+      await flushPromises();
+      expect(dialog.props('isOpen')).toBe(false);
+      expect(testMocks.successToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Atlas (2)'));
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    { returnToA: false, succeeds: true },
+    { returnToA: false, succeeds: false },
+    { returnToA: true, succeeds: true },
+    { returnToA: true, succeeds: false },
+  ].flatMap((scenario) => [false, true].map((retry) => ({ ...scenario, retry }))))(
+    'isolates an old restore from the current visit and dialog ($returnToA, success=$succeeds, retry=$retry)',
+  async ({ returnToA, succeeds, retry }) => {
+    const original = restoreFixture();
+    const other = restoreFixture({ id: MANUAL_ORG_ID, displayName: 'Current confirmation' });
+    const restored = restoreResponse(original, [{ projectId: '11111111-1111-4111-8111-111111111111', oldName: 'Atlas', newName: 'Atlas (2)' }]);
+    let workspace = 'A';
+    let applied = false;
+    const oldPending = createDeferred<Response>();
+    const newPending = createDeferred<unknown>();
+    const aProject = { ...createProject({ name: 'Atlas', isActive: false, organization: original }), id: 'atlas' };
+    const bProject = { ...createProject({ name: 'Workspace B Orion', organization: other }), id: 'b-project' };
+    testMocks.listOrganizations.mockImplementation(async () => ({
+      data: workspace === 'A' ? [applied ? restored.organization : original, other] : [other],
+    }));
+    testMocks.listProjects.mockImplementation(async () => workspace === 'A'
+      ? [{ ...aProject, name: applied ? 'Atlas (2)' : 'Atlas', isActive: applied }]
+      : [bProject]);
+    testMocks.getManagementSummary.mockImplementation(async () => ({
+      activeProjects: workspace === 'A' ? Number(applied) : 1,
+      privateProjects: workspace === 'A' ? 1 : 0,
+      publicProjects: workspace === 'A' ? 0 : 1,
+    }));
+    const { fetchFn, onRefreshFailed } = await mockRestoreTransport(oldPending.promise, retry);
+    testMocks.unarchiveOrganization.mockReturnValueOnce(newPending.promise);
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = mountProjectsView(undefined, { queryClient });
+    try {
+      await flushPromises();
+      const first = await openUnarchive(wrapper);
+      first.vm.$emit('unarchive');
+      await flushPromises();
+      expect(fetchFn).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(fetchFn).toHaveBeenLastCalledWith(`/organizations/${ARCHIVED_ORG_ID}/unarchive`, expect.objectContaining({
+        method: 'POST',
+        headers: { Authorization: `Bearer ${workspaceToken('A', Number(retry))}` },
+        body: undefined,
+      }));
+      workspace = 'B';
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      if (returnToA) {
+        workspace = 'A';
+        useAuthStore().accessToken = workspaceToken('A', 2);
+        await flushPromises();
+        expect(wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).classes()).toContain('opacity-60');
+      }
+      const current = await openUnarchive(wrapper, MANUAL_ORG_ID);
+      await wrapper.get('[data-testid="project-filter-intent"]').trigger('click');
+      current.vm.$emit('unarchive');
+      await flushPromises();
+      const initialOrganizationReads = testMocks.listOrganizations.mock.calls.length;
+      const initialProjectReads = testMocks.listProjects.mock.calls.length;
+      const initialSummaryReads = testMocks.getManagementSummary.mock.calls.length;
+      function expectWorkspaceBData() {
+        expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('rows')).toMatchObject([
+          { project: { id: 'b-project', name: 'Workspace B Orion', isActive: true } },
+        ]);
+        const stats = wrapper.findAllComponents({ name: 'StatCard' });
+        expect(Object.fromEntries(stats.map((card) => [card.props('label'), card.props('value')])))
+          .toEqual({ 'Active Projects': 1, Private: 0, Public: 1 });
+      }
+      if (!returnToA) expectWorkspaceBData();
+      applied = succeeds;
+      oldPending.resolve(new Response(JSON.stringify(succeeds ? restored : { message: 'Old request failed' }), {
+        status: succeeds ? 200 : 409,
+      }));
+      await flushPromises();
+
+      expect(fetchFn).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(current.props('isOpen')).toBe(true);
+      expect(current.props('busy')).toBe(true);
+      expect(current.props('error')).toBe('');
+      expect(current.props('organization')?.id).toBe(MANUAL_ORG_ID);
+      expect(wrapper.get(`[data-testid="organization-tag-${MANUAL_ORG_ID}"]`).attributes('aria-pressed')).toBe('true');
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('orion');
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+      expect(testMocks.errorToast).not.toHaveBeenCalled();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(initialOrganizationReads + Number(returnToA && succeeds));
+      expect(testMocks.getManagementSummary).toHaveBeenCalledTimes(initialSummaryReads + Number(returnToA && succeeds));
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(initialProjectReads + (returnToA && succeeds ? 2 : 0));
+      expect(invalidate).toHaveBeenCalledTimes(succeeds ? 4 : 0);
+      if (succeeds) {
+        expect(invalidate.mock.calls.every(([filters]) =>
+          typeof filters !== 'function' &&
+          (filters?.queryKey?.[1] as {workspaceId?: string})?.workspaceId === 'A')).toBe(true);
+      }
+      if (returnToA) {
+        expect(wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).classes().includes('opacity-60')).toBe(!succeeds);
+      } else {
+        expect(wrapper.find(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).exists()).toBe(false);
+        expectWorkspaceBData();
+      }
+      newPending.reject(new ApiError('Current retry', { status: 409 }));
+      await flushPromises();
+      expect(current.props('busy')).toBe(false);
+      expect(current.props('error')).toContain('Current retry');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('refreshes a remounted current Projects view without closing its new dialog or clearing filters', async () => {
+    const organization = restoreFixture();
+    const response = restoreResponse(organization, [{ projectId: 'atlas', oldName: 'Atlas', newName: 'Atlas (2)' }]);
+    let restored = false;
+    const pending = createDeferred<unknown>();
+    testMocks.listOrganizations.mockImplementation(async () => ({ data: [restored ? response.organization : organization] }));
+    testMocks.listProjects.mockImplementation(async (query?: { organizationId?: string }) => {
+      const project = {
+        ...createProject({ name: restored ? 'Atlas (2)' : 'Atlas', isActive: restored, organization }),
+        id: 'atlas',
+      };
+      return query?.organizationId
+        ? [project]
+        : [project, { ...createProject({ name: 'Ungrouped project' }), id: 'ungrouped' }];
+    });
+    testMocks.getManagementSummary.mockImplementation(async () => ({ activeProjects: Number(restored), privateProjects: 0, publicProjects: Number(restored) }));
+    testMocks.unarchiveOrganization.mockReturnValueOnce(pending.promise);
+    const queryClient = createTestQueryClient();
+    const original = mountProjectsView(undefined, { queryClient });
+    await flushPromises();
+    const originalDialog = await openUnarchive(original);
+    originalDialog.vm.$emit('unarchive');
+    await flushPromises();
+    original.unmount();
+    const current = mountProjectsView(undefined, { queryClient });
+    try {
+      await flushPromises();
+      await current.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).trigger('click');
+      current.getComponent({ name: 'ProjectsTable' }).vm.$emit('update:filters', { global: 'Atlas' });
+      await flushPromises();
+      manageMenuItem(current, 'Rename').command?.();
+      await flushPromises();
+      expect(current.getComponent({ name: 'ProjectsTable' }).props('rows')[0].project.isActive).toBe(false);
+      const reads = testMocks.listOrganizations.mock.calls.length;
+      restored = true;
+      pending.resolve(response);
+      await flushPromises();
+      expect(testMocks.listOrganizations).toHaveBeenCalledTimes(reads + 1);
+      expect(current.getComponent({ name: 'OrganizationRenameDialog' }).props('isOpen')).toBe(true);
+      expect(current.getComponent({ name: 'ProjectsTable' }).props('filters').global).toBe('Atlas');
+      expect(current.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).attributes('aria-pressed')).toBe('true');
+      expect(current.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).classes()).not.toContain('opacity-60');
+      expect(current.getComponent({ name: 'ProjectsTable' }).props('rows')[0].project).toMatchObject({ name: 'Atlas (2)', isActive: true });
+      expect(current.get('[data-testid="projects-stats"]').text()).toContain('1');
+      expect(current.get('[data-testid="organization-tag-all"]').text()).toContain('2');
+      expect(current.get('[data-testid="organization-tag-ungrouped"]').text()).toContain('1');
+      expect(manageMenuItems(current).map((item) => item.label)).toEqual(['Rename', 'Archive', 'Delete permanently']);
+      expect(testMocks.successToast).not.toHaveBeenCalled();
+    } finally {
+      current.unmount();
+    }
+  });
+
+  it.each(['initial-first', 'replacement-first', 'stale-error', 'replacement-error'] as const)('finishes a superseded initial Projects load after late success (%s)', async (order) => {
+    const organization = restoreFixture();
+    const response = restoreResponse(organization);
+    let restored = false;
+    const pending = createDeferred<unknown>();
+    const initial = createDeferred<unknown[]>();
+    const replacement = createDeferred<unknown[]>();
+    const staleProject = createProject({ name: 'Stale project', isActive: false, organization });
+    const freshProjects = [
+      { ...createProject({ name: 'Fresh project', organization }), id: 'fresh-project' },
+      { ...createProject({ name: 'Ungrouped' }), id: 'ungrouped-project' },
+    ];
+    testMocks.listOrganizations.mockImplementation(async () => ({ data: [restored ? response.organization : organization] }));
+    testMocks.getManagementSummary.mockImplementation(async () => ({ activeProjects: restored ? 2 : 0, privateProjects: 0, publicProjects: 2 }));
+    testMocks.listProjects.mockImplementation(async () => restored ? freshProjects : [staleProject]);
+    testMocks.unarchiveOrganization.mockReturnValueOnce(pending.promise);
+    const wrapper = mountProjectsView();
+    try {
+      await flushPromises();
+      const dialog = await openUnarchive(wrapper);
+      dialog.vm.$emit('unarchive');
+      await flushPromises();
+      useAuthStore().accessToken = workspaceToken('B');
+      await flushPromises();
+      testMocks.listProjects.mockReturnValueOnce(initial.promise);
+      testMocks.listMembers.mockResolvedValueOnce([{ displayName: 'Stale member', userId: 'stale' }]);
+      useAuthStore().accessToken = workspaceToken('A', 2);
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'ManagementPageSkeleton' }).exists()).toBe(true);
+      const reads = testMocks.listProjects.mock.calls.length;
+      testMocks.listProjects.mockReturnValueOnce(replacement.promise);
+      testMocks.listMembers.mockResolvedValue([{ displayName: 'Fresh member', userId: 'fresh' }]);
+      restored = true;
+      pending.resolve(response);
+      await flushPromises();
+      expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      if (order === 'initial-first') {
+        initial.resolve([staleProject]);
+        await flushPromises();
+        expect(wrapper.findComponent({ name: 'ManagementPageSkeleton' }).exists()).toBe(true);
+      }
+      if (order === 'replacement-error') {
+        replacement.reject(new Error('Replacement failed'));
+        initial.resolve([staleProject]);
+        await flushPromises();
+        expect(wrapper.text()).toContain('Replacement failed');
+        wrapper.getComponent({ name: 'RequestErrorCard' }).vm.$emit('retry');
+        await flushPromises();
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 2);
+      } else {
+        replacement.resolve(freshProjects);
+        await flushPromises();
+        if (order === 'replacement-first') initial.resolve([staleProject]);
+        if (order === 'stale-error') initial.reject(new Error('Stale failure'));
+        await flushPromises();
+        expect(testMocks.listProjects).toHaveBeenCalledTimes(reads + 1);
+      }
+      expect(wrapper.findComponent({ name: 'ManagementPageSkeleton' }).exists()).toBe(false);
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('rows')).toHaveLength(2);
+      expect(wrapper.getComponent({ name: 'ProjectsTable' }).props('memberFilterOptions')).toEqual([{ label: 'Fresh member', value: 'fresh' }]);
+      expect(wrapper.get('[data-testid="organization-tag-all"]').text()).toContain('2');
+      expect(wrapper.get('[data-testid="organization-tag-ungrouped"]').text()).toContain('1');
+      const stats = wrapper.findAllComponents({ name: 'StatCard' });
+      expect(stats.find((card) => card.props('label') === 'Active Projects')?.props('value')).toBe(2);
+      const refresh = createDeferred<unknown[]>();
+      testMocks.listProjects.mockReturnValueOnce(refresh.promise);
+      await wrapper.get(`[data-testid="organization-tag-${ARCHIVED_ORG_ID}"]`).trigger('click');
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'ManagementPageSkeleton' }).exists()).toBe(false);
+      refresh.resolve(freshProjects);
+      await flushPromises();
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it('mounts on the All projects selection with workspace-wide preset counts', async () => {
@@ -1636,6 +2506,69 @@ describe('ProjectsView', () => {
     });
   });
 
+  it('navigates to the project edit page when the table emits edit', async () => {
+    testMocks.listProjects.mockResolvedValue([
+      createProject(),
+      createProject({ isActive: false }),
+    ]);
+
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
+
+    expect(testMocks.routerPush).toHaveBeenCalledTimes(1);
+    expect(testMocks.routerPush).toHaveBeenCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-active' },
+    });
+    // The edit intent navigates instead of opening the inline expansion.
+    expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
+
+    // Archived projects keep working Edit entry points on both branches.
+    await wrapper
+      .findComponent({ name: 'ProjectsTable' })
+      .vm.$emit('edit-project', createProject({ isActive: false }));
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-archived' },
+    });
+    wrapper.unmount();
+  });
+
+  it('navigates to the project edit page with the selected organization as query and without one for ungrouped', async () => {
+    testMocks.listProjects.mockResolvedValue([createProject()]);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-active' },
+      query: { organizationId: ALLOWED_ORG_ID },
+    });
+
+    // The ungrouped pill carries no organization the edit page could hand back.
+    await wrapper.get('[data-testid="organization-tag-ungrouped"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-active' },
+    });
+    wrapper.unmount();
+  });
+
   it('does not navigate to add-project when the selected organization is archived', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();
@@ -1916,18 +2849,32 @@ describe('ProjectsView', () => {
   });
 
   it('does not continue assignment changes after an old edit completes', async () => {
-    testMocks.listProjects.mockResolvedValue([createProject()]);
-    const update = createDeferred<ReturnType<typeof createProject>>();
-    testMocks.updateProject.mockReturnValueOnce(update.promise);
+    const project = {
+      ...createProject(),
+      members: [
+        {
+          avatarUrl: null,
+          displayName: 'Old member',
+          email: 'old@example.com',
+          role: 'member' as const,
+          userId: 'old-member',
+        },
+      ],
+    };
+    testMocks.listProjects.mockResolvedValue([project]);
+    const assignment = createDeferred<void>();
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
     const wrapper = mountProjectsView(workspaceToken('A'));
     await flushPromises();
     await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
     await wrapper.get('[data-testid="project-edit-save"]').trigger('click');
     useAuthStore().accessToken = workspaceToken('B');
     await flushPromises();
-    update.resolve(createProject());
+    assignment.resolve();
     await flushPromises();
-    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
     wrapper.unmount();
@@ -1938,7 +2885,6 @@ describe('ProjectsView', () => {
     async (managerUserId) => {
       const project = {
         ...createProject(),
-        visibility: 'private' as const,
         members: [
           { avatarUrl: null, displayName: 'Member', email: 'member@example.com', role: 'member' as const, userId: 'member' },
         ],
@@ -1948,117 +2894,90 @@ describe('ProjectsView', () => {
       await flushPromises();
       await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
 
+      // The editor never edits visibility or member assignments for a stored
+      // public project, so the save carries the untouched memberships.
       wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
-        defaultBillableForTasks: project.defaultBillableForTasks,
-        timeRoundingStepMinutes: null,
-        visibility: 'public',
-        memberIds: ['new-manager', 'hidden-member-edit'],
+        memberIds: ['member'],
         managerUserId,
       });
       await flushPromises();
 
-      expect(testMocks.updateProject).toHaveBeenCalledWith(
-        project.id,
-        expect.objectContaining({ visibility: 'public' }),
-      );
+      expect(testMocks.updateProject).not.toHaveBeenCalled();
       expect(testMocks.assignMember.mock.calls).toEqual(
-        managerUserId ? [[project.id, managerUserId]] : [],
+        managerUserId ? [[project.id, 'new-manager']] : [],
       );
       expect(testMocks.removeAssignment).not.toHaveBeenCalled();
       wrapper.unmount();
     },
   );
 
-  it.each(['patch', 'assignment'] as const)(
-    'finishes member and manager writes after same-workspace navigation during %s',
-    async (phase) => {
-      const project = {
-        ...createProject(),
-        members: [
-          { avatarUrl: null, displayName: 'Old member', email: 'old@example.com', role: 'member' as const, userId: 'old-member' },
-          { avatarUrl: null, displayName: 'Old manager', email: 'pm@example.com', role: 'pm' as const, userId: 'old-manager' },
-        ],
-      };
-      const update = createDeferred<ReturnType<typeof createProject>>();
-      const assignment = createDeferred<void>();
-      testMocks.listProjects.mockResolvedValue([project]);
-      testMocks.updateProject.mockReturnValueOnce(update.promise);
-      testMocks.assignMember.mockReturnValueOnce(assignment.promise);
-      const wrapper = mountProjectsView();
-      await flushPromises();
-      await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-      wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
-        defaultBillableForTasks: false,
-        timeRoundingStepMinutes: null,
-        visibility: 'private',
-        memberIds: ['new-member', 'old-manager'],
-        managerUserId: 'new-manager',
-      });
-      if (phase === 'assignment') {
-        update.resolve(createProject({ defaultBillableForTasks: false }));
-        await flushPromises();
-        expect(testMocks.assignMember).toHaveBeenCalledWith(project.id, 'new-member');
-      }
-      wrapper.unmount();
-      useAuthStore().accessToken = workspaceToken('A', 1);
-      update.resolve(createProject({ defaultBillableForTasks: false }));
-      assignment.resolve();
-      await flushPromises();
+  it('finishes member and manager writes after same-workspace navigation during assignments', async () => {
+    const project = {
+      ...createProject(),
+      members: [
+        { avatarUrl: null, displayName: 'Old member', email: 'old@example.com', role: 'member' as const, userId: 'old-member' },
+        { avatarUrl: null, displayName: 'Old manager', email: 'pm@example.com', role: 'pm' as const, userId: 'old-manager' },
+      ],
+    };
+    const assignment = createDeferred<void>();
+    testMocks.listProjects.mockResolvedValue([project]);
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
+      memberIds: ['new-member', 'old-manager'],
+      managerUserId: 'new-manager',
+    });
+    await wrapper.vm.$nextTick();
+    expect(testMocks.assignMember).toHaveBeenCalledWith(project.id, 'new-member');
+    wrapper.unmount();
+    useAuthStore().accessToken = workspaceToken('A', 1);
+    assignment.resolve();
+    await flushPromises();
 
-      expect(testMocks.assignMember.mock.calls).toEqual([
-        [project.id, 'new-member'],
-        [project.id, 'new-manager'],
-      ]);
-      expect(testMocks.removeAssignment.mock.calls).toEqual([
-        [project.id, 'old-member'],
-        [project.id, 'old-manager'],
-      ]);
-      expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
-      expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
-      expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
-      expect(testMocks.listProjectTimeEntries).not.toHaveBeenCalled();
-      expect(testMocks.errorToast).not.toHaveBeenCalled();
-      expect(testMocks.successToast).not.toHaveBeenCalled();
-    },
-  );
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember.mock.calls).toEqual([
+      [project.id, 'new-member'],
+      [project.id, 'new-manager'],
+    ]);
+    expect(testMocks.removeAssignment.mock.calls).toEqual([
+      [project.id, 'old-member'],
+      [project.id, 'old-manager'],
+    ]);
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.listMembers).toHaveBeenCalledTimes(1);
+    expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
+    expect(testMocks.listProjectTimeEntries).not.toHaveBeenCalled();
+    expect(testMocks.errorToast).not.toHaveBeenCalled();
+    expect(testMocks.successToast).not.toHaveBeenCalled();
+  });
 
-  it.each(['patch', 'assignment'] as const)(
-    'permanently stops a pending edit after an unmounted A-B-A switch during %s',
-    async (phase) => {
-      const project = createProject();
-      const update = createDeferred<ReturnType<typeof createProject>>();
-      const assignment = createDeferred<void>();
-      testMocks.listProjects.mockResolvedValue([project]);
-      testMocks.updateProject.mockReturnValueOnce(update.promise);
-      testMocks.assignMember.mockReturnValueOnce(assignment.promise);
-      const wrapper = mountProjectsView();
-      await flushPromises();
-      await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-      wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
-        defaultBillableForTasks: false,
-        timeRoundingStepMinutes: null,
-        visibility: 'private',
-        memberIds: ['new-member'],
-        managerUserId: 'new-manager',
-      });
-      if (phase === 'assignment') {
-        update.resolve(createProject({ defaultBillableForTasks: false }));
-        await flushPromises();
-      }
-      wrapper.unmount();
-      useAuthStore().accessToken = workspaceToken('B');
-      useAuthStore().accessToken = workspaceToken('A');
-      update.resolve(createProject({ defaultBillableForTasks: false }));
-      assignment.resolve();
-      await flushPromises();
+  it('permanently stops a pending edit after an unmounted A-B-A switch during assignments', async () => {
+    const project = createProject();
+    const assignment = createDeferred<void>();
+    testMocks.listProjects.mockResolvedValue([project]);
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
+    wrapper.getComponent(ProjectEditFormStub).vm.$emit('save', {
+      memberIds: ['member'],
+      managerUserId: 'new-manager',
+    });
+    wrapper.unmount();
+    useAuthStore().accessToken = workspaceToken('B');
+    useAuthStore().accessToken = workspaceToken('A');
+    assignment.resolve();
+    await flushPromises();
 
-      expect(testMocks.assignMember).toHaveBeenCalledTimes(phase === 'patch' ? 0 : 1);
-      expect(testMocks.removeAssignment).not.toHaveBeenCalled();
-      expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
-      expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
-      expect(testMocks.errorToast).not.toHaveBeenCalled();
-    },
-  );
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
+    expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
+    expect(testMocks.errorToast).not.toHaveBeenCalled();
+  });
 
   it.each([
     { sub: 'admin', role: 'pm', workspaceId: 'A' },
@@ -2072,13 +2991,14 @@ describe('ProjectsView', () => {
     const form = wrapper.getComponent(ProjectEditFormStub);
     useAuthStore().accessToken = `header.${btoa(JSON.stringify(claims))}.signature`;
     form.vm.$emit('save', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'private',
-      memberIds: [],
+      memberIds: ['user-3'],
+      managerUserId: 'user-5',
     });
     await flushPromises();
     expect(testMocks.updateProject).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).not.toHaveBeenCalled();
+    expect(testMocks.removeAssignment).not.toHaveBeenCalled();
+    expect(testMocks.listProjects).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 
@@ -2296,7 +3216,7 @@ describe('ProjectsView', () => {
     );
   });
 
-  it('opens project edit expansion, saves settings, refreshes, and collapses', async () => {
+  it('opens project edit expansion, saves assignments, refreshes, and collapses', async () => {
     const project = {
       ...createProject(),
       members: [
@@ -2371,11 +3291,9 @@ describe('ProjectsView', () => {
     await wrapper.get('[data-testid="project-edit-save"]').trigger('click');
     await flushPromises();
 
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: true,
-      timeRoundingStepMinutes: null,
-      visibility: 'private',
-    });
+    // The inline save applies the assignment diff through the assignment
+    // routes only: no project PATCH carries general-info fields.
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
     expect(testMocks.assignMember).toHaveBeenCalledWith('project-active', 'user-3');
     expect(testMocks.removeAssignment).toHaveBeenCalledWith('project-active', 'user-2');
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
@@ -2387,237 +3305,6 @@ describe('ProjectsView', () => {
     );
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
     expect(testMocks.listProjectTasks).not.toHaveBeenCalled();
-    expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
-  });
-
-  it('passes the workspace rounding step to the inline project settings form', async () => {
-    testMocks.getWorkspaceSettings.mockResolvedValue(
-      createWorkspaceSettingsFixture({ timeRoundingStepMinutes: 5 }),
-    );
-    testMocks.listProjects.mockResolvedValue([createProject()]);
-
-    const wrapper = mountProjectsView();
-    await flushPromises();
-
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    expect(wrapper.get('[data-testid="project-edit-form"]').text()).toContain(
-      'rounding=5',
-    );
-  });
-
-  it('toasts an error when the workspace settings request fails', async () => {
-    testMocks.getWorkspaceSettings.mockRejectedValueOnce(
-      new Error('Settings unavailable'),
-    );
-    testMocks.listProjects.mockResolvedValue([createProject()]);
-
-    mountProjectsView();
-    await flushPromises();
-
-    expect(testMocks.errorToast).toHaveBeenCalledWith(
-      'Settings unavailable',
-      expect.objectContaining({
-        logContext: {
-          action: 'load-workspace-settings',
-          feature: 'projects',
-        },
-      }),
-    );
-  });
-
-  it('opens a billable-default backfill dialog when changed defaults have historical downstream records', async () => {
-    const project = createProject({ defaultBillableForTasks: true });
-
-    testMocks.listProjects
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project]);
-    testMocks.listProjectTasks.mockResolvedValue([
-      {
-        createdAt: '2026-05-01T10:00:00.000Z',
-        defaultBillableForTimeEntries: false,
-        githubIssue: null,
-        id: 'task-1',
-        isActive: false,
-        projectId: project.id,
-        status: 'open',
-        title: 'Improve reports filters',
-        updatedAt: '2026-05-01T10:00:00.000Z',
-        workspaceId: project.workspaceId,
-      },
-    ]);
-    testMocks.listProjectTimeEntries.mockResolvedValue({
-      items: [],
-      meta: { limit: 1, page: 1, total: 2, totalPages: 2 },
-    });
-    testMocks.backfillProjectBillableDefault.mockResolvedValue({
-      tasksUpdated: 0,
-      timeEntriesUpdated: 2,
-    });
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'public',
-    });
-    expect(testMocks.listProjectTasks).toHaveBeenCalledWith('project-active', {
-      includeInactive: true,
-    });
-    expect(testMocks.listProjectTimeEntries).toHaveBeenCalledWith(
-      'project-active',
-      { limit: 1 },
-    );
-    expect(wrapper.get('[data-testid="project-backfill-dialog"]').text()).toContain(
-      'Project Orion | tasks=true | entries=true | updateTasks=true | updateEntries=true',
-    );
-
-    await wrapper.get('[data-testid="project-backfill-disable-tasks"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-backfill-submit"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.backfillProjectBillableDefault).toHaveBeenCalledWith(
-      'project-active',
-      { updateTasks: false, updateTimeEntries: true },
-    );
-    expect(testMocks.successToast).toHaveBeenCalledWith(
-      '2 existing records have been updated.',
-    );
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(false);
-  });
-
-  it('opens the billable-default backfill dialog from saved project state when assignment updates fail', async () => {
-    const project = {
-      ...createProject({ defaultBillableForTasks: true }),
-      members: [
-        {
-          avatarUrl: null,
-          displayName: 'Pat PM',
-          email: 'pat@example.com',
-          role: 'pm' as const,
-          userId: 'user-2',
-        },
-      ],
-    };
-
-    testMocks.listProjects.mockResolvedValue([project]);
-    testMocks.removeAssignment.mockRejectedValueOnce(new Error('Assignment update failed'));
-    testMocks.listProjectTasks.mockResolvedValue([
-      {
-        createdAt: '2026-05-01T10:00:00.000Z',
-        defaultBillableForTimeEntries: false,
-        githubIssue: null,
-        id: 'task-1',
-        isActive: true,
-        projectId: project.id,
-        status: 'open',
-        title: 'Improve reports filters',
-        updatedAt: '2026-05-01T10:00:00.000Z',
-        workspaceId: project.workspaceId,
-      },
-    ]);
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'public',
-    });
-    expect(testMocks.removeAssignment).toHaveBeenCalledWith('project-active', 'user-2');
-    expect(testMocks.errorToast).toHaveBeenCalledWith(
-      'Assignment update failed',
-      expect.objectContaining({
-        logContext: { action: 'update-project', feature: 'projects' },
-      }),
-    );
-    expect(testMocks.listProjectTasks).toHaveBeenCalledWith('project-active', {
-      includeInactive: true,
-    });
-    expect(wrapper.get('[data-testid="project-backfill-dialog"]').text()).toContain(
-      'Project Orion | tasks=true | entries=false | updateTasks=true | updateEntries=false',
-    );
-    expect(testMocks.successToast).not.toHaveBeenCalled();
-  });
-
-  it('skips the billable-default backfill dialog when a changed default has no downstream records', async () => {
-    const project = createProject({ defaultBillableForTasks: true });
-
-    testMocks.listProjects
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project]);
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledWith('project-active', {
-      defaultBillableForTasks: false,
-      timeRoundingStepMinutes: null,
-      visibility: 'public',
-    });
-    expect(testMocks.listProjectTasks).toHaveBeenCalledWith('project-active', {
-      includeInactive: true,
-    });
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(false);
-    expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
-  });
-
-  it('dismisses the billable-default backfill dialog without updating existing records', async () => {
-    const project = createProject({ defaultBillableForTasks: true });
-
-    testMocks.listProjects
-      .mockResolvedValueOnce([project])
-      .mockResolvedValueOnce([project]);
-    testMocks.listProjectTasks.mockResolvedValue([
-      {
-        createdAt: '2026-05-01T10:00:00.000Z',
-        defaultBillableForTimeEntries: false,
-        githubIssue: null,
-        id: 'task-1',
-        isActive: true,
-        projectId: project.id,
-        status: 'open',
-        title: 'Improve reports filters',
-        updatedAt: '2026-05-01T10:00:00.000Z',
-        workspaceId: project.workspaceId,
-      },
-    ]);
-
-    const wrapper = mountProjectsView();
-
-    await flushPromises();
-    await wrapper.get('[data-testid="project-edit-intent"]').trigger('click');
-    await wrapper.vm.$nextTick();
-    await wrapper.get('[data-testid="project-edit-save-default-change"]').trigger('click');
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(true);
-
-    await wrapper.get('[data-testid="project-backfill-close"]').trigger('click');
-    await wrapper.vm.$nextTick();
-
-    expect(wrapper.find('[data-testid="project-backfill-dialog"]').exists()).toBe(false);
     expect(testMocks.backfillProjectBillableDefault).not.toHaveBeenCalled();
   });
 
@@ -2639,7 +3326,7 @@ describe('ProjectsView', () => {
 
   it('freezes project edit interactions while the save is pending', async () => {
     const saveRequest = createDeferred<unknown>();
-    testMocks.updateProject.mockImplementationOnce(() => saveRequest.promise);
+    testMocks.assignMember.mockReturnValueOnce(saveRequest.promise);
     testMocks.listProjects.mockResolvedValue([createProject()]);
 
     const wrapper = mountProjectsView();
@@ -2684,27 +3371,68 @@ describe('ProjectsView', () => {
       'saving=true',
     );
 
-    // Archive and unarchive requests wait until the save settles.
+    // Archive and unarchive and edit-navigation requests wait until the save
+    // settles; the pending assignment is the only in-flight mutation.
     await wrapper.findComponent({ name: 'ProjectEditForm' }).vm.$emit('archive');
     await wrapper.findComponent({ name: 'ProjectEditForm' }).vm.$emit('unarchive');
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
     expect(testMocks.requireConfirmation).not.toHaveBeenCalled();
-    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
+    expect(testMocks.routerPush).not.toHaveBeenCalled();
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
 
-    saveRequest.resolve(createProject());
+    saveRequest.resolve(undefined);
     await flushPromises();
 
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
-    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
+    expect(testMocks.assignMember).toHaveBeenCalledTimes(1);
+    expect(testMocks.updateProject).not.toHaveBeenCalled();
     expect(testMocks.listProjects).toHaveBeenCalledTimes(2);
     wrapper.unmount();
   });
 
   it.each([false, true])('keeps the page-two project draft when reset is attempted during a failed save (mobile %s)', async (mobile) => {
-    const saveRequest = createDeferred<unknown>();
-    testMocks.updateProject.mockReturnValueOnce(saveRequest.promise);
+    const assignment = createDeferred<void>();
+    testMocks.assignMember.mockReturnValueOnce(assignment.promise);
+    testMocks.listMembers.mockResolvedValue([
+      {
+        avatarUrl: null,
+        displayName: 'Pat PM',
+        email: 'pat@example.com',
+        id: 'member-2',
+        joinedAt: '2026-05-01T10:00:00.000Z',
+        lastActiveAt: null,
+        projectsAssignedCount: 1,
+        role: 'pm',
+        userId: 'pat-pm',
+      },
+      {
+        avatarUrl: null,
+        displayName: 'Old PM',
+        email: 'old-pm@example.com',
+        id: 'member-3',
+        joinedAt: '2026-05-01T10:00:00.000Z',
+        lastActiveAt: null,
+        projectsAssignedCount: 0,
+        role: 'pm',
+        userId: 'old-pm',
+      },
+    ]);
     testMocks.listProjects.mockResolvedValue(Array.from({ length: 21 }, (_, index) => {
       const number = String(index + 1).padStart(2, '0');
-      return { ...createProject({ name: `Project ${number}` }), id: `project-${number}` };
+      return {
+        ...createProject({ name: `Project ${number}` }),
+        id: `project-${number}`,
+        members: [
+          {
+            avatarUrl: null,
+            displayName: 'Old PM',
+            email: 'old-pm@example.com',
+            role: 'pm' as const,
+            userId: 'old-pm',
+          },
+        ],
+      };
     }));
     const wrapper = mountProjectsView(undefined, { mobile, realProjectEditor: true });
 
@@ -2713,35 +3441,57 @@ describe('ProjectsView', () => {
       const search = wrapper.get<HTMLInputElement>('input[aria-label="Search projects"]');
       await search.setValue('Project');
       await wrapper.get('button[aria-label="Next page"]').trigger('click');
-      await wrapper.get('button[aria-label="Edit project Project 21"]').trigger('click');
+      // The name chevron keeps the row-expansion toggle; the Edit pencil on
+      // this branch would navigate to the edit page instead.
+      await wrapper
+        .get(mobile
+          ? '[data-testid="project-mobile-name-project-21"]'
+          : '[data-testid="project-name-project-21"]')
+        .trigger('click');
       const getForm = () => wrapper.get('form:has([data-testid="project-edit-form-layout"])');
       const form = getForm();
-      const draft = () => getForm().get<HTMLInputElement>('[data-testid="edit-project-name"]');
+      const managerSelect = () =>
+        wrapper
+          .findAllComponents({ name: 'Select' })
+          .find((candidate) => candidate.props('inputId') === 'edit-project-manager')!;      const managerLabel = () => managerSelect().get('#edit-project-manager').text();
       const reset = () => wrapper.getComponent({ name: 'ClearFiltersButton' }).get<HTMLButtonElement>('button');
       const table = wrapper.getComponent({ name: 'ProjectsTable' });
       const reads = testMocks.listProjects.mock.calls.length;
 
-      await draft().setValue('Unsaved project name');
+      // The unsaved manager change is the inline draft: pick Pat PM over the
+      // stored Old PM through the real control.
+      expect(managerLabel()).toContain('Old PM');
+      await managerSelect().trigger('click');
+      await flushPromises();
+      const patOption = Array.from(
+        document.body.querySelectorAll<HTMLLIElement>('.p-select-overlay li.p-select-option'),
+      ).find((option) => option.textContent?.includes('Pat PM'));
+      expect(patOption).toBeTruthy();
+      patOption!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await wrapper.vm.$nextTick();
+      expect(managerLabel()).toContain('Pat PM');
+
       await form.trigger('submit');
       await flushPromises();
-      expect(testMocks.updateProject).toHaveBeenCalledWith('project-21', expect.objectContaining({
-        name: 'Unsaved project name',
-      }));
+      expect(testMocks.updateProject).not.toHaveBeenCalled();
+      expect(testMocks.assignMember).toHaveBeenCalledWith('project-21', 'pat-pm');
 
       const resetWasDisabled = reset().element.disabled;
+      expect(resetWasDisabled).toBe(true);
+      expect(managerSelect().props('disabled')).toBe(true);
       await reset().trigger('click');
       table.vm.$emit('clear-filters');
       await wrapper.vm.$nextTick();
-      saveRequest.reject(new Error('Project save failed'));
+      assignment.reject(new Error('Project save failed'));
       await flushPromises();
       expect(testMocks.errorToast).toHaveBeenCalledWith('Project save failed', expect.anything());
       expect(table.props('page')).toBe(2);
-      expect(resetWasDisabled).toBe(true);
       expect(search.element.value).toBe('Project');
       expect(getForm().element).toBe(form.element);
-      expect(draft().element.value).toBe('Unsaved project name');
-      expect(draft().element.disabled).toBe(false);
+      expect(managerLabel()).toContain('Pat PM');
+      expect(managerSelect().props('disabled')).toBe(false);
       expect(reset().element.disabled).toBe(false);
+      expect(testMocks.removeAssignment).not.toHaveBeenCalled();
 
       await reset().trigger('click');
       expect(table.props('page')).toBe(1);

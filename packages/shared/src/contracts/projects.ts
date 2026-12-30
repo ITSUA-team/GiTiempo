@@ -21,7 +21,13 @@ export const projectCapabilitiesSchema = z.object({
   canManageTasks: z.boolean(),
 });
 
-const projectDescriptionSchema = z.string().max(2000).nullable();
+/** PATCH/create contract building blocks for the project text and color fields. */
+export const projectDescriptionMaxLength = 2000;
+export const projectDescriptionSchema = z
+  .string()
+  .max(projectDescriptionMaxLength)
+  .nullable();
+export const projectColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 
 const projectOrganizationSummarySchema = organizationSummarySchema.pick({
   id: true,
@@ -112,6 +118,8 @@ export const projectDetailResponseSchema = projectResponseSchema.extend({
   providerSummary: projectProviderSummarySchema,
   trackedSummary: projectTrackedSummarySchema,
   assignedMembersSummary: projectAssignedMembersSummarySchema.nullable(),
+  hasExistingTasks: z.boolean().optional(),
+  hasExistingTimeEntries: z.boolean().optional(),
 }).superRefine((data, ctx) => {
   if (
     data.accessScope === 'own-time' &&
@@ -141,11 +149,7 @@ export const createProjectSchema = z
   .object({
     name: z.string().min(1).max(255),
     description: projectDescriptionSchema.optional(),
-    color: z
-      .string()
-      .regex(/^#[0-9A-Fa-f]{6}$/)
-      .nullable()
-      .optional(),
+    color: projectColorSchema.nullable().optional(),
     visibility: projectVisibilitySchema.optional(),
     defaultBillableForTasks: z.boolean().optional(),
     timeRoundingStepMinutes: roundingStepMinutesSchema.nullable().optional(),
@@ -157,11 +161,7 @@ export const updateProjectSchema = z
   .object({
     name: z.string().min(1).max(255).optional(),
     description: projectDescriptionSchema.optional(),
-    color: z
-      .string()
-      .regex(/^#[0-9A-Fa-f]{6}$/)
-      .nullable()
-      .optional(),
+    color: projectColorSchema.nullable().optional(),
     visibility: projectVisibilitySchema.optional(),
     defaultBillableForTasks: z.boolean().optional(),
     isActive: z.boolean().optional(),

@@ -241,7 +241,7 @@ describe('ProjectsTable', () => {
     }
   });
 
-  it('uses project names as edit entry points without an actions column', async () => {
+  it('keeps project names as expansion toggles and adds trailing edit actions without an actions column', async () => {
     const activeProject = createProjects()[0]!;
     const archivedProject = createProjects()[1]!;
     const wrapper = mountProjectsTable();
@@ -256,16 +256,46 @@ describe('ProjectsTable', () => {
     const activeName = wrapper.get('[data-testid="project-name-project-active"]');
     const archivedName = wrapper.get('[data-testid="project-name-project-inactive"]');
 
-    expect(activeName.attributes('aria-label')).toBe('Edit project Project Orion');
-    expect(archivedName.attributes('aria-label')).toBe('Edit project Legacy Project (Archived)');
+    expect(activeName.attributes('aria-label')).toBe('Project settings for Project Orion');
+    expect(archivedName.attributes('aria-label')).toBe('Project settings for Legacy Project (Archived)');
     expect(wrapper.find('[data-testid="project-archive-project-active"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="project-unarchive-project-inactive"]').exists()).toBe(false);
     expect(wrapper.findAll('[data-testid="project-mobile-card"]')).toHaveLength(0);
 
+    const activeEdit = wrapper.get('[data-testid="project-edit-project-active"]');
+    expect(activeEdit.attributes('aria-label')).toBe('Edit project Project Orion');
+    expect(activeEdit.attributes('data-tooltip')).toBe('Edit project Project Orion');
+
     await activeName.trigger('click');
     await archivedName.trigger('click');
 
+    expect(wrapper.emitted('toggle-project-expansion')).toEqual([[activeProject], [archivedProject]]);
+    expect(wrapper.emitted('edit-project')).toBeUndefined();
+  });
+
+  it('emits desktop edit intents from trailing edit actions for active and archived rows', async () => {
+    const activeProject = createProjects()[0]!;
+    const archivedProject = createProjects()[1]!;
+    const wrapper = mountProjectsTable();
+
+    // The trailing edit action lives beside the name cell, not in a
+    // dedicated column.
+    const activeName = wrapper.get('[data-testid="project-name-project-active"]');
+    const activeEdit = wrapper.get('[data-testid="project-edit-project-active"]');
+    expect(activeName.element.parentElement?.contains(activeEdit.element)).toBe(true);
+    expect(activeEdit.attributes('aria-label')).toBe('Edit project Project Orion');
+    expect(
+      wrapper.get('[data-testid="project-edit-project-inactive"]').attributes('aria-label'),
+    ).toBe('Edit project Legacy Project');
+    expect(
+      wrapper.get('[data-testid="project-edit-project-inactive"]').attributes('disabled'),
+    ).toBeUndefined();
+
+    await wrapper.get('[data-testid="project-edit-project-active"]').trigger('click');
+    await wrapper.get('[data-testid="project-edit-project-inactive"]').trigger('click');
+
     expect(wrapper.emitted('edit-project')).toEqual([[activeProject], [archivedProject]]);
+    expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
   });
 
   it('renders only the requested page slice on desktop and reports the full filtered count', () => {
@@ -572,10 +602,10 @@ describe('ProjectsTable', () => {
     await wrapper.get('[data-testid="project-mobile-name-project-active"]').trigger('click');
     await wrapper.get('[data-testid="project-mobile-name-project-inactive"]').trigger('click');
 
-    expect(wrapper.emitted('edit-project')).toEqual([[activeProject], [archivedProject]]);
+    expect(wrapper.emitted('toggle-project-expansion')).toEqual([[activeProject], [archivedProject]]);
   });
 
-  it('emits desktop edit intents from project names without opening local edit forms', async () => {
+  it('emits desktop expansion toggles from project names without opening local edit forms', async () => {
     const activeProject = createProjects()[0]!;
     const archivedProject = createProjects()[1]!;
     const wrapper = mountProjectsTable({ rows: createRows([activeProject, archivedProject]) });
@@ -583,7 +613,7 @@ describe('ProjectsTable', () => {
     await wrapper.get('[data-testid="project-name-project-active"]').trigger('click');
     await wrapper.get('[data-testid="project-name-project-inactive"]').trigger('click');
 
-    expect(wrapper.emitted('edit-project')).toEqual([[activeProject], [archivedProject]]);
+    expect(wrapper.emitted('toggle-project-expansion')).toEqual([[activeProject], [archivedProject]]);
     expect(wrapper.find('[data-testid="project-edit-form"]').exists()).toBe(false);
   });
 
@@ -612,7 +642,7 @@ describe('ProjectsTable', () => {
     expect(mobile.findAll('[data-testid="project-mobile-card"]')).toHaveLength(2);
   });
 
-  it('announces External and Archived statuses in the edit entry point labels', () => {
+  it('announces External and Archived statuses in the name toggle labels', () => {
     const externalProject = {
       ...createProjects()[0]!,
       trackingMode: 'external-reference' as const,
@@ -624,20 +654,20 @@ describe('ProjectsTable', () => {
     const desktop = mountProjectsTable({ rows });
 
     expect(desktop.get('[data-testid="project-name-project-active"]').attributes('aria-label')).toBe(
-      'Edit project Project Orion (External)',
+      'Project settings for Project Orion (External)',
     );
     expect(desktop.get('[data-testid="project-name-project-inactive"]').attributes('aria-label')).toBe(
-      'Edit project Legacy Project (Archived)',
+      'Project settings for Legacy Project (Archived)',
     );
 
     const mobile = mountProjectsTable({ isMobileViewport: true, rows });
 
     expect(
       mobile.get('[data-testid="project-mobile-name-project-active"]').attributes('aria-label'),
-    ).toBe('Edit project Project Orion (External)');
+    ).toBe('Project settings for Project Orion (External)');
     expect(
       mobile.get('[data-testid="project-mobile-name-project-inactive"]').attributes('aria-label'),
-    ).toBe('Edit project Legacy Project (Archived)');
+    ).toBe('Project settings for Legacy Project (Archived)');
   });
 
   it('disables mobile row actions and edit entry points for the row being saved', () => {
@@ -656,7 +686,9 @@ describe('ProjectsTable', () => {
     const desktop = mountProjectsTable({ busyProjectId: 'project-active' });
 
     expect(desktop.get('[data-testid="project-name-project-active"]').attributes('disabled')).toBeDefined();
+    expect(desktop.get('[data-testid="project-edit-project-active"]').attributes('disabled')).toBeDefined();
     expect(desktop.get('[data-testid="project-name-project-inactive"]').attributes('disabled')).toBeUndefined();
+    expect(desktop.get('[data-testid="project-edit-project-inactive"]').attributes('disabled')).toBeUndefined();
   });
 
   it('disables the mobile unarchive action with an explanation when the organization is archived', () => {
@@ -715,9 +747,11 @@ describe('ProjectsTable', () => {
     await archiveAction.trigger('click');
     await unarchiveAction.trigger('click');
     await editAction.trigger('click');
+    // The Edit pencil stays available for archived rows.
+    await wrapper.get('[data-testid="project-mobile-edit-project-inactive"]').trigger('click');
 
     expect(wrapper.emitted('archive-project')).toEqual([[activeProject]]);
     expect(wrapper.emitted('unarchive-project')).toEqual([[archivedProject]]);
-    expect(wrapper.emitted('edit-project')).toEqual([[activeProject]]);
+    expect(wrapper.emitted('edit-project')).toEqual([[activeProject], [archivedProject]]);
   });
 });

@@ -166,7 +166,7 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     const labels = wrapper
       .findAll('label')
       .map((label) => label.text().trim());
-    expect(labels).toEqual(['Search', 'Type', 'Date range', 'Sort', 'Project', 'User']);
+    expect(labels).toEqual(['Search', 'Type', 'Date', 'Sort', 'Projects', 'Users']);
     expect(
       wrapper.findAll('label').every((label) => label.classes().includes('text-text-muted')),
     ).toBe(true);
@@ -175,17 +175,17 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     expect(wrapper.text()).toContain('2 of 2 activities');
   });
 
-  it('pairs date+sort and project+user in adaptive auto-fit grids', () => {
+  it('pairs date+sort and projects+users in adaptive auto-fit grids', () => {
     const wrapper = mountActivityFeed();
 
     const grids = findAdaptiveGrids(wrapper);
     expect(grids).toHaveLength(2);
     expect(grids.every((grid) => grid.classes().includes('gap-3'))).toBe(true);
 
-    expect(grids[0].text()).toContain('Date range');
+    expect(grids[0].text()).toContain('Date');
     expect(grids[0].text()).toContain('Sort');
-    expect(grids[1].text()).toContain('Project');
-    expect(grids[1].text()).toContain('User');
+    expect(grids[1].text()).toContain('Projects');
+    expect(grids[1].text()).toContain('Users');
   });
 
   it('keeps search and type controls full width at the shared control height', () => {
@@ -235,7 +235,7 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
     );
 
     const labels = wrapper.findAll('label').map((label) => label.text().trim());
-    expect(labels).toEqual(['Search', 'Type', 'Date range', 'Sort', 'Project']);
+    expect(labels).toEqual(['Search', 'Type', 'Date', 'Sort', 'Projects']);
     expect(wrapper.findAllComponents(Select)).toHaveLength(3);
     expect(findAdaptiveGrids(wrapper)).toHaveLength(1);
   });
@@ -253,7 +253,7 @@ describe('DashboardRecentActivityFeed mobile layout', () => {
       return wrapper.find(`#${labelId}`).text().trim();
     });
 
-    expect(namedByLabels).toEqual(['Type', 'Date range', 'Sort', 'Project', 'User']);
+    expect(namedByLabels).toEqual(['Type', 'Date', 'Sort', 'Projects', 'Users']);
   });
 
   it('keeps one reset in the count row when no activities match', () => {

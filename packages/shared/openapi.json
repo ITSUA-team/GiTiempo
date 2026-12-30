@@ -2171,6 +2171,51 @@
         ]
       }
     },
+    "/organizations/{id}/unarchive": {
+      "post": {
+        "operationId": "OrganizationsController_unarchiveOrganization",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnarchiveOrganizationResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required"
+          },
+          "404": {
+            "description": "Organization not found"
+          },
+          "409": {
+            "description": "Organization is busy; try again"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Unarchive an organization with all its projects and tasks",
+        "tags": [
+          "organizations"
+        ]
+      }
+    },
     "/organizations/{id}/convert-to-allowed": {
       "post": {
         "operationId": "OrganizationsController_convertToAllowed",
@@ -7727,6 +7772,11 @@
                   "minimum": 0,
                   "maximum": 9007199254740991
                 },
+                "inactiveTaskCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "runningTimeEntryCount": {
                   "type": "integer",
                   "minimum": 0,
@@ -7820,6 +7870,11 @@
             "maximum": 9007199254740991
           },
           "activeTaskCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "inactiveTaskCount": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
@@ -7920,6 +7975,11 @@
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
+              "inactiveTaskCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
               "runningTimeEntryCount": {
                 "type": "integer",
                 "minimum": 0,
@@ -7977,6 +8037,136 @@
           "affectedProjects",
           "affectedTasks",
           "stoppedRunningEntries"
+        ]
+      },
+      "UnarchiveOrganizationResponseDto": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "canonicalLogin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "classification": {
+                "type": "string",
+                "enum": [
+                  "allowed",
+                  "external",
+                  "manual"
+                ]
+              },
+              "isArchived": {
+                "type": "boolean"
+              },
+              "projectCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "activeProjectCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "activeTaskCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "inactiveTaskCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "runningTimeEntryCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "avatarUrl": {
+                "type": "string",
+                "format": "uri",
+                "nullable": true
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              }
+            },
+            "required": [
+              "id",
+              "displayName",
+              "canonicalLogin",
+              "classification",
+              "isArchived",
+              "projectCount",
+              "activeProjectCount",
+              "activeTaskCount",
+              "inactiveTaskCount",
+              "runningTimeEntryCount",
+              "avatarUrl",
+              "createdAt",
+              "updatedAt"
+            ]
+          },
+          "affectedProjects": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "affectedTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "renamedProjects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "oldName": {
+                  "type": "string"
+                },
+                "newName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "oldName",
+                "newName"
+              ]
+            }
+          }
+        },
+        "required": [
+          "organization",
+          "affectedProjects",
+          "affectedTasks",
+          "renamedProjects"
         ]
       },
       "DeleteOrganizationResponseDto": {
@@ -8046,6 +8236,11 @@
                 "maximum": 9007199254740991
               },
               "activeTaskCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "inactiveTaskCount": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
@@ -8718,6 +8913,12 @@
               "remainingCount"
             ],
             "nullable": true
+          },
+          "hasExistingTasks": {
+            "type": "boolean"
+          },
+          "hasExistingTimeEntries": {
+            "type": "boolean"
           }
         },
         "required": [

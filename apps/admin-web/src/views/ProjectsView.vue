@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { EllipsisHorizontalIcon } from '@heroicons/vue/24/outline';
 import type { ProjectResponse } from '@gitiempo/shared';
 import {
-  BillableDefaultBackfillDialog,
   StatCard,
   SurfaceCard,
   useIsMobileViewport,
@@ -27,6 +26,9 @@ import OrganizationCreateDialog from '@/components/organizations/OrganizationCre
 import OrganizationDeleteConfirm from '@/components/organizations/OrganizationDeleteConfirm.vue';
 import OrganizationRenameDialog from '@/components/organizations/OrganizationRenameDialog.vue';
 import OrganizationUnlinkConfirm from '@/components/organizations/OrganizationUnlinkConfirm.vue';
+import OrganizationUnarchiveConfirm from '@/components/organizations/OrganizationUnarchiveConfirm.vue';
+import OrganizationRenameNotice from '@/components/organizations/OrganizationRenameNotice.vue';
+import { canUnarchiveOrganization } from '@/components/organizations/organization-dialog-helpers';
 import {
   canConvertToAllowed,
   canUnlinkFromAllowList,
@@ -40,7 +42,6 @@ import {
 } from '@/composables/organizations/useAdminOrganizationsData';
 import { useAdminProjectsData } from '@/composables/projects/useAdminProjectsData';
 import { useProjectArchiveActions } from '@/composables/projects/useProjectArchiveActions';
-import { useProjectBillableBackfillFlow } from '@/composables/projects/useProjectBillableBackfillFlow';
 import { useProjectEditActions } from '@/composables/projects/useProjectEditActions';
 import { useProjectsInstallationCallback } from '@/composables/projects/useProjectsInstallationCallback';
 import { useProjectsOrganizationDialogs } from '@/composables/projects/useProjectsOrganizationDialogs';
@@ -49,9 +50,11 @@ import { useAdminSettingsGitHubConnection } from '@/composables/settings/useAdmi
 import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/useAdminWorkspaceGitHubInstallations';
 import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
 import { appEnv } from '@/config/env';
-import { useWorkspaceRoundingSettings } from '@/composables/useWorkspaceRoundingSettings';
 import type { ProjectsTableExpandedRows } from '@/lib/projects-table';
-import { getAdminServerStateScope } from '@/lib/server-state-scope';
+import {
+  getAdminServerStateScope,
+  isAdminScope,
+} from '@/lib/server-state-scope';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 import { navigateToExternalHref } from '@/services/external-navigation';
 import { routeNames } from '@/router';
@@ -68,9 +71,9 @@ const accessToken = computed(() => authStore.accessToken);
 let visit = 0;
 const getVisit = () => visit;
 const scope = computed(() => getAdminServerStateScope(accessToken.value));
-const canAccessProjects = computed(() => Boolean(
-  accessToken.value && scope.value.workspaceId && scope.value.userId && scope.value.role === 'admin',
-));
+const canAccessProjects = computed(
+  () => Boolean(accessToken.value) && isAdminScope(scope.value),
+);
 
 function notifyProjectsError(
   message: string,
@@ -118,7 +121,9 @@ async function refreshWorkspaceProjectCounts(): Promise<void> {
   } catch {
     // The tag bar keeps its committed counts; the next mutation refresh or
     // All projects load re-commits them.
-    console.warn('[ProjectsView] Failed to refresh workspace project counts');
+    if (request === workspaceCountsRequest) {
+      console.warn('[ProjectsView] Failed to refresh workspace project counts');
+    }
   }
 }
 
@@ -127,6 +132,7 @@ const {
   convertToAllowed,
   createOrganization,
   deleteOrganization,
+  isRestoreAwaitingRead,
   loadOrganizations,
   loadingOrganizations,
   mutating: organizationMutating,
@@ -134,12 +140,15 @@ const {
   organizationsError,
   renameOrganization,
   retryOrganizations,
+  selectOrganization,
   selectedOrganization,
   selectedOrgId,
+  unarchiveOrganization,
   unlinkFromAllowList,
 } = useAdminOrganizationsData({
   onError: notifyOrganizationsError,
   refreshProjects: () => void refreshProjectsData?.(),
+  refreshAfterUnarchive: refreshProjectsAfterUnarchive,
   scope,
 });
 
@@ -175,11 +184,12 @@ const {
 refreshProjectsData = refreshProjects;
 
 watch(
-  [projects, selectedOrgId, projectsDataOrganizationId],
-  ([loadedProjects, selection, dataOrganizationId]) => {
+  [projects, selectedOrgId, projectsDataOrganizationId, initialLoaded],
+  ([loadedProjects, selection, dataOrganizationId, loaded]) => {
     // Counts update only from a committed "All projects" fetch: skipping
     // in-flight and switched-away selections keeps the preset labels stable.
-    if (selection !== null || dataOrganizationId !== null) return;
+    if (!loaded || selection !== null || dataOrganizationId !== null) return;
+    workspaceCountsRequest += 1;
     allProjectsCount.value = loadedProjects.length;
     ungroupedProjectCount.value = loadedProjects.filter(
       (project) => !project.organization,
@@ -188,6 +198,17 @@ watch(
   },
   { flush: 'sync' },
 );
+
+function refreshProjectsAfterUnarchive(): void {
+  workspaceCountsRequest += 1;
+  workspaceCountsCommitted = false;
+  if (initialLoaded.value && selectedOrgId.value !== null) {
+    void refreshWorkspaceProjectCounts();
+  }
+  // Initial organization-specific loads run the preset-count watcher once;
+  // an All projects load supplies both preset counts itself.
+  void refreshProjects();
+}
 
 // Landing on an organization (e.g. returning from Add Project) never commits
 // a workspace-wide load, so the presets need their own one-time fetch.
@@ -378,13 +399,6 @@ const gitHubAddGateMessage = computed(() => {
   return null;
 });
 
-const { workspaceRoundingStepMinutes } = useWorkspaceRoundingSettings({
-  enabled: canAccessProjects,
-  fallback: 1,
-  feature: 'projects',
-  scope,
-});
-
 const {
   collapseRow: collapseProjectRow,
   expandedRows: projectTableExpandedRows,
@@ -461,26 +475,12 @@ function retryGitHubConnectionStatus(): void {
   void retryGitHubConnectionLoad();
 }
 
-const {
-  closeProjectBackfillDialog,
-  handleProjectBackfillSubmitted,
-  openProjectBackfillDialogIfNeeded,
-  projectBackfillDialog,
-  submittingProjectBackfill,
-} = useProjectBillableBackfillFlow({
-  getVisit,
-  onError: notifyProjectsError,
-  onSuccess: successToast,
-  refreshProjects,
-});
-
 const { handleProjectEditSubmitted, savingProjectEditId } =
   useProjectEditActions({
     getVisit,
     accessToken,
     collapseProjectRow,
     onError: notifyProjectsError,
-    openProjectBackfillDialogIfNeeded,
     refreshProjects,
   });
 
@@ -515,22 +515,29 @@ const {
   submitCreateOrganization,
   submitDeleteOrganization,
   submitRenameOrganization,
+  submitUnarchiveOrganization,
   submitUnlinkOrganization,
   syncGitHubOrganizationLogin,
+  unarchiveRenameNotice,
+  unarchiveSubmitting,
 } = useProjectsOrganizationDialogs({
+  getVisit,
   navigateToExternalHref,
+  onUnarchiveRenames: successToast,
   organizations: {
     archiveOrganization,
     convertToAllowed,
     createOrganization,
     deleteOrganization,
+    isRestoreAwaitingRead,
     organizations,
     renameOrganization,
     selectedOrgId,
     selectedOrganization,
+    unarchiveOrganization,
     unlinkFromAllowList,
   },
-  reloadOrganizations: () => void loadOrganizations(),
+  reloadOrganizations: loadOrganizations,
   reloadWorkspaceCounts: () => void refreshWorkspaceProjectCounts(),
   workspaceGitHubInstallations,
   workspaceGitHubOrganizations,
@@ -623,10 +630,6 @@ function handleUnarchive(project: ProjectResponse): void {
   void projectArchiveActions.handleUnarchive(project);
 }
 
-function selectOrganization(id: string | null): void {
-  selectedOrgId.value = id;
-}
-
 const createMenu = ref<InstanceType<typeof Menu>>();
 
 const createMenuItems = computed<MenuItem[]>(() => [
@@ -655,6 +658,15 @@ const manageMenuItems = computed<MenuItem[]>(() => {
     },
   ];
 
+  if (isRestoreAwaitingRead(organization.id)) {
+    items.push({
+      label: 'Delete permanently',
+      disabled: true,
+      title: 'Refresh the organization before changing its archive state.',
+    });
+    return items;
+  }
+
   if (!organization.isArchived) {
     items.push({
       label: 'Archive',
@@ -666,6 +678,12 @@ const manageMenuItems = computed<MenuItem[]>(() => {
       title: 'Archive the organization first to enable deletion.',
     });
   } else {
+    if (canUnarchiveOrganization(organization)) {
+      items.push({
+        label: 'Unarchive',
+        command: () => openOrganizationDialog('unarchive', organization.id),
+      });
+    }
     items.push({
       label: 'Delete permanently',
       command: () => openOrganizationDialog('delete', organization.id),
@@ -764,6 +782,26 @@ function handleEditProject(project: ProjectResponse): void {
     return;
   }
 
+  // Same create-time context hand-off as the add-project flow: the edit page
+  // passes the selected organization pill back to Projects on Return/Cancel.
+  const selectedId = selectedOrgId.value;
+  const organizationId =
+    selectedId !== null && selectedId !== UNGROUPED_ORGANIZATION_ID
+      ? selectedId
+      : null;
+
+  router.push({
+    name: routeNames.projectEdit,
+    params: { id: project.id },
+    ...(organizationId ? { query: { organizationId } } : {}),
+  });
+}
+
+function handleToggleProjectExpansion(project: ProjectResponse): void {
+  if (isProjectEditSaving(project)) {
+    return;
+  }
+
   toggleProjectExpansion(project);
 }
 
@@ -774,11 +812,10 @@ watch(
     dismissConfirmation?.();
     resetProjectsData();
     closeOrganizationDialog();
+    unarchiveRenameNotice.value = null;
     handledInstallationCallback.value = false;
     projectTableFilters.memberIds = [];
     setProjectTableExpandedRows({});
-    projectBackfillDialog.value = null;
-    submittingProjectBackfill.value = false;
     savingProjectEditId.value = null;
     allProjectsCount.value = 0;
     ungroupedProjectCount.value = 0;
@@ -791,6 +828,7 @@ watch(
 
 onScopeDispose(() => {
   visit += 1;
+  workspaceCountsRequest += 1;
   resetProjectsData();
 });
 </script>
@@ -810,6 +848,13 @@ onScopeDispose(() => {
       @create="createMenu?.toggle($event)"
       @retry="retryOrganizations"
       @select="selectOrganization"
+    />
+
+    <OrganizationRenameNotice
+      v-if="unarchiveRenameNotice"
+      :organization-name="unarchiveRenameNotice.organization.displayName"
+      :renames="unarchiveRenameNotice.renamedProjects"
+      @dismiss="unarchiveRenameNotice = null"
     />
 
     <div
@@ -876,6 +921,7 @@ onScopeDispose(() => {
             @clear-filters="handleClearFilters"
             @edit-project="handleEditProject"
             @new-project="handleNewProject"
+            @toggle-project-expansion="handleToggleProjectExpansion"
             @unarchive-project="handleUnarchive"
             @update:expanded-rows="setProjectTableExpandedRowsGuarded"
             @update:filters="updateProjectTableFilters"
@@ -920,7 +966,6 @@ onScopeDispose(() => {
                 :all-members="members"
                 :saving="savingProjectEditId === row.id"
                 :unarchive-disabled="isProjectUnderArchivedOrganization(row.project)"
-                :workspace-rounding-step-minutes="workspaceRoundingStepMinutes"
                 @archive="handleArchive(row.project)"
                 @save="handleProjectEditSubmitted(row.project, $event)"
                 @unarchive="handleUnarchive(row.project)"
@@ -959,20 +1004,6 @@ onScopeDispose(() => {
         </a>
       </template>
     </Menu>
-
-    <BillableDefaultBackfillDialog
-      v-if="projectBackfillDialog"
-      v-model:update-tasks="projectBackfillDialog.updateTasks"
-      v-model:update-time-entries="projectBackfillDialog.updateTimeEntries"
-      :entity-name="projectBackfillDialog.projectName"
-      :has-tasks="projectBackfillDialog.hasTasks"
-      :has-time-entries="projectBackfillDialog.hasTimeEntries"
-      :is-open="true"
-      :is-submitting="submittingProjectBackfill"
-      variant="project"
-      @close="closeProjectBackfillDialog"
-      @submit="handleProjectBackfillSubmitted"
-    />
 
     <OrganizationCreateDialog
       :busy="organizationMutating"
@@ -1015,6 +1046,14 @@ onScopeDispose(() => {
       :organization="activeOrganization"
       @archive="submitArchiveOrganization"
       @close="closeOrganizationDialog"
+    />
+    <OrganizationUnarchiveConfirm
+      :busy="unarchiveSubmitting"
+      :error="organizationDialogError"
+      :is-open="openOrganizationDialogKind === 'unarchive'"
+      :organization="activeOrganization"
+      @close="closeOrganizationDialog"
+      @unarchive="submitUnarchiveOrganization"
     />
     <OrganizationDeleteConfirm
       :busy="organizationMutating"

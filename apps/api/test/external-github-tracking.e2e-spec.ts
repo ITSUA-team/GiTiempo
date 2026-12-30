@@ -272,6 +272,8 @@ describe('External GitHub extension tracking (e2e)', () => {
       assignedMembersSummary: null,
     });
     expect(ownProject.body.trackedSummary.totalSeconds).toBeGreaterThan(0);
+    expect(ownProject.body.hasExistingTasks).toBeUndefined();
+    expect(ownProject.body.hasExistingTimeEntries).toBeUndefined();
 
     const ownEntries = await request(app.getHttpServer())
       .get(`/projects/${project!.id}/time-entries`)
@@ -556,6 +558,158 @@ describe('External GitHub extension tracking (e2e)', () => {
         .from(projects)
         .where(eq(projects.workspaceId, workspaceId)),
     ).toHaveLength(2);
+  });
+
+  it('refuses a rename of an auto-created external-reference project while other settings stay editable', async () => {
+    const started = await start(memberToken, 81);
+    expect(started.status).toBe(201);
+    await stop(memberToken, started.body.id);
+
+    const [project] = await db
+      .select()
+      .from(projects)
+      .where(eq(projects.workspaceId, workspaceId));
+    expect(project?.name).toBe(repo);
+    expect(project?.description).toBeNull();
+
+    await db
+      .update(workspaceMembers)
+      .set({ role: 'admin' })
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, memberId),
+        ),
+      );
+    const adminToken = (
+      await login(app, `test:${memberUid}:${memberEmail}:External admin`)
+    ).accessToken;
+
+    const renameRes = await request(app.getHttpServer())
+      .patch(`/projects/${project!.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: 'Renamed external reference' });
+    expect(renameRes.status).toBe(422);
+    expect(renameRes.body.message).toBe(
+      'GitHub project names cannot be changed in GiTiempo',
+    );
+
+    const casingRes = await request(app.getHttpServer())
+      .patch(`/projects/${project!.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: repo.toUpperCase() });
+    expect(casingRes.status).toBe(422);
+    expect(casingRes.body.message).toBe(
+      'GitHub project names cannot be changed in GiTiempo',
+    );
+
+    const [rejectedRow] = await db
+      .select({ name: projects.name, description: projects.description })
+      .from(projects)
+      .where(eq(projects.id, project!.id))
+      .limit(1);
+    expect(rejectedRow).toEqual({ name: repo, description: null });
+
+    const settingsRes = await request(app.getHttpServer())
+      .patch(`/projects/${project!.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: repo, description: 'External reference settings' });
+    expect(settingsRes.status).toBe(200);
+    expect(settingsRes.body.name).toBe(repo);
+    expect(settingsRes.body.description).toBe('External reference settings');
+
+    const [storedRef] = await db
+      .select({
+        provider: projectExternalRefs.provider,
+        externalKey: projectExternalRefs.externalKey,
+        referenceProvenance: projectExternalRefs.referenceProvenance,
+      })
+      .from(projectExternalRefs)
+      .where(eq(projectExternalRefs.projectId, project!.id))
+      .limit(1);
+    expect(storedRef).toMatchObject({
+      provider: 'github',
+      externalKey: repo,
+      referenceProvenance: 'user-supplied',
+    });
+  });
+
+  it('keys the read-only name to the stored association of an explicitly imported project, not client-declared provider fields', async () => {
+    const sharedName = `Imported ${randomUUID()}`;
+    const renamedTo = `Renamed ${randomUUID()}`;
+    const [githubProject] = await db
+      .insert(projects)
+      .values({
+        workspaceId,
+        name: sharedName,
+        visibility: 'private',
+        trackingMode: 'managed',
+      })
+      .returning({ id: projects.id });
+    const [manualProject] = await db
+      .insert(projects)
+      .values({ workspaceId, name: sharedName, visibility: 'private' })
+      .returning({ id: projects.id });
+    if (!githubProject || !manualProject) {
+      throw new Error('Expected shared-name fixtures');
+    }
+
+    await db.insert(projectExternalRefs).values({
+      workspaceId,
+      projectId: githubProject.id,
+      provider: 'github',
+      externalType: 'repository',
+      externalKey: `ExternalE2E/import-${randomUUID().slice(0, 12)}`,
+      referenceProvenance: 'provider-verified',
+      syncedAt: new Date(),
+    });
+
+    await db
+      .update(workspaceMembers)
+      .set({ role: 'admin' })
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, memberId),
+        ),
+      );
+    const adminToken = (
+      await login(app, `test:${memberUid}:${memberEmail}:External admin`)
+    ).accessToken;
+
+    const githubRes = await request(app.getHttpServer())
+      .patch(`/projects/${githubProject.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: renamedTo });
+    expect(githubRes.status).toBe(422);
+    expect(githubRes.body.message).toBe(
+      'GitHub project names cannot be changed in GiTiempo',
+    );
+
+    const manualRes = await request(app.getHttpServer())
+      .patch(`/projects/${manualProject.id}`)
+      .set('Authorization', bearer(adminToken))
+      .send({ name: renamedTo });
+    expect(manualRes.status).toBe(200);
+    expect(manualRes.body.name).toBe(renamedTo);
+
+    const [rejectedRow] = await db
+      .select({ name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, githubProject.id))
+      .limit(1);
+    expect(rejectedRow?.name).toBe(sharedName);
+
+    for (const unknownField of [
+      { provider: 'github' },
+      { source: 'github' },
+    ] as const) {
+      const unknownRes = await request(app.getHttpServer())
+        .patch(`/projects/${manualProject.id}`)
+        .set('Authorization', bearer(adminToken))
+        .send({ name: renamedTo, ...unknownField });
+      expect(unknownRes.status).toBe(400);
+    }
   });
 
   async function ownerOrganizationsFor(ownerLogin: string) {
