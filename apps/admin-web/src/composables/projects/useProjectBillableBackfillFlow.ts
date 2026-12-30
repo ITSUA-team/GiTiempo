@@ -23,7 +23,7 @@ interface UseProjectBillableBackfillFlowOptions {
   >;
   onError: (message: string, error: unknown, action: string) => void;
   onSuccess: (message: string) => void;
-  refreshProjects: () => Promise<void>;
+  refreshProjects?: () => Promise<void>;
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -108,7 +108,9 @@ export function useProjectBillableBackfillFlow({
         `${updatedCount} existing ${updatedCount === 1 ? 'record has' : 'records have'} been updated.`,
       );
       projectBackfillDialog.value = null;
-      await refreshProjects();
+      // Optional caller hook: pages that keep no project collection to refresh
+      // (for example the project edit page) simply omit the option.
+      await refreshProjects?.();
       if (visit !== getVisit()) return;
     } catch (error) {
       if (visit !== getVisit()) return;

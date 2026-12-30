@@ -141,17 +141,29 @@ describe("projectGeneralInfoFormSchema", () => {
       ).toBe(true);
     });
 
-    it("rejects colors without the # prefix", () => {
+    // PrimeVue ColorPicker emits hex without the `#` prefix; the form input
+    // must stay saveable, so a bare hex is normalized onto the PATCH color.
+    it("normalizes a bare hex color into the #RRGGBB PATCH form", () => {
       const result = projectGeneralInfoFormSchema.safeParse({
         ...basePayload,
         color: "00A2FF",
       });
 
-      expect(result.success).toBe(false);
-      expect(result.error?.issues[0]?.path).toEqual(["color"]);
+      expect(result.success).toBe(true);
+      expect(result.data?.color).toBe("#00A2FF");
     });
 
-    it("rejects colors with the wrong length", () => {
+    it("keeps a #RRGGBB color unchanged while parsing", () => {
+      const result = projectGeneralInfoFormSchema.safeParse({
+        ...basePayload,
+        color: "#00A2FF",
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data?.color).toBe("#00A2FF");
+    });
+
+    it("rejects invalid colors in both the bare and # prefixed forms", () => {
       const short = projectGeneralInfoFormSchema.safeParse({
         ...basePayload,
         color: "#00A2F",
@@ -160,15 +172,35 @@ describe("projectGeneralInfoFormSchema", () => {
         ...basePayload,
         color: "#00A2FF1",
       });
+      const shortBare = projectGeneralInfoFormSchema.safeParse({
+        ...basePayload,
+        color: "00A2F",
+      });
+      const longBare = projectGeneralInfoFormSchema.safeParse({
+        ...basePayload,
+        color: "00A2FF1",
+      });
+      const nonHex = projectGeneralInfoFormSchema.safeParse({
+        ...basePayload,
+        color: "#GGG222",
+      });
+      const nonHexBare = projectGeneralInfoFormSchema.safeParse({
+        ...basePayload,
+        color: "GGG222",
+      });
 
       expect(short.success).toBe(false);
       expect(long.success).toBe(false);
+      expect(shortBare.success).toBe(false);
+      expect(longBare.success).toBe(false);
+      expect(nonHex.success).toBe(false);
+      expect(nonHexBare.success).toBe(false);
     });
 
-    it("rejects non-hex characters", () => {
+    it("rejects a color with a bare non-hex value", () => {
       const result = projectGeneralInfoFormSchema.safeParse({
         ...basePayload,
-        color: "#GGG222",
+        color: "GGG222",
       });
 
       expect(result.success).toBe(false);

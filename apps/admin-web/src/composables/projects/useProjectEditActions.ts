@@ -1,8 +1,5 @@
-import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from 'vue';
-import {
-  WorkspaceRoles,
-  type ProjectResponse,
-} from '@gitiempo/shared';
+import { computed, ref, type ComputedRef, type Ref } from 'vue';
+import { WorkspaceRoles, type ProjectResponse } from '@gitiempo/shared';
 import type { ProjectEditFormInput } from '@gitiempo/web-shared';
 
 import {
@@ -10,7 +7,11 @@ import {
   type AdminProjectsClient,
 } from '@/services/admin-projects-client';
 import { diffProjectMemberAssignments } from '@/lib/project-management';
-import { getAdminServerStateScope } from '@/lib/server-state-scope';
+import {
+  createMutationCurrencyGuard,
+  getAdminServerStateScope,
+  isAdminScope,
+} from '@/lib/server-state-scope';
 
 interface UseProjectEditActionsOptions {
   getVisit?: () => number;
@@ -35,10 +36,8 @@ export function useProjectEditActions({
 }: UseProjectEditActionsOptions) {
   const savingProjectEditId = ref<string | null>(null);
   const scope = computed(() => getAdminServerStateScope(accessToken.value));
-  const canEdit = () => Boolean(
-    accessToken.value && scope.value.workspaceId && scope.value.userId &&
-    scope.value.role === WorkspaceRoles.Admin,
-  );
+  const canEdit = () =>
+    Boolean(accessToken.value) && isAdminScope(scope.value);
 
   async function handleProjectEditSubmitted(
     project: ProjectResponse,
@@ -49,22 +48,8 @@ export function useProjectEditActions({
       return;
     }
 
-    let eligible = true;
-    const mutationScope = effectScope(true);
-    mutationScope.run(() => {
-      watch(
-        [
-          () => scope.value.workspaceId,
-          () => scope.value.userId,
-          () => scope.value.role,
-          () => Boolean(accessToken.value),
-        ],
-        () => { eligible = false; },
-        { flush: 'sync' },
-      );
-    });
-    const isMutationCurrent = () => eligible && canEdit();
-    const isViewCurrent = () => isMutationCurrent() && visit === getVisit();
+    const guard = createMutationCurrencyGuard(scope, accessToken, getVisit);
+    const { isMutationCurrent, isViewCurrent } = guard;
 
     // The editor only renders the member list for stored-private projects, so
     // a public save carries the untouched memberships and produces no diff.
@@ -111,15 +96,15 @@ export function useProjectEditActions({
         if (!isMutationCurrent()) return;
       }
 
-      if (!isViewCurrent()) return;
+      if (!isViewCurrent(visit)) return;
       collapseProjectRow(project);
       await refreshProjects();
     } catch (error) {
-      if (!isViewCurrent()) return;
+      if (!isViewCurrent(visit)) return;
       onError(getErrorMessage(error), error, 'update-project');
     } finally {
-      mutationScope.stop();
-      if (isViewCurrent()) savingProjectEditId.value = null;
+      guard.stop();
+      if (isViewCurrent(visit)) savingProjectEditId.value = null;
     }
   }
 

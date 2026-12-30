@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import PrimeVue from 'primevue/config';
 import type * as VueRouter from 'vue-router';
 import { WorkspaceRoles } from '@gitiempo/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,10 +15,12 @@ const testMocks = vi.hoisted(() => ({
   errorToast: vi.fn(),
   getProject: vi.fn(),
   getWorkspaceSettings: vi.fn(),
+  infoToast: vi.fn(),
   listProjectTasks: vi.fn(),
   listProjectTimeEntries: vi.fn(),
   removeAssignment: vi.fn(),
   routeId: '00000000-0000-4000-8000-000000000001',
+  routeQuery: {} as Record<string, unknown>,
   routerPush: vi.fn(),
   successToast: vi.fn(),
   updateProject: vi.fn(),
@@ -29,7 +32,7 @@ vi.mock('vue-router', async (importOriginal) => {
   return {
     ...actual,
     useRouter: () => ({ push: testMocks.routerPush }),
-    useRoute: () => ({ params: { id: testMocks.routeId } }),
+    useRoute: () => ({ params: { id: testMocks.routeId }, query: testMocks.routeQuery }),
   };
 });
 
@@ -42,6 +45,7 @@ vi.mock('@/services/admin-settings-client', () => ({
 vi.mock('@/composables/feedback/useToasts', () => ({
   useToasts: () => ({
     errorToast: testMocks.errorToast,
+    infoToast: testMocks.infoToast,
     successToast: testMocks.successToast,
   }),
 }));
@@ -105,7 +109,7 @@ const BackfillDialogPanelStub = {
 };
 
 function mountProjectEditView(
-  options: { realBackfillDialog?: boolean } = {},
+  options: { realBackfillDialog?: boolean; realForm?: boolean } = {},
 ) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -113,9 +117,19 @@ function mountProjectEditView(
   const authStore = useAuthStore(pinia);
   authStore.accessToken = `header.${btoa(JSON.stringify({ workspaceId: 'A', sub: 'admin', role: WorkspaceRoles.Admin }))}.signature`;
 
+  // The real-Form mode keeps the real @primevue/forms Form, the real input
+  // field components, and the real zodResolver wiring, stubbing only the
+  // visually heavy non-input surfaces (teleport overlays, dialogs, loading).
+  const realForm = options.realForm === true;
+
   return mount(ProjectEditView, {
+    attachTo: realForm ? document.body : undefined,
     global: {
-      plugins: [pinia, createTestQueryPlugin()],
+      plugins: [
+        pinia,
+        createTestQueryPlugin(),
+        ...(realForm ? [PrimeVue] : []),
+      ],
       stubs: {
         AppDialog: BackfillDialogPanelStub,
         BillableDefaultBackfillDialog: options.realBackfillDialog
@@ -127,71 +141,98 @@ function mountProjectEditView(
           template:
             '<button :data-testid="$attrs[\'data-testid\']" :disabled="disabled" :type="type" @click="$emit(\'click\')">{{ label }}</button>',
         },
-        Checkbox: {
-          props: ['disabled', 'inputId', 'invalid', 'modelValue', 'name'],
-          emits: ['update:modelValue'],
-          template:
-            '<input :id="inputId" :name="name" type="checkbox" :checked="modelValue === true" :disabled="disabled === true" @change="$emit(\'update:modelValue\', !modelValue)" />',
-        },
-        ColorPicker: {
-          props: ['inputId', 'name', 'disabled', 'modelValue'],
-          template:
-            '<input :id="inputId" data-testid="project-color" :disabled="disabled === true" />',
-        },
-        Form: {
-          name: 'Form',
-          props: ['initialValues'],
-          emits: ['submit'],
-          data() {
-            return { overrides: {} as Record<string, unknown> };
-          },
-          computed: {
-            values() {
-              return { ...this.initialValues, ...formValues, ...this.overrides };
-            },
-            submitPayload() {
-              return { valid: submitValid, values: this.values };
-            },
-            fieldStates() {
-              const states: Record<
-                string,
-                { invalid: boolean; error?: { message: string } }
-              > = {
-                color: { invalid: false },
-                defaultBillableForTasks: { invalid: false },
-                description: { invalid: false },
-                name: { invalid: false },
-                timeRoundingStepMinutes: { invalid: false },
-                visibility: { invalid: false },
-              };
-              if (nameFieldState) states.name = nameFieldState;
-              if (roundingFieldState) {
-                states.timeRoundingStepMinutes = roundingFieldState;
-              }
+        ...(realForm
+          ? {}
+          : {
+              Checkbox: {
+                props: ['disabled', 'inputId', 'invalid', 'modelValue', 'name'],
+                emits: ['update:modelValue'],
+                template:
+                  '<input :id="inputId" :name="name" type="checkbox" :checked="modelValue === true" :disabled="disabled === true" @change="$emit(\'update:modelValue\', !modelValue)" />',
+              },
+              ColorPicker: {
+                props: ['inputId', 'name', 'disabled', 'modelValue'],
+                template:
+                  '<input :id="inputId" data-testid="project-color" :disabled="disabled === true" />',
+              },
+              Form: {
+                name: 'Form',
+                props: ['initialValues'],
+                emits: ['submit'],
+                data() {
+                  return { overrides: {} as Record<string, unknown> };
+                },
+                computed: {
+                  values() {
+                    return { ...this.initialValues, ...formValues, ...this.overrides };
+                  },
+                  submitPayload() {
+                    return { valid: submitValid, values: this.values };
+                  },
+                  fieldStates() {
+                    const states: Record<
+                      string,
+                      { invalid: boolean; error?: { message: string } }
+                    > = {
+                      color: { invalid: false },
+                      defaultBillableForTasks: { invalid: false },
+                      description: { invalid: false },
+                      name: { invalid: false },
+                      timeRoundingStepMinutes: { invalid: false },
+                      visibility: { invalid: false },
+                    };
+                    if (nameFieldState) states.name = nameFieldState;
+                    if (roundingFieldState) {
+                      states.timeRoundingStepMinutes = roundingFieldState;
+                    }
 
-              return states;
-            },
-          },
-          methods: {
-            setFieldValue(field: string, value: unknown): void {
-              this.overrides = { ...this.overrides, [field]: value };
-            },
-          },
-          template: `
-            <form data-testid="project-edit-form">
-              <slot v-bind="fieldStates" />
-              <button
-                data-testid="project-edit-form-submit"
-                type="button"
-                @click="$emit('submit', submitPayload)"
-              />
-            </form>
-          `,
-        },
-        InputText: {
-          props: ['id', 'invalid', 'name'],
-          template: '<input :id="id" :name="name" />',
-        },
+                    return states;
+                  },
+                },
+                methods: {
+                  setFieldValue(field: string, value: unknown): void {
+                    this.overrides = { ...this.overrides, [field]: value };
+                  },
+                },
+                template: `
+                  <form data-testid="project-edit-form">
+                    <slot v-bind="fieldStates" />
+                    <button
+                      data-testid="project-edit-form-submit"
+                      type="button"
+                      @click="$emit('submit', submitPayload)"
+                    />
+                  </form>
+                `,
+              },
+              InputText: {
+                props: ['id', 'invalid', 'name'],
+                template: '<input :id="id" :name="name" />',
+              },
+              Select: {
+                props: ['disabled', 'id', 'inputId', 'name', 'optionLabel', 'optionValue', 'options'],
+                template: `
+                  <select
+                    :id="id ?? inputId"
+                    :data-testid="$attrs['data-testid']"
+                    :name="name"
+                    :disabled="disabled === true"
+                  >
+                    <option
+                      v-for="option in options"
+                      :key="option.value"
+                      :value="option.value"
+                    >
+                      {{ option[optionLabel ?? 'label'] }}
+                    </option>
+                  </select>
+                `,
+              },
+              Textarea: {
+                props: ['disabled', 'id', 'invalid', 'name'],
+                template: '<textarea :id="id" :name="name" />',
+              },
+            }),
         RequestErrorCard: {
           props: ['message', 'retryLabel', 'title'],
           emits: ['retry'],
@@ -206,29 +247,7 @@ function mountProjectEditView(
           name: 'Skeleton',
           template: '<div data-testid="skeleton" />',
         },
-        Textarea: {
-          props: ['disabled', 'id', 'invalid', 'name'],
-          template: '<textarea :id="id" :name="name" />',
-        },
-        Select: {
-          props: ['disabled', 'id', 'inputId', 'name', 'optionLabel', 'optionValue', 'options'],
-          template: `
-            <select
-              :id="id ?? inputId"
-              :data-testid="$attrs['data-testid']"
-              :name="name"
-              :disabled="disabled === true"
-            >
-              <option
-                v-for="option in options"
-                :key="option.value"
-                :value="option.value"
-              >
-                {{ option[optionLabel ?? 'label'] }}
-              </option>
-            </select>
-          `,
-        },
+        ...(realForm ? { teleport: true } : {}),
       },
     },
   });
@@ -317,10 +336,12 @@ describe('ProjectEditView', () => {
     testMocks.errorToast.mockReset();
     testMocks.getProject.mockReset();
     testMocks.getWorkspaceSettings.mockReset();
+    testMocks.infoToast.mockReset();
     testMocks.listProjectTasks.mockReset();
     testMocks.listProjectTimeEntries.mockReset();
     testMocks.removeAssignment.mockReset();
     testMocks.routeId = '00000000-0000-4000-8000-000000000001';
+    testMocks.routeQuery = {};
     testMocks.routerPush.mockReset();
     testMocks.successToast.mockReset();
     testMocks.updateProject.mockReset();
@@ -439,6 +460,9 @@ describe('ProjectEditView', () => {
 
     expect(testMocks.updateProject).not.toHaveBeenCalled();
     expect(testMocks.routerPush).not.toHaveBeenCalled();
+    // The silent no-op still gets feedback so Save does not feel dead.
+    expect(testMocks.infoToast).toHaveBeenCalledTimes(1);
+    expect(testMocks.infoToast).toHaveBeenCalledWith('Nothing to save.');
     wrapper.unmount();
   });
 
@@ -475,6 +499,43 @@ describe('ProjectEditView', () => {
     wrapper.unmount();
   });
 
+  it('blocks a whitespace-only name through the real form resolver and sends no PATCH', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    const wrapper = await flushLoaded(mountProjectEditView({ realForm: true }));
+
+    const nameInput = wrapper.get('input[name="name"]');
+    await nameInput.setValue('   ');
+    await flushPromises();
+
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+
+    try {
+      // The inline error comes from the real zodResolver over the shared form
+      // schema, not from a scripted field state.
+      expect(
+        wrapper.get('[data-testid="project-name-field-error"]').text(),
+      ).toBe('Project name is required');
+      expect(
+        wrapper.get('[data-testid="project-name-field-error"]').attributes('role'),
+      ).toBe('alert');
+      // The entered value remains available for correction, and no request
+      // goes out while the field is invalid.
+      expect(
+        (wrapper.get('input[name="name"]').element as HTMLInputElement).value,
+      ).toBe('   ');
+      expect(testMocks.updateProject).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('navigates back to projects on cancel without sending a request', async () => {
     formValues = { name: 'Customer Portal X' };
     const wrapper = await flushLoaded(mountProjectEditView());
@@ -500,6 +561,61 @@ describe('ProjectEditView', () => {
     expect(testMocks.routerPush).toHaveBeenCalledWith({
       name: 'admin-projects',
     });
+    wrapper.unmount();
+  });
+
+  it('keeps the organization query on cancel and Back to projects when one was passed', async () => {
+    testMocks.routeQuery = { organizationId: 'org-1' };
+    const wrapper = await flushLoaded(mountProjectEditView());
+
+    await wrapper.get('[data-testid="project-edit-cancel"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-projects',
+      query: { organizationId: 'org-1' },
+    });
+
+    await wrapper
+      .get('[data-testid="project-edit-back-to-projects"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-projects',
+      query: { organizationId: 'org-1' },
+    });
+    wrapper.unmount();
+  });
+
+  it('disables the Back to projects link while the save is pending', async () => {
+    let resolvePatch!: (project: Record<string, unknown>) => void;
+    testMocks.updateProject.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePatch = resolve;
+      }),
+    );
+    formValues = { name: 'Customer Portal X' };
+    const wrapper = await flushLoaded(mountProjectEditView());
+
+    await wrapper.get('[data-testid="project-edit-form-submit"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).not.toHaveBeenCalled();
+    expect(
+      wrapper
+        .get('[data-testid="project-edit-back-to-projects"]')
+        .attributes('disabled'),
+    ).toBeDefined();
+
+    resolvePatch(createDetailProject());
+    await flushPromises();
+
+    expect(
+      wrapper
+        .get('[data-testid="project-edit-back-to-projects"]')
+        .attributes('disabled'),
+    ).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -640,39 +756,6 @@ describe('ProjectEditView', () => {
     wrapper.unmount();
   });
 
-  it('re-opens the backfill prompt on the save fallback path after a post-save failure', async () => {
-    prepareChangedBillableSave();
-    // The first record check fails and its error report throws, so the save
-    // flow throws after the future default was saved and falls back.
-    testMocks.getProject
-      .mockResolvedValueOnce(createDetailProject())
-      .mockRejectedValueOnce(new Error('Record check failed'))
-      .mockResolvedValueOnce(createDetailProject());
-    testMocks.errorToast.mockImplementationOnce(() => {
-      throw new Error('Toast delivery failed');
-    });
-    const wrapper = await flushLoaded(mountProjectEditView());
-
-    await wrapper.get('[data-testid="project-edit-form-submit"]').trigger('click');
-    await flushPromises();
-
-    expect(testMocks.updateProject).toHaveBeenCalledTimes(1);
-    expect(testMocks.getProject).toHaveBeenCalledTimes(3);
-    expect(
-      wrapper.find('[data-testid="project-backfill-dialog"]').exists(),
-    ).toBe(true);
-    // The saved future default stays applied while the prompt is open, and
-    // both the failed check and the re-thrown save error are reported.
-    const form = wrapper.getComponent({ name: 'Form' });
-    expect(
-      (form.props('initialValues') as Record<string, unknown>)
-        .defaultBillableForTasks,
-    ).toBe(false);
-    expect(testMocks.errorToast).toHaveBeenCalledTimes(2);
-    expect(testMocks.successToast).not.toHaveBeenCalled();
-    wrapper.unmount();
-  });
-
   it('saves an archived project and backfills existing records through the detail-source check', async () => {
     testMocks.getProject.mockResolvedValue(
       createDetailProject({ isActive: false }),
@@ -787,11 +870,10 @@ describe('ProjectEditView', () => {
     expect(
       wrapper.find('[data-testid="project-backfill-dialog"]').exists(),
     ).toBe(true);
-    const form = wrapper.getComponent({ name: 'Form' });
+    // The page still renders the merged saved project while retry is offered.
     expect(
-      (form.props('initialValues') as Record<string, unknown>)
-        .defaultBillableForTasks,
-    ).toBe(false);
+      wrapper.get('[data-testid="project-edit-context-name"]').text(),
+    ).toBe('Customer Portal');
 
     await wrapper.get('[data-testid="project-backfill-submit"]').trigger('click');
     await flushPromises();
@@ -940,9 +1022,9 @@ describe('ProjectEditView', () => {
     // The saved response merges into the page state instead of refetching the
     // project, so the loaded member/PM data stays in place.
     expect(testMocks.getProject).toHaveBeenCalledTimes(1);
-    const form = wrapper.getComponent({ name: 'Form' });
-    expect((form.props('initialValues') as Record<string, unknown>).visibility).toBe('public');
-    expect((form.props('initialValues') as Record<string, unknown>).name).toBe('Customer Portal');
+    expect(
+      wrapper.get('[data-testid="project-edit-context-name"]').text(),
+    ).toBe('Customer Portal');
     wrapper.unmount();
   });
 

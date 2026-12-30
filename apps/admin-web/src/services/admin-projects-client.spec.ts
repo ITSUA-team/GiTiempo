@@ -226,6 +226,8 @@ describe('createAdminProjectsClient', () => {
 		fetchFn.mockResolvedValue(
 			jsonResponse({
 				...projectResponse,
+				hasExistingTasks: true,
+				hasExistingTimeEntries: false,
 				providerSummary: {
 					source: 'github',
 					externalType: 'repository',
@@ -263,6 +265,8 @@ describe('createAdminProjectsClient', () => {
 			externalKey: 'itsua-team/gitiempo',
 			externalUrl: 'https://github.com/itsua-team/gitiempo',
 		});
+		expect(result.hasExistingTasks).toBe(true);
+		expect(result.hasExistingTimeEntries).toBe(false);
 	});
 
 	it('requests the management summary scoped by organization context', async () => {

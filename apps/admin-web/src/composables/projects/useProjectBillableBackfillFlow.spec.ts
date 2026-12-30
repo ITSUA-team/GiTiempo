@@ -81,10 +81,16 @@ function createFlowClient({
 interface MountFlowOptions {
   client?: FlowClient;
   getVisit?: () => number;
+  withoutRefreshProjects?: boolean;
   refreshProjects?: () => Promise<void>;
 }
 
-function mountFlow({ client, getVisit, refreshProjects }: MountFlowOptions = {}) {
+function mountFlow({
+  client,
+  getVisit,
+  withoutRefreshProjects = false,
+  refreshProjects,
+}: MountFlowOptions = {}) {
   const onError = vi.fn();
   const onSuccess = vi.fn();
   const refresh = refreshProjects ?? vi.fn().mockResolvedValue(undefined);
@@ -98,7 +104,7 @@ function mountFlow({ client, getVisit, refreshProjects }: MountFlowOptions = {})
           client: client ?? createFlowClient(),
           onError,
           onSuccess,
-          refreshProjects: refresh,
+          ...(withoutRefreshProjects ? {} : { refreshProjects: refresh }),
         });
 
         return () => null;
@@ -128,6 +134,30 @@ describe('useProjectBillableBackfillFlow', () => {
       updateTasks: true,
       updateTimeEntries: true,
     });
+  });
+
+  it('stays usable without the optional refreshProjects option', async () => {
+    const client = createFlowClient({
+      detail: vi.fn().mockResolvedValue(createDetailResponse()),
+      backfill: vi
+        .fn()
+        .mockResolvedValue({ tasksUpdated: 1, timeEntriesUpdated: 1 }),
+    });
+    const { flow, onSuccess } = mountFlow({
+      client,
+      withoutRefreshProjects: true,
+    });
+
+    await flow.openProjectBackfillDialogIfNeeded(savedProject);
+    await flushPromises();
+    await flow.handleProjectBackfillSubmitted();
+    await flushPromises();
+
+    expect(client.backfillProjectBillableDefault).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledWith(
+      '2 existing records have been updated.',
+    );
+    expect(flow.projectBackfillDialog.value).toBeNull();
   });
 
   it('treats omitted detail record indicators as no records', async () => {

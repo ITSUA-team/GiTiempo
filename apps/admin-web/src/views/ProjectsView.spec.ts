@@ -1623,6 +1623,37 @@ describe('ProjectsView', () => {
     wrapper.unmount();
   });
 
+  it('navigates to the project edit page with the selected organization as query and without one for ungrouped', async () => {
+    testMocks.listProjects.mockResolvedValue([createProject()]);
+    const wrapper = mountProjectsView();
+    await flushPromises();
+
+    await wrapper
+      .get(`[data-testid="organization-tag-${ALLOWED_ORG_ID}"]`)
+      .trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-active' },
+      query: { organizationId: ALLOWED_ORG_ID },
+    });
+
+    // The ungrouped pill carries no organization the edit page could hand back.
+    await wrapper.get('[data-testid="organization-tag-ungrouped"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="project-edit-navigation-intent"]').trigger('click');
+    await flushPromises();
+
+    expect(testMocks.routerPush).toHaveBeenLastCalledWith({
+      name: 'admin-project-edit',
+      params: { id: 'project-active' },
+    });
+    wrapper.unmount();
+  });
+
   it('does not navigate to add-project when the selected organization is archived', async () => {
     const wrapper = mountProjectsView();
     await flushPromises();

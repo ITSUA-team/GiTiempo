@@ -1,28 +1,25 @@
-import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from 'vue';
-import type { z } from 'zod';
+import { computed, ref, type ComputedRef, type Ref } from 'vue';
+import type { ProjectResponse, UpdateProjectInput } from '@gitiempo/shared';
 import {
-  WorkspaceRoles,
-  type ProjectResponse,
-  type UpdateProjectInput,
-} from '@gitiempo/shared';
-import { projectGeneralInfoFormSchema } from '@gitiempo/web-shared';
+  projectGeneralInfoFormSchema,
+  type ProjectGeneralInfoFormInput,
+} from '@gitiempo/web-shared';
 
 import {
   adminProjectsClient,
   type AdminProjectsClient,
 } from '@/services/admin-projects-client';
-import { getAdminServerStateScope } from '@/lib/server-state-scope';
-
-// Form-model side of the schema: the rounding inherit sentinel is `0` and
-// description/color may still be `''` before the schema parse normalizes them.
-export type ProjectGeneralInfoFormModel = z.input<
-  typeof projectGeneralInfoFormSchema
->;
+import {
+  createMutationCurrencyGuard,
+  getAdminServerStateScope,
+  isAdminScope,
+} from '@/lib/server-state-scope';
 
 interface UseProjectGeneralInfoActionsOptions {
   getVisit?: () => number;
   accessToken: Ref<string | null> | ComputedRef<string | null>;
   client?: Pick<AdminProjectsClient, 'updateProject'>;
+  onNoChanges?: () => void;
   onSaved: (savedProject: ProjectResponse) => void;
   openProjectBackfillDialogIfNeeded: (project: ProjectResponse) => Promise<void>;
 }
@@ -31,22 +28,21 @@ export function useProjectGeneralInfoActions({
   getVisit = () => 0,
   accessToken,
   client = adminProjectsClient,
+  onNoChanges,
   onSaved,
   openProjectBackfillDialogIfNeeded,
 }: UseProjectGeneralInfoActionsOptions) {
   const saving = ref(false);
   const scope = computed(() => getAdminServerStateScope(accessToken.value));
-  const canSave = () => Boolean(
-    accessToken.value && scope.value.workspaceId && scope.value.userId &&
-    scope.value.role === WorkspaceRoles.Admin,
-  );
+  const canSave = () =>
+    Boolean(accessToken.value) && isAdminScope(scope.value);
 
   // The PATCH carries only the fields that differ from the loaded project, so
   // a concurrent general-info edit by another admin is never overwritten by
   // this save and a no-change save sends no request at all.
   function buildChangedFields(
     project: ProjectResponse,
-    values: ProjectGeneralInfoFormModel,
+    values: ProjectGeneralInfoFormInput,
   ): UpdateProjectInput {
     const parsed = projectGeneralInfoFormSchema.parse(values);
     const nextValues = {
@@ -83,7 +79,7 @@ export function useProjectGeneralInfoActions({
 
   async function saveProjectGeneralInfo(
     project: ProjectResponse,
-    values: ProjectGeneralInfoFormModel,
+    values: ProjectGeneralInfoFormInput,
   ): Promise<void> {
     const visit = getVisit();
     if (!canSave()) {
@@ -92,25 +88,14 @@ export function useProjectGeneralInfoActions({
 
     const updateInput = buildChangedFields(project, values);
     if (Object.keys(updateInput).length === 0) {
+      // No request is sent, only the acknowledgment so the save does not feel
+      // like a dead click.
+      onNoChanges?.();
       return;
     }
 
-    let eligible = true;
-    const mutationScope = effectScope(true);
-    mutationScope.run(() => {
-      watch(
-        [
-          () => scope.value.workspaceId,
-          () => scope.value.userId,
-          () => scope.value.role,
-          () => Boolean(accessToken.value),
-        ],
-        () => { eligible = false; },
-        { flush: 'sync' },
-      );
-    });
-    const isMutationCurrent = () => eligible && canSave();
-    const isViewCurrent = () => isMutationCurrent() && visit === getVisit();
+    const guard = createMutationCurrencyGuard(scope, accessToken, getVisit);
+    const { isMutationCurrent, isViewCurrent } = guard;
 
     let savedProject: ProjectResponse | null = null;
 
@@ -120,7 +105,7 @@ export function useProjectGeneralInfoActions({
       savedProject = await client.updateProject(project.id, updateInput);
       if (!isMutationCurrent()) return;
 
-      if (!isViewCurrent()) return;
+      if (!isViewCurrent(visit)) return;
       onSaved(savedProject);
 
       if (savedProject.defaultBillableForTasks !== project.defaultBillableForTasks) {
@@ -128,10 +113,13 @@ export function useProjectGeneralInfoActions({
         if (!isMutationCurrent()) return;
       }
     } catch (error) {
-      if (!isViewCurrent()) return;
+      if (!isViewCurrent(visit)) return;
 
-      // The future default was saved even when a later save step failed, so
-      // the backfill offer follows the same error/fallback path.
+      // Defensive: today no post-PATCH step throws (onSaved must not, and
+      // openProjectBackfillDialogIfNeeded reports its own errors), but if an
+      // injected post-PATCH step throws after a successful PATCH, the future
+      // default is already saved and the backfill offer still has to open on
+      // this fallback path.
       if (
         savedProject &&
         savedProject.defaultBillableForTasks !== project.defaultBillableForTasks
@@ -141,7 +129,7 @@ export function useProjectGeneralInfoActions({
 
       throw error;
     } finally {
-      mutationScope.stop();
+      guard.stop();
       // Single-save slot for the page: unlike the list page's per-row flag,
       // releasing the indicator after a stale save cannot clobber another
       // in-flight save from this view.

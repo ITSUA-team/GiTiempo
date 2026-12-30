@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import {
-  WorkspaceRoles,
-  type ProjectDetailResponse,
-  type ProjectResponse,
+import type {
+  ProjectDetailResponse,
+  ProjectResponse,
 } from '@gitiempo/shared';
 import { Form } from '@primevue/forms';
 import { zodResolver } from '@primevue/forms/resolvers/zod';
@@ -13,6 +12,7 @@ import {
   BillableDefaultBackfillDialog,
   LabeledCheckbox,
   projectGeneralInfoFormSchema,
+  type ProjectGeneralInfoFormInput,
 } from '@gitiempo/web-shared';
 import { isApiErrorStatus } from '@gitiempo/web-shared/http';
 import Button from 'primevue/button';
@@ -25,10 +25,7 @@ import Textarea from 'primevue/textarea';
 import RequestErrorCard from '@/components/RequestErrorCard.vue';
 import { useToasts } from '@/composables/feedback/useToasts';
 import { useProjectBillableBackfillFlow } from '@/composables/projects/useProjectBillableBackfillFlow';
-import {
-  useProjectGeneralInfoActions,
-  type ProjectGeneralInfoFormModel,
-} from '@/composables/projects/useProjectGeneralInfoActions';
+import { useProjectGeneralInfoActions } from '@/composables/projects/useProjectGeneralInfoActions';
 import { useWorkspaceRoundingSettings } from '@/composables/useWorkspaceRoundingSettings';
 import type { RoundingStepOption } from '@/lib/rounding-step-options';
 import {
@@ -37,7 +34,7 @@ import {
   toFormRoundingStepMinutes,
 } from '@/lib/rounding-step-options';
 import { routeNames } from '@/router';
-import { getAdminServerStateScope } from '@/lib/server-state-scope';
+import { getAdminServerStateScope, isAdminScope } from '@/lib/server-state-scope';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 import { useAuthStore } from '@/stores/auth';
 
@@ -47,7 +44,7 @@ const EXTERNAL_VISIBILITY_NOTE = 'External projects are private.';
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
-const { errorToast, successToast } = useToasts();
+const { errorToast, infoToast, successToast } = useToasts();
 
 const projectId = computed(() => {
   const id = route.params.id;
@@ -56,12 +53,9 @@ const projectId = computed(() => {
 
 const accessToken = computed(() => authStore.accessToken);
 const scope = computed(() => getAdminServerStateScope(accessToken.value));
-const canAccessProjectEdit = computed(() => Boolean(
-  accessToken.value &&
-  scope.value.workspaceId &&
-  scope.value.userId &&
-  scope.value.role === WorkspaceRoles.Admin,
-));
+const canAccessProjectEdit = computed(
+  () => Boolean(accessToken.value) && isAdminScope(scope.value),
+);
 
 const { workspaceRoundingStepMinutes } = useWorkspaceRoundingSettings({
   enabled: canAccessProjectEdit,
@@ -118,8 +112,17 @@ function retryLoad(): void {
   void loadProject();
 }
 
+// Watch on individual scope fields instead of the recomputed scope object, so
+// a silent token rotation keeps the page (and its unsaved edits) mounted.
 watch(
-  [canAccessProjectEdit, scope, projectId],
+  [
+    canAccessProjectEdit,
+    () => scope.value.workspaceId,
+    () => scope.value.userId,
+    () => scope.value.role,
+    () => Boolean(accessToken.value),
+    projectId,
+  ],
   () => {
     visit += 1;
     project.value = null;
@@ -141,17 +144,12 @@ const {
   getVisit,
   onError: notifyProjectError,
   onSuccess: successToast,
-  refreshProjects,
 });
-
-async function refreshProjects(): Promise<void> {
-  // A backfill mutates existing tasks/time entries only and reports its own
-  // counts; the page keeps no project collection to refresh.
-}
 
 const { saveProjectGeneralInfo, saving } = useProjectGeneralInfoActions({
   accessToken,
   getVisit,
+  onNoChanges: () => infoToast('Nothing to save.'),
   onSaved: handleProjectSaved,
   openProjectBackfillDialogIfNeeded,
 });
@@ -186,7 +184,7 @@ const roundingStepOptions = computed<RoundingStepOption[]>(() => [
 
 const resolver = zodResolver(projectGeneralInfoFormSchema);
 
-const initialFormValues = computed<ProjectGeneralInfoFormModel>(() => ({
+const initialFormValues = computed<ProjectGeneralInfoFormInput>(() => ({
   color: project.value?.color ?? '',
   defaultBillableForTasks: project.value?.defaultBillableForTasks ?? true,
   description: project.value?.description ?? '',
@@ -198,11 +196,15 @@ const initialFormValues = computed<ProjectGeneralInfoFormModel>(() => ({
 }));
 
 function handleBackToProjects(): void {
-  void router.push({ name: routeNames.projects });
-}
-
-function handleCancel(): void {
-  handleBackToProjects();
+  // Keep the organization pill the Projects page had selected, mirroring the
+  // add-project flow: the route query carries it.
+  const organizationId = route.query.organizationId;
+  void router.push({
+    name: routeNames.projects,
+    ...(typeof organizationId === 'string' && organizationId
+      ? { query: { organizationId } }
+      : {}),
+  });
 }
 
 function clearColor(): void {
@@ -230,7 +232,7 @@ async function handleSubmit({
   nameConflictError.value = null;
 
   try {
-    await saveProjectGeneralInfo(loadedProject, values as ProjectGeneralInfoFormModel);
+    await saveProjectGeneralInfo(loadedProject, values as ProjectGeneralInfoFormInput);
   } catch (error) {
     if (!viewActive) return;
 
@@ -241,10 +243,11 @@ async function handleSubmit({
       return;
     }
 
-    errorToast(error instanceof Error ? error.message : 'Failed to save project', {
+    notifyProjectError(
+      error instanceof Error ? error.message : 'Failed to save project',
       error,
-      logContext: { action: 'update-project-general-info', feature: 'projects' },
-    });
+      'update-project-general-info',
+    );
   }
 }
 </script>
@@ -306,6 +309,7 @@ async function handleSubmit({
           variant="text"
           class="!p-0 text-[13px] font-semibold"
           type="button"
+          :disabled="saving"
           @click="handleBackToProjects"
         />
       </div>
@@ -348,6 +352,7 @@ async function handleSubmit({
               />
               <small
                 v-if="$form.name?.invalid"
+                role="alert"
                 class="text-status-error-text text-xs"
                 data-testid="project-name-field-error"
               >
@@ -355,6 +360,7 @@ async function handleSubmit({
               </small>
               <small
                 v-else-if="nameConflictError"
+                role="alert"
                 class="text-status-error-text text-xs"
                 data-testid="project-name-conflict"
               >
@@ -387,6 +393,7 @@ async function handleSubmit({
               />
               <small
                 v-if="$form.description?.invalid"
+                role="alert"
                 class="text-status-error-text text-xs"
               >
                 {{ $form.description.error?.message }}
@@ -425,6 +432,7 @@ async function handleSubmit({
               </div>
               <small
                 v-if="$form.color?.invalid"
+                role="alert"
                 class="text-status-error-text text-xs"
               >
                 {{ $form.color.error?.message }}
@@ -512,7 +520,7 @@ async function handleSubmit({
               type="button"
               variant="outlined"
               :disabled="saving"
-              @click="handleCancel"
+              @click="handleBackToProjects"
             />
             <Button
               data-testid="project-edit-save"

@@ -48,7 +48,10 @@ import { useAdminWorkspaceGitHubInstallations } from '@/composables/settings/use
 import { useAdminWorkspaceGitHubOrganizations } from '@/composables/settings/useAdminWorkspaceGitHubOrganizations';
 import { appEnv } from '@/config/env';
 import type { ProjectsTableExpandedRows } from '@/lib/projects-table';
-import { getAdminServerStateScope } from '@/lib/server-state-scope';
+import {
+  getAdminServerStateScope,
+  isAdminScope,
+} from '@/lib/server-state-scope';
 import { adminProjectsClient } from '@/services/admin-projects-client';
 import { navigateToExternalHref } from '@/services/external-navigation';
 import { routeNames } from '@/router';
@@ -65,9 +68,9 @@ const accessToken = computed(() => authStore.accessToken);
 let visit = 0;
 const getVisit = () => visit;
 const scope = computed(() => getAdminServerStateScope(accessToken.value));
-const canAccessProjects = computed(() => Boolean(
-  accessToken.value && scope.value.workspaceId && scope.value.userId && scope.value.role === 'admin',
-));
+const canAccessProjects = computed(
+  () => Boolean(accessToken.value) && isAdminScope(scope.value),
+);
 
 function notifyProjectsError(
   message: string,
@@ -740,9 +743,18 @@ function handleEditProject(project: ProjectResponse): void {
     return;
   }
 
+  // Same create-time context hand-off as the add-project flow: the edit page
+  // passes the selected organization pill back to Projects on Return/Cancel.
+  const selectedId = selectedOrgId.value;
+  const organizationId =
+    selectedId !== null && selectedId !== UNGROUPED_ORGANIZATION_ID
+      ? selectedId
+      : null;
+
   router.push({
     name: routeNames.projectEdit,
     params: { id: project.id },
+    ...(organizationId ? { query: { organizationId } } : {}),
   });
 }
 
